@@ -11,12 +11,15 @@
 #include "esp_log.h"
 
 #include "wifi_manager.h"
+#include "web_api.h"
 
 static const char *TAG = "web";
 static httpd_handle_t s_server = NULL;
 
-// index.html is embedded via EMBED_TXTFILES in main/CMakeLists.txt.
+// Embedded UI assets (EMBED_TXTFILES in main/CMakeLists.txt).
 extern const char index_html_start[] asm("_binary_index_html_start");
+extern const char app_js_start[]     asm("_binary_app_js_start");
+extern const char style_css_start[]  asm("_binary_style_css_start");
 
 // Escape a string into a JSON-safe buffer (handles " and \ and control chars).
 static void json_escape(const char *in, char *out, size_t out_len)
@@ -36,11 +39,23 @@ static void json_escape(const char *in, char *out, size_t out_len)
     out[o] = '\0';
 }
 
-// GET / -> status dashboard
+// GET / -> wiresheet page
 static esp_err_t root_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
     return httpd_resp_send(req, index_html_start, HTTPD_RESP_USE_STRLEN);
+}
+
+// GET /app.js, GET /style.css -> embedded UI assets
+static esp_err_t app_js_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/javascript");
+    return httpd_resp_send(req, app_js_start, HTTPD_RESP_USE_STRLEN);
+}
+static esp_err_t style_css_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/css");
+    return httpd_resp_send(req, style_css_start, HTTPD_RESP_USE_STRLEN);
 }
 
 // GET /api/status -> JSON device/Wi-Fi status
@@ -87,6 +102,8 @@ esp_err_t web_server_start(void)
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable = true;
+    config.max_uri_handlers = 16;      // root + assets + status + api + ws
+    config.stack_size = 8192;          // handlers build JSON with cJSON
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
@@ -98,9 +115,16 @@ esp_err_t web_server_start(void)
         .uri = "/", .method = HTTP_GET, .handler = root_handler };
     static const httpd_uri_t status = {
         .uri = "/api/status", .method = HTTP_GET, .handler = status_handler };
+    static const httpd_uri_t appjs = {
+        .uri = "/app.js", .method = HTTP_GET, .handler = app_js_handler };
+    static const httpd_uri_t css = {
+        .uri = "/style.css", .method = HTTP_GET, .handler = style_css_handler };
 
     httpd_register_uri_handler(s_server, &root);
     httpd_register_uri_handler(s_server, &status);
+    httpd_register_uri_handler(s_server, &appjs);
+    httpd_register_uri_handler(s_server, &css);
+    web_api_register(s_server);
 
     ESP_LOGI(TAG, "HTTP server started on port %d", config.server_port);
     return ESP_OK;

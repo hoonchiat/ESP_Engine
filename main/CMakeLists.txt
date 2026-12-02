@@ -5,8 +5,9 @@ idf_component_register(
          "console_cmds.c"
          "engine.c"
          "objects.c"
+         "web_api.c"
     INCLUDE_DIRS "."
-    EMBED_TXTFILES "index.html"
+    EMBED_TXTFILES "index.html" "app.js" "style.css"
     PRIV_REQUIRES
         nvs_flash
         esp_wifi

@@ -1,0 +1,429 @@
+// ESP_Engine wiresheet — dependency-free SVG editor.
+"use strict";
+
+const SVGNS = "http://www.w3.org/2000/svg";
+const NODE_W = 172, HEAD_H = 24, ROW_H = 20, PORT_R = 5;
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("canvas"), layerNodes = $("layerNodes"), layerLinks = $("layerLinks");
+const rubber = $("rubber"), tempLink = $("tempLink"), ctxmenu = $("ctxmenu"), statusEl = $("status");
+
+let META = null;
+let nodes = [];                 // {id,type,name,order,x,y,vals:{slot:val}}
+let links = [];                 // {src,srcSlot,dst,dstSlot}
+let nextId = 1;
+let sel = new Set();            // selected node ids
+let clipboard = null;           // {nodes:[...], links:[...]}
+
+// ---------- meta helpers ----------
+const typeDef = (name) => META.types.find(t => t.name === name);
+const slotDef = (type, slot) => typeDef(type).slots.find(s => s.name === slot);
+const leftSlots  = (t) => typeDef(t).slots.filter(s => s.dir !== "out");
+const outSlot    = (t) => typeDef(t).slots.find(s => s.dir === "out");
+const nodeById   = (id) => nodes.find(n => n.id === id);
+const inLinked = (id, slot) => links.some(l => l.dst === id && l.dstSlot === slot);
+
+function uniqueName(base) {
+  if (!nodes.some(n => n.name === base)) return base;
+  let i = 1; while (nodes.some(n => n.name === base + "_" + i)) i++;
+  return base + "_" + i;
+}
+function fmt(v, type) {
+  if (type === "bool") return (v === true || v === 1 || v === "true") ? "T" : "F";
+  const n = Number(v); if (!isFinite(n)) return "0";
+  return (Math.round(n * 100) / 100).toString();
+}
+
+// ---------- geometry ----------
+function nodeHeight(n) {
+  return HEAD_H + Math.max(leftSlots(n.type).length, 1) * ROW_H + 6;
+}
+function portPos(n, slot) {
+  const t = typeDef(n.type);
+  const sd = slotDef(n.type, slot);
+  if (sd.dir === "out") return { x: n.x + NODE_W, y: n.y + HEAD_H + ROW_H / 2 };
+  const idx = leftSlots(n.type).findIndex(s => s.name === slot);
+  return { x: n.x, y: n.y + HEAD_H + idx * ROW_H + ROW_H / 2 };
+}
+function toLocal(evt) {
+  const p = canvas.createSVGPoint(); p.x = evt.clientX; p.y = evt.clientY;
+  return p.matrixTransform(canvas.getScreenCTM().inverse());
+}
+
+// ---------- rendering ----------
+let raf = 0;
+function redraw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); }
+
+function mk(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function draw() {
+  // links
+  layerLinks.textContent = "";
+  for (const l of links) {
+    const a = nodeById(l.src), b = nodeById(l.dst);
+    if (!a || !b) continue;
+    const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
+    const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
+    const path = mk("path", {
+      class: "link " + slotDef(a.type, l.srcSlot).type,
+      d: `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`,
+    }, layerLinks);
+    path.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation();
+      links = links.filter(x => x !== l); redraw(); });
+  }
+  // nodes
+  layerNodes.textContent = "";
+  for (const n of nodes) {
+    const t = typeDef(n.type), h = nodeHeight(n);
+    const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : ""),
+                        transform: `translate(${n.x},${n.y})` }, layerNodes);
+    g.dataset.id = n.id;
+    mk("rect", { class: "body", x: 0, y: 0, width: NODE_W, height: h, rx: 8 }, g);
+    mk("rect", { class: "head", x: 0, y: 0, width: NODE_W, height: HEAD_H, rx: 8 }, g);
+    const title = mk("text", { class: "title", x: 8, y: 16 }, g);
+    title.textContent = n.name;
+
+    // left slots (config + in)
+    leftSlots(n.type).forEach((s, i) => {
+      const y = HEAD_H + i * ROW_H + ROW_H / 2;
+      if (s.dir === "in") {
+        const c = mk("circle", { class: "port pin " + s.type + (inLinked(n.id, s.name) ? " linked" : ""),
+                                 cx: 0, cy: y, r: PORT_R }, g);
+        c.dataset.node = n.id; c.dataset.slot = s.name;
+      }
+      const txt = mk("text", { class: "slot", x: 11, y: y + 4 }, g);
+      if (s.dir === "in") txt.dataset.live = n.id + "/" + s.name;
+      txt.dataset.name = s.name;
+      txt.textContent = s.name + "=" + fmt(n.vals[s.name], s.type);
+    });
+    // single out slot
+    const os = outSlot(n.type);
+    if (os) {
+      const y = HEAD_H + ROW_H / 2;
+      const c = mk("circle", { class: "port pout " + os.type, cx: NODE_W, cy: y, r: PORT_R }, g);
+      c.dataset.node = n.id; c.dataset.slot = os.name;
+      const txt = mk("text", { class: "val", x: NODE_W - 11, y: y + 4, "text-anchor": "end" }, g);
+      txt.dataset.live = n.id + "/" + os.name; txt.dataset.name = os.name;
+      txt.textContent = os.name + "=" + fmt(n.vals[os.name] ?? 0, os.type);
+    }
+  }
+}
+
+// live value overlay (phase 3 feeds this)
+function applyLive(list) {
+  for (const it of list) {
+    const el = layerNodes.querySelector(`text[data-live="${it.id}/${it.slot}"]`);
+    if (!el) continue;
+    const n = nodeById(it.id); if (!n) continue;
+    const type = slotDef(n.type, it.slot).type;
+    el.textContent = el.dataset.name + "=" + fmt(it.v, type);
+  }
+}
+
+// ---------- library ----------
+function renderLibrary() {
+  const lib = $("library"); lib.textContent = "";
+  const cats = { input: "Inputs", control: "Control", output: "Outputs" };
+  for (const cat in cats) {
+    const hdr = document.createElement("div"); hdr.className = "lib-group"; hdr.textContent = cats[cat]; lib.appendChild(hdr);
+    META.types.filter(t => t.category === cat).forEach(t => {
+      const d = document.createElement("div");
+      d.className = "lib-item cat-" + cat; d.draggable = true;
+      d.innerHTML = `<span class="dot"></span>${t.name}`;
+      d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/type", t.name));
+      lib.appendChild(d);
+    });
+  }
+}
+
+// ---------- node ops ----------
+function addNode(type, x, y) {
+  const t = typeDef(type);
+  const n = { id: nextId++, type, name: uniqueName(type), order: nodes.length,
+              x: Math.round(x), y: Math.round(y), vals: {} };
+  t.slots.forEach(s => { if (s.dir !== "out") n.vals[s.name] = (s.type === "bool") ? (s.def !== 0) : s.def; });
+  nodes.push(n);
+  selectOnly(n.id); redraw(); return n;
+}
+function deleteSelected() {
+  if (!sel.size) return;
+  nodes = nodes.filter(n => !sel.has(n.id));
+  links = links.filter(l => !sel.has(l.src) && !sel.has(l.dst));
+  sel.clear(); renderProps(); redraw();
+}
+function addLink(src, srcSlot, dst, dstSlot) {
+  const a = nodeById(src), b = nodeById(dst); if (!a || !b) return "missing node";
+  const sdS = slotDef(a.type, srcSlot), sdD = slotDef(b.type, dstSlot);
+  if (sdS.dir !== "out") return "source must be an output";
+  if (sdD.dir !== "in")  return "target must be an input";
+  if (sdS.type !== sdD.type) return "type mismatch (" + sdS.type + " → " + sdD.type + ")";
+  if (inLinked(dst, dstSlot)) return "input already linked";
+  links.push({ src, srcSlot, dst, dstSlot }); redraw(); return null;
+}
+
+// ---------- selection ----------
+function selectOnly(id) { sel = new Set(id != null ? [id] : []); renderProps(); }
+function setStatus(msg, cls) { statusEl.textContent = msg || ""; statusEl.className = "status " + (cls || ""); }
+
+// ---------- property panel ----------
+function renderProps() {
+  const p = $("props");
+  if (sel.size !== 1) { p.classList.add("hidden"); redraw(); return; }
+  const n = nodeById([...sel][0]); if (!n) { p.classList.add("hidden"); return; }
+  const t = typeDef(n.type);
+  p.classList.remove("hidden");
+  p.innerHTML = `<h3 id="pn"></h3><div class="ptype"></div>`;
+  p.querySelector("#pn").textContent = n.name;
+  p.querySelector(".ptype").textContent = t.name + " · " + t.category;
+
+  const nameL = document.createElement("label"); nameL.textContent = "name"; p.appendChild(nameL);
+  const nameI = document.createElement("input"); nameI.type = "text"; nameI.value = n.name;
+  nameI.addEventListener("change", () => {
+    const v = nameI.value.trim();
+    if (!v) { nameI.value = n.name; return; }
+    if (nodes.some(o => o !== n && o.name === v)) { setStatus("name '" + v + "' already used", "err"); nameI.value = n.name; return; }
+    n.name = v; setStatus(""); p.querySelector("#pn").textContent = v; redraw();
+  });
+  p.appendChild(nameI);
+
+  t.slots.forEach(s => {
+    if (s.dir === "out") return;
+    const lab = document.createElement("label"); lab.textContent = s.name + " (" + s.dir + ", " + s.type + ")"; p.appendChild(lab);
+    if (s.dir === "in" && inLinked(n.id, s.name)) {
+      const d = document.createElement("div"); d.className = "linked"; d.textContent = "driven by a link"; p.appendChild(d); return;
+    }
+    if (s.name === "pin") {
+      const selEl = document.createElement("select");
+      const pins = (n.type === "AnalogInput") ? META.adcPins : META.dioPins;
+      [-1, ...pins].forEach(pn => { const o = document.createElement("option"); o.value = pn;
+        o.textContent = pn < 0 ? "(none)" : "GPIO" + pn; selEl.appendChild(o); });
+      selEl.value = n.vals[s.name];
+      selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); redraw(); });
+      p.appendChild(selEl); return;
+    }
+    if (s.type === "bool") {
+      const wrap = document.createElement("div"); wrap.className = "chk";
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!n.vals[s.name];
+      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; redraw(); });
+      const sp = document.createElement("span"); sp.textContent = s.name;
+      wrap.appendChild(cb); wrap.appendChild(sp); p.appendChild(wrap);
+    } else {
+      const inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.vals[s.name];
+      inp.addEventListener("change", () => { n.vals[s.name] = Number(inp.value); redraw(); });
+      p.appendChild(inp);
+    }
+  });
+
+  const del = document.createElement("button"); del.className = "del"; del.textContent = "Delete object";
+  del.addEventListener("click", deleteSelected); p.appendChild(del);
+
+  const hint = document.createElement("div"); hint.className = "hint";
+  hint.innerHTML = "Drag a <b>right</b> port to a <b>left</b> port to link.<br>" +
+    "Right-click canvas to add · right-click a link to delete.<br>" +
+    "Drag-select, then <code>Ctrl+C</code>/<code>Ctrl+V</code> to duplicate · <code>Del</code> to remove.";
+  p.appendChild(hint);
+}
+
+// ---------- pointer interaction ----------
+let drag = null;  // {mode, ...}
+
+canvas.addEventListener("pointerdown", (e) => {
+  hideMenu();
+  const port = e.target.closest(".port");
+  const nodeG = e.target.closest(".node");
+  const loc = toLocal(e);
+  if (port && port.classList.contains("pout")) {           // start a link from an output
+    drag = { mode: "link", src: +port.dataset.node, srcSlot: port.dataset.slot };
+    const pp = portPos(nodeById(drag.src), drag.srcSlot);
+    tempLink.classList.remove("hidden");
+    tempLink.setAttribute("d", `M ${pp.x} ${pp.y} L ${loc.x} ${loc.y}`);
+    canvas.setPointerCapture(e.pointerId); e.preventDefault(); return;
+  }
+  if (nodeG) {                                             // select / move node(s)
+    const id = +nodeG.dataset.id;
+    if (e.shiftKey) { sel.has(id) ? sel.delete(id) : sel.add(id); renderProps(); }
+    else if (!sel.has(id)) selectOnly(id);
+    const offs = [...sel].map(i => { const n = nodeById(i); return { n, dx: loc.x - n.x, dy: loc.y - n.y }; });
+    drag = { mode: "move", offs };
+    canvas.setPointerCapture(e.pointerId); e.preventDefault(); return;
+  }
+  // empty canvas -> rubber-band
+  if (!e.shiftKey) selectOnly(null);
+  drag = { mode: "rubber", x0: loc.x, y0: loc.y };
+  rubber.classList.remove("hidden");
+  rubber.setAttribute("x", loc.x); rubber.setAttribute("y", loc.y);
+  rubber.setAttribute("width", 0); rubber.setAttribute("height", 0);
+  canvas.setPointerCapture(e.pointerId);
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const loc = toLocal(e);
+  if (drag.mode === "move") {
+    for (const o of drag.offs) { o.n.x = Math.round(loc.x - o.dx); o.n.y = Math.round(loc.y - o.dy); }
+    redraw();
+  } else if (drag.mode === "link") {
+    const pp = portPos(nodeById(drag.src), drag.srcSlot);
+    const dx = Math.max(30, Math.abs(loc.x - pp.x) / 2);
+    tempLink.setAttribute("d", `M ${pp.x} ${pp.y} C ${pp.x + dx} ${pp.y}, ${loc.x - dx} ${loc.y}, ${loc.x} ${loc.y}`);
+  } else if (drag.mode === "rubber") {
+    const x = Math.min(drag.x0, loc.x), y = Math.min(drag.y0, loc.y);
+    const w = Math.abs(loc.x - drag.x0), h = Math.abs(loc.y - drag.y0);
+    rubber.setAttribute("x", x); rubber.setAttribute("y", y);
+    rubber.setAttribute("width", w); rubber.setAttribute("height", h);
+    drag.rect = { x, y, w, h };
+  }
+});
+
+canvas.addEventListener("pointerup", (e) => {
+  if (!drag) return;
+  if (drag.mode === "link") {
+    tempLink.classList.add("hidden");
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (el && el.classList.contains("pin")) {
+      const err = addLink(drag.src, drag.srcSlot, +el.dataset.node, el.dataset.slot);
+      setStatus(err ? ("link rejected: " + err) : "", err ? "err" : "");
+    }
+  } else if (drag.mode === "rubber") {
+    rubber.classList.add("hidden");
+    if (drag.rect && (drag.rect.w > 3 || drag.rect.h > 3)) {
+      const r = drag.rect;
+      for (const n of nodes) {
+        const h = nodeHeight(n);
+        if (n.x + NODE_W >= r.x && n.x <= r.x + r.w && n.y + h >= r.y && n.y <= r.y + r.h) sel.add(n.id);
+      }
+      renderProps(); redraw();
+    }
+  }
+  drag = null;
+});
+
+// ---------- drag & drop from library ----------
+canvas.addEventListener("dragover", (e) => e.preventDefault());
+canvas.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const type = e.dataTransfer.getData("text/type");
+  if (type && typeDef(type)) { const loc = toLocal(e); addNode(type, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); }
+});
+
+// ---------- context menu (add object) ----------
+canvas.addEventListener("contextmenu", (e) => {
+  if (e.target.closest(".link")) return;   // link has its own handler
+  e.preventDefault();
+  const loc = toLocal(e);
+  ctxmenu.innerHTML = "";
+  const cats = { input: "Inputs", control: "Control", output: "Outputs" };
+  for (const cat in cats) {
+    const h = document.createElement("div"); h.className = "mh"; h.textContent = cats[cat]; ctxmenu.appendChild(h);
+    META.types.filter(t => t.category === cat).forEach(t => {
+      const mi = document.createElement("div"); mi.className = "mi"; mi.textContent = t.name;
+      mi.addEventListener("click", () => { addNode(t.name, loc.x, loc.y); hideMenu(); });
+      ctxmenu.appendChild(mi);
+    });
+  }
+  const wrap = $("stage").getBoundingClientRect();
+  ctxmenu.style.left = (e.clientX - wrap.left) + "px";
+  ctxmenu.style.top = (e.clientY - wrap.top) + "px";
+  ctxmenu.classList.remove("hidden");
+});
+function hideMenu() { ctxmenu.classList.add("hidden"); }
+document.addEventListener("pointerdown", (e) => { if (!ctxmenu.contains(e.target)) hideMenu(); });
+
+// ---------- keyboard: delete / copy / paste ----------
+document.addEventListener("keydown", (e) => {
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelected(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === "c") { copySel(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === "v") { pasteClip(); }
+});
+function copySel() {
+  if (!sel.size) return;
+  const ns = nodes.filter(n => sel.has(n.id));
+  const ls = links.filter(l => sel.has(l.src) && sel.has(l.dst));
+  clipboard = JSON.parse(JSON.stringify({ nodes: ns, links: ls }));
+  setStatus(ns.length + " copied", "");
+}
+function pasteClip() {
+  if (!clipboard) return;
+  const idMap = {}; sel = new Set();
+  for (const c of clipboard.nodes) {
+    const n = { id: nextId++, type: c.type, name: uniqueName(c.name), order: nodes.length,
+                x: c.x + 24, y: c.y + 24, vals: JSON.parse(JSON.stringify(c.vals)) };
+    idMap[c.id] = n.id; nodes.push(n); sel.add(n.id);
+  }
+  for (const l of clipboard.links)
+    if (idMap[l.src] && idMap[l.dst]) links.push({ src: idMap[l.src], srcSlot: l.srcSlot, dst: idMap[l.dst], dstSlot: l.dstSlot });
+  renderProps(); redraw();
+}
+
+// ---------- program / clear / scan ----------
+function serialize() {
+  return {
+    scan_ms: Number($("scanMs").value) || 50,
+    objects: nodes.map((n, i) => ({ id: n.id, type: n.type, name: n.name, order: i, x: n.x, y: n.y, slots: n.vals })),
+    links: links.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
+  };
+}
+$("btnProgram").addEventListener("click", async () => {
+  setStatus("programming…", "");
+  try {
+    const r = await fetch("/api/program", { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify(serialize()) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) setStatus("programmed ✓", "ok");
+    else setStatus("rejected: " + (j.error || r.status), "err");
+  } catch (e) { setStatus("error: " + e.message, "err"); }
+});
+$("btnClear").addEventListener("click", () => {
+  if (!nodes.length || confirm("Clear the wiresheet? (the device keeps running until you Program)")) {
+    nodes = []; links = []; sel.clear(); nextId = 1; renderProps(); redraw(); setStatus("cleared", "");
+  }
+});
+$("scanMs").addEventListener("change", () => {
+  let v = Number($("scanMs").value); if (v < 10) v = 10; if (v > 60000) v = 60000; $("scanMs").value = v;
+});
+
+// ---------- load ----------
+function loadProgram(p) {
+  nodes = []; links = [];
+  $("scanMs").value = p.scan_ms || 50;
+  for (const o of (p.objects || [])) {
+    if (!typeDef(o.type)) continue;
+    const n = { id: o.id, type: o.type, name: o.name || o.type, order: o.order || 0,
+                x: o.x || 20, y: o.y || 20, vals: {} };
+    typeDef(o.type).slots.forEach(s => { if (s.dir !== "out") {
+      const v = o.slots ? o.slots[s.name] : undefined;
+      n.vals[s.name] = (v !== undefined) ? v : (s.type === "bool" ? (s.def !== 0) : s.def);
+    }});
+    nodes.push(n);
+  }
+  for (const l of (p.links || [])) links.push({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot });
+  nextId = nodes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+  sel.clear(); renderProps(); redraw();
+}
+
+async function init() {
+  try {
+    META = await (await fetch("/api/meta")).json();
+  } catch (e) { setStatus("cannot reach device API", "err"); return; }
+  renderLibrary();
+  try { loadProgram(await (await fetch("/api/program")).json()); }
+  catch (e) { redraw(); }
+  openLive();
+}
+
+// ---------- live monitor (WebSocket) ----------
+function openLive() {
+  let ws;
+  try { ws = new WebSocket("ws://" + location.host + "/ws"); }
+  catch (e) { return; }
+  ws.onmessage = (ev) => { try { applyLive(JSON.parse(ev.data)); } catch (e) {} };
+  ws.onclose = () => setTimeout(openLive, 3000);   // auto-reconnect
+}
+
+init();
