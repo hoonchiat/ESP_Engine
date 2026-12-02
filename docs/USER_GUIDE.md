@@ -1,0 +1,316 @@
+# ESP_Engine — User Guide
+
+ESP_Engine is a small **Niagara-style control engine** for the ESP32, programmed
+from a browser **wiresheet**. You drag function-block *objects* onto a sheet,
+wire their slots together, press **Program**, and the device runs that logic on a
+fixed scan — standalone, straight from flash, with no PC or browser attached
+afterward. It also exposes its points over **BACnet/IP** so a building-management
+system can read and command them.
+
+This guide covers installing, setting up, and operating the device. For the
+details of every function block, see the companion **[Object Guide](OBJECT_GUIDE.md)**.
+For the BACnet conformance statement, see **[PICS.md](PICS.md)**.
+
+---
+
+## 1. Supported boards
+
+ESP_Engine builds for three targets from one codebase. The UI is **data-driven**
+(it reads the chip's real capabilities from `/api/meta`), so the object library
+and pin dropdowns automatically match whichever board you flashed.
+
+| Target | `idf.py` target | Onboard RGB LED | Analog output (DAC) | ADC input GPIOs |
+| --- | --- | --- | --- | --- |
+| **ESP32-C6** | `esp32c6` | WS2812 on **GPIO8** | — (no DAC) | 0–6 |
+| **ESP32-WROOM** (classic ESP32) | `esp32` | none onboard | **GPIO25 / GPIO26** | 32–39 |
+| **ESP32-S3** | `esp32s3` | WS2812 on **GPIO48** (see note) | — (no DAC) | 1–10 |
+
+- The **WROOM** is the only target with a real DAC, so the **`AnalogOutput`**
+  object appears **only** in the WROOM build.
+- On many **YD-ESP32-S3** boards the onboard WS2812 data line is wired through an
+  **open solder jumper labelled "RGB"** — you must bridge that pad for the LED to
+  light. See [§10 Board-specific notes](#10-board-specific-notes).
+
+---
+
+## 2. Install the firmware
+
+### Option A — Web flasher (no toolchain)
+
+The repo ships a **self-contained Web-Serial flasher** that embeds all three
+builds and flashes the one matching your chip.
+
+1. Open `tools/flasher/ESP_Engine-flasher.html` in **desktop Chrome or Edge**
+   (Web Serial isn't available in Firefox, Safari, or on mobile).
+   > The committed repo contains the *template* and `build.ps1`; the ~4 MB
+   > generated `ESP_Engine-flasher.html` is produced locally — see
+   > `tools/flasher/build.ps1` for how to stage the firmware and regenerate it.
+2. **Choose firmware** — C6, WROOM, or S3.
+3. **Connect & verify chip** — plug the board in over USB, click connect, pick the
+   serial port. The flasher reads the chip and warns if it doesn't match your
+   choice.
+4. **Erase & flash** — wipes the chip and writes the firmware. Don't unplug until
+   it says *done*.
+
+> **Erase & flash wipes everything**, including any saved Wi-Fi credentials and
+> control program. You'll redo first-boot setup afterward.
+
+### Option B — Build from source (ESP-IDF v5.4.x)
+
+```powershell
+. C:\esp\v5.4.4\esp-idf\export.ps1
+idf.py set-target esp32c6        # or: esp32  |  esp32s3
+idf.py build
+idf.py -p COM7 flash monitor     # use your board's COM port
+```
+
+- `idf.py set-target` triggers a full clean rebuild (~4 min); re-running it for
+  the *same* target is a no-op.
+- To update firmware **without erasing** the saved program and Wi-Fi creds, use
+  `idf.py -p COMx app-flash` (an ordinary `flash` that doesn't change the
+  partition table also keeps NVS).
+
+---
+
+## 3. First boot — set Wi-Fi over the serial console
+
+The device has no default network. On first boot it waits for credentials on the
+**serial console** (UART0 over the USB bridge, **115200 baud, 8-N-1**, prompt
+`engine>`). Open a serial monitor (`idf.py monitor`, PuTTY, etc.) and:
+
+```text
+engine> wifi_set <ssid> <password>      # omit password for an open network
+engine> wifi_connect                    # join now (also auto-joins on next boot)
+engine> wifi_status                     # shows the assigned IP once connected
+```
+
+Credentials are stored in **NVS**, so the device rejoins automatically on every
+later boot. Note the **IP address** from `wifi_status` — that's where the
+wiresheet lives.
+
+Handy during setup: **`wifi_scan`** lists nearby APs with channel, RSSI, auth
+mode, and PHY — useful for confirming your SSID's band and security before
+`wifi_set`.
+
+---
+
+## 4. Open the wiresheet
+
+Point a browser on the same network at the device's IP:
+
+```
+http://<device-ip>/
+```
+
+You get the full editor. The page also works offline from the device — all
+assets are embedded in flash.
+
+---
+
+## 5. Build logic in the wiresheet
+
+The window has a **library** (left), a **canvas** (centre), and a **property
+panel** (right, appears when something is selected). The toolbar across the top
+has the scan controls and the **Program / Clear / Backup / Restore** buttons.
+
+### Add objects
+- **Drag** a type from the library onto the canvas, **or**
+- **Right-click** the canvas to add one at the cursor.
+
+The library is grouped **Inputs · Control · Outputs · BACnet**. Which types
+appear depends on the board (e.g. `AnalogOutput` only on WROOM).
+
+### Wire slots
+- Drag from a **right-side (output) port** to a **left-side (input) port**.
+- Links are **type-checked**: bool→bool and float→float only.
+- A link **copies** the source's `out` value into the destination's `in` each
+  scan. **Right-click a link to delete it.**
+
+### Edit properties — and the key distinction
+
+Select an object to open the property panel. You can edit its **name** and its
+**config/in slot** values (pins are dropdowns of valid GPIOs for your chip).
+
+There are **two different ways a value reaches the device**, and they behave
+differently:
+
+| Action | What happens | Program button |
+| --- | --- | --- |
+| **Live slot edit** — change a value in the property panel | Written to the running engine **immediately** (`POST /api/slot`); takes effect on the next scan and is persisted | **stays disabled** — no re-program needed |
+| **Structural edit** — add/delete an object, add/delete a link, move an object, rename, change scan rate, Clear, Restore | Changes the *sheet* but not yet the device | **enables** — press **Program** to push |
+
+So tuning a setpoint, a pin, or a gain is instant; changing the *shape* of the
+logic requires a **Program**. The Program button is **greyed out whenever the
+sheet matches the device**, which is your at-a-glance "saved?" indicator.
+
+### Scan rate and scan-time readout
+- Set the **scan period** (ms) in the toolbar (10–60000 ms, default 50). Changing
+  it is a structural edit — press Program to apply.
+- The small **scan-time readout** next to it shows how long one real scan cycle
+  actually takes, so you can tell how much headroom you have below the period.
+
+### Program / Clear
+- **Program** validates the whole sheet, persists it to NVS, and hot-swaps the
+  running logic. On success the status shows *programmed ✓* and the button greys
+  out.
+- **Clear** blanks the canvas. The device keeps running its current program until
+  you press **Program** on the empty sheet.
+
+### Live monitor
+Slot values stream from the device over a WebSocket (`/ws`, ~4 Hz) and overlay on
+the ports, so you watch the logic run live. The view **auto-reconnects** if the
+link drops (a 4 s watchdog bounds any stall), so you can leave it open.
+
+### Backup / Restore
+- **Backup** downloads the current sheet as `esp_engine_logic_<timestamp>.json`,
+  tagged with the chip it came from.
+- **Restore** loads a `.json` file back into the editor. It's **checked against
+  this board** first: every object type must exist on this chip and every pin
+  must be valid for it; any mismatches are listed and you confirm before it
+  loads. Restore is a structural change — review it, then press **Program**.
+
+This makes logic portable (e.g. C6 ↔ S3) with a clear "will this run here?"
+report before you commit it.
+
+---
+
+## 6. How the engine runs
+
+- A FreeRTOS **scan task** runs **every object once per cycle** (default 50 ms)
+  in the order **inputs → control → outputs**.
+- A value propagates **one link-hop per scan**. **Feedback loops are allowed** —
+  a value simply advances one stage each cycle.
+- The **whole program** (objects, links, values, names, positions, scan period)
+  is saved to **NVS** and **auto-runs on boot** — no browser needed to run.
+- Capacity: up to **64 objects** and **128 links**. NVS is sized (~152 KB) so a
+  full program (~16 KB JSON) persists with ample headroom.
+
+---
+
+## 7. BACnet/IP
+
+ESP_Engine includes a **BACnet/IP server** (ported pure-C stack) running on the
+same Wi-Fi station. It is **off until you add a `BACnetServer` object** and press
+Program.
+
+Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
+
+| Point | Driven by | Direction |
+| --- | --- | --- |
+| **AI** Analog Input | `AnalogInput.aiInst` | engine → BMS (read-only) |
+| **BI** Binary Input | `BinaryInput.biInst` | engine → BMS (read-only) |
+| **BO** Binary Output | `BinaryOutput.boInst` | engine → BMS (read-only status) |
+| **AO** Analog Output | `AnalogOutput.aoInst` (WROOM) | engine → BMS |
+| **AV** Analog Value | `BACnetAV` object | both — BMS can write it back |
+| **BV** Binary Value | `BACnetBV` object | both — BMS can write it back |
+
+- The **`BACnetServer`** object sets the **device instance, UDP port** (default
+  47808), and vendor id; these apply when you **Program**.
+- To publish an engine value, set the matching `*Inst` config slot on an
+  input/output object (`-1` = don't publish).
+- **`BACnetAV` / `BACnetBV`** are two-way: link their `in` to publish an engine
+  value to the BMS, and read their `out` to receive a value the BMS **writes**
+  (good for setpoints and commands coming *from* the building controller).
+
+Check status over serial with **`bacnet_status`** (running state, device id,
+ip:port, object count) or over HTTP at `GET /api/bacnet`. See
+**[PICS.md](PICS.md)** for the full conformance statement.
+
+---
+
+## 8. Serial console reference
+
+Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
+
+| Command | Description |
+| --- | --- |
+| `wifi_set <ssid> [password]` | Store Wi-Fi credentials in NVS |
+| `wifi_connect` | Connect now using stored credentials |
+| `wifi_disconnect` | Disconnect from the network |
+| `wifi_status` | Stored SSID, security, link state, IP |
+| `wifi_scan` | Scan nearby APs (SSID / ch / RSSI / auth / PHY) |
+| `wifi_erase` | Erase stored credentials |
+| `prog_show` | Dump the current program as JSON |
+| `prog_load "<json>"` | Load a program from JSON (serial form of `POST /api/program`; line limit ~1 KB) |
+| `prog_clear` | Clear the program (empty sheet) |
+| `prog_demo` | Load a built-in demo (pulses the onboard LED) |
+| `prog_live` | Print current live slot values as JSON |
+| `obj_count` | Number of loaded objects |
+| `scan_period [ms]` | Get or set the scan period |
+| `bacnet_status` | BACnet/IP server status |
+| `help` | List all commands |
+
+---
+
+## 9. HTTP / WebSocket API
+
+The wiresheet is built entirely on these endpoints; you can drive the device from
+your own tools the same way. All JSON responses send `Access-Control-Allow-Origin: *`.
+
+| Method & path | Purpose |
+| --- | --- |
+| `GET /api/meta` | Object-type catalog + valid pin lists + `chip` (drives the UI) |
+| `GET /api/program` | Current program as JSON (objects, links, scan) |
+| `POST /api/program` | Validate → persist → hot-swap a program (body ≤ 32 KB) |
+| `POST /api/slot` | Live-edit one slot `{id, slot, value}` without reprogramming |
+| `GET /api/bacnet` | BACnet server status (running, ip, port, instance, objects) |
+| `GET /ws` | WebSocket stream of live slot values (~4 Hz) |
+
+The **program JSON** shape (also what Backup saves):
+
+```json
+{
+  "scan_ms": 50,
+  "objects": [
+    { "id": 1, "type": "Ramp", "name": "pulse", "x": 40, "y": 40,
+      "slots": { "min": 0, "max": 150, "periodMs": 1500, "mode": 1, "enable": true } },
+    { "id": 2, "type": "RgbLed", "name": "led", "x": 320, "y": 40,
+      "slots": { "pin": 8, "num": 1, "r": 0, "g": 0, "b": 0 } }
+  ],
+  "links": [
+    { "src": 1, "srcSlot": "out", "dst": 2, "dstSlot": "g" }
+  ]
+}
+```
+
+---
+
+## 10. Board-specific notes
+
+**Onboard RGB LED (`RgbLed` default pin)**
+- **C6:** GPIO8. **S3:** GPIO48. **WROOM:** none — set `RgbLed.pin` to whatever
+  external WS2812 data line you wire.
+- **YD-ESP32-S3:** the onboard WS2812 is connected through an **open solder
+  jumper marked "RGB"** on the back. If the LED stays dark on GPIO48, bridge that
+  pad — the firmware is correct, the data line just isn't connected yet.
+
+**Analog input**
+- Channels aren't GPIO numbers except on the C6. The UI's pin dropdown always
+  shows the valid GPIOs for your chip; the firmware maps GPIO → ADC1 channel
+  internally. Input is 12-bit (0–4095) at 12 dB attenuation.
+
+**Analog output (WROOM only)**
+- `AnalogOutput.pin` must be **25 or 26** (the two DAC channels). `in` is a
+  **0–255** DAC code.
+
+**Flashing offsets** (for the flasher / manual `esptool`): bootloader at **0x0**
+on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
+**0x30000**.
+
+---
+
+## 11. Troubleshooting
+
+| Symptom | Likely cause / fix |
+| --- | --- |
+| Device never gets an IP | Wrong band/security — run `wifi_scan` and confirm the SSID is 2.4 GHz and the auth mode you expect. If the SSID is visible but auth keeps failing, check the **router isn't MAC-filtering** the board. |
+| `wifi_status` shows connected but page won't load | You're on a different subnet/VLAN than the device, or a client-isolation ("AP isolation") setting is blocking peer traffic. |
+| Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §10). Confirm `RgbLed.pin` = 48. |
+| `AnalogOutput` missing from the library | Expected on C6/S3 — only the WROOM has a DAC. |
+| Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
+| Program rejected | The status line / `POST /api/program` error names the reason (bad pin for this chip, duplicate name, too many objects/links, duplicate BACnet instance). |
+| Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |
+
+---
+
+*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*

@@ -8,6 +8,13 @@ scan — standalone, straight from flash, with no PC or browser needed after.
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
 device joins your network on boot and serves the wiresheet at its IP.
 
+## Documentation
+
+- **[User Guide](docs/USER_GUIDE.md)** — install, Wi-Fi setup, the wiresheet
+  editor, BACnet, console & API reference, per-board notes, troubleshooting.
+- **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
+- **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
+
 ## How it works
 
 - **Objects** have named **slots** (`config`, `in`, `out`). **Links** copy one
