@@ -115,6 +115,22 @@ static int cmd_scan_period(int argc, char **argv) {
     printf("scan period = %u ms\n", (unsigned)engine_get_scan_ms());
     return 0;
 }
+static int cmd_prog_demo(int argc, char **argv) {
+    (void)argc; (void)argv;
+    // Ramp (triangle 0..150 over 1.5s) -> RgbLed.g : onboard WS2812 pulses green.
+    static const char *demo =
+        "{\"scan_ms\":50,\"objects\":["
+        "{\"id\":1,\"type\":\"Ramp\",\"name\":\"pulse\",\"x\":40,\"y\":40,"
+          "\"slots\":{\"min\":0,\"max\":150,\"periodMs\":1500,\"mode\":1,\"enable\":true}},"
+        "{\"id\":2,\"type\":\"RgbLed\",\"name\":\"led\",\"x\":320,\"y\":40,"
+          "\"slots\":{\"pin\":8,\"num\":1,\"r\":0,\"g\":0,\"b\":0}}"
+        "],\"links\":[{\"src\":1,\"srcSlot\":\"out\",\"dst\":2,\"dstSlot\":\"g\"}]}";
+    char err[80] = {0};
+    esp_err_t e = engine_apply_json(demo, strlen(demo), err, sizeof(err));
+    if (e == ESP_OK) printf("Demo loaded: Ramp 'pulse' -> RgbLed.g (onboard LED should pulse green)\n");
+    else             printf("Demo failed: %s\n", err);
+    return 0;
+}
 
 static void register_simple(const char *cmd, const char *help,
                             esp_console_cmd_func_t func)
@@ -153,4 +169,5 @@ void console_register_commands(void)
     register_simple("prog_clear", "Clear the control program (empty sheet)", &cmd_prog_clear);
     register_simple("obj_count", "Show number of loaded objects", &cmd_obj_count);
     register_simple("scan_period", "Get/set engine scan period in ms: scan_period [ms]", &cmd_scan_period);
+    register_simple("prog_demo", "Load a demo program (pulses the onboard LED)", &cmd_prog_demo);
 }
