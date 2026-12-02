@@ -45,8 +45,9 @@ static void adc_ensure(void) {
 // eval functions (slot indices match the slot_def arrays below)
 // --------------------------------------------------------------------------
 static void ev_binin(obj_inst_t *o, float dt) { (void)dt;
-    int pin = (int)o->slots[0].v.f;
-    o->slots[1].v.b = (pin >= 0) ? (gpio_get_level(pin) != 0) : false;
+    int pin = (int)o->slots[0].v.f;                        // slots: pin,pull,invert,out
+    bool level = (pin >= 0) ? (gpio_get_level(pin) != 0) : false;
+    o->slots[3].v.b = o->slots[2].v.b ? !level : level;    // invert for active-low wiring
 }
 static void ev_anain(obj_inst_t *o, float dt) { (void)dt;
     if (s_adc && o->hw_aux >= 0) {
@@ -136,7 +137,18 @@ static esp_err_t bd_gpio(obj_inst_t *o, gpio_mode_t mode) {
     };
     return gpio_config(&c);
 }
-static esp_err_t bd_binin (obj_inst_t *o) { return bd_gpio(o, GPIO_MODE_INPUT); }
+static esp_err_t bd_binin(obj_inst_t *o) {
+    int pin = (int)o->slots[0].v.f;
+    if (pin < 0) return ESP_ERR_INVALID_ARG;
+    int pull = (int)o->slots[1].v.f;                       // 0=none, 1=up, 2=down
+    gpio_config_t c = {
+        .pin_bit_mask = 1ULL << pin, .mode = GPIO_MODE_INPUT,
+        .pull_up_en   = (pull == 1) ? GPIO_PULLUP_ENABLE   : GPIO_PULLUP_DISABLE,
+        .pull_down_en = (pull == 2) ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    return gpio_config(&c);
+}
 static esp_err_t bd_binout(obj_inst_t *o) { return bd_gpio(o, GPIO_MODE_OUTPUT); }
 
 static esp_err_t bd_anain(obj_inst_t *o) {
@@ -181,7 +193,8 @@ static void ub_rgb(obj_inst_t *o) {
 // --------------------------------------------------------------------------
 // slot definitions
 // --------------------------------------------------------------------------
-static const slot_def_t sd_binin[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_binin[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"pull",DIR_CONFIG,VT_FLOAT,1},
+                                      {"invert",DIR_CONFIG,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_anain[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_add2[]  = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_cmp[]   = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_BOOL,0}};
@@ -205,7 +218,7 @@ static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,8},{"num",DIR_C
 // type table (index == persisted-by-name; order only matters locally)
 // --------------------------------------------------------------------------
 static const obj_type_t TYPES[] = {
-    {"BinaryInput",  CAT_INPUT,   2, sd_binin,  ev_binin,  bd_binin,  NULL  },
+    {"BinaryInput",  CAT_INPUT,   4, sd_binin,  ev_binin,  bd_binin,  NULL  },
     {"AnalogInput",  CAT_INPUT,   2, sd_anain,  ev_anain,  bd_anain,  NULL  },
     {"Add2",         CAT_CONTROL, 3, sd_add2,   ev_add2,   NULL,      NULL  },
     {"Sub2",         CAT_CONTROL, 3, sd_add2,   ev_sub2,   NULL,      NULL  },

@@ -36,7 +36,7 @@ static void start_console(void)
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_cfg.prompt = "engine>";
-    repl_cfg.max_cmdline_length = 128;
+    repl_cfg.max_cmdline_length = 1024;   // prog_load takes a full JSON program
 
     esp_console_dev_uart_config_t uart_cfg = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_console_new_repl_uart(&uart_cfg, &repl_cfg, &repl));

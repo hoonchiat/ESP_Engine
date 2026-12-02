@@ -131,6 +131,22 @@ static int cmd_prog_demo(int argc, char **argv) {
     else             printf("Demo failed: %s\n", err);
     return 0;
 }
+static int cmd_prog_live(int argc, char **argv) {
+    (void)argc; (void)argv;
+    char *j = engine_live_json();
+    if (j) { printf("%s\n", j); free(j); }
+    return 0;
+}
+static struct { struct arg_str *json; struct arg_end *end; } load_args;
+static int cmd_prog_load(int argc, char **argv) {
+    int nerr = arg_parse(argc, argv, (void **)&load_args);
+    if (nerr != 0) { arg_print_errors(stderr, load_args.end, argv[0]); return 1; }
+    char err[80] = {0};
+    esp_err_t e = engine_apply_json(load_args.json->sval[0], strlen(load_args.json->sval[0]), err, sizeof(err));
+    if (e == ESP_OK) printf("Program loaded (%d objects).\n", engine_obj_count());
+    else             printf("Load failed: %s\n", err);
+    return 0;
+}
 
 static void register_simple(const char *cmd, const char *help,
                             esp_console_cmd_func_t func)
@@ -170,4 +186,14 @@ void console_register_commands(void)
     register_simple("obj_count", "Show number of loaded objects", &cmd_obj_count);
     register_simple("scan_period", "Get/set engine scan period in ms: scan_period [ms]", &cmd_scan_period);
     register_simple("prog_demo", "Load a demo program (pulses the onboard LED)", &cmd_prog_demo);
+    register_simple("prog_live", "Print live slot values as JSON", &cmd_prog_live);
+
+    load_args.json = arg_str1(NULL, NULL, "<json>", "program JSON (double-quoted)");
+    load_args.end  = arg_end(1);
+    const esp_console_cmd_t load_cmd = {
+        .command = "prog_load",
+        .help = "Load a program from JSON (serial equivalent of POST /api/program)",
+        .hint = NULL, .func = &cmd_prog_load, .argtable = &load_args,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&load_cmd));
 }
