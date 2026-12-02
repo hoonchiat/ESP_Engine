@@ -29,13 +29,14 @@ body{
 #topbar button.primary:hover{background:var(--accent)}
 .status{min-width:120px;font-size:12px}
 .status.ok{color:var(--good)} .status.err{color:var(--bad)}
+.scanact{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;min-width:92px}
+.scanact.warn{color:var(--out)} .scanact.over{color:var(--bad);font-weight:600}
 
 /* layout */
 #app{flex:1;display:flex;min-height:0}
 #library{flex:0 0 184px;background:var(--panel);border-right:1px solid var(--line);
   overflow:auto;padding:8px}
-#stage{flex:1;position:relative;overflow:hidden;background:
-  radial-gradient(circle at 1px 1px,#1c232c 1px,transparent 0) 0 0/22px 22px,var(--bg)}
+#stage{flex:1;position:relative;overflow:auto;background:var(--bg)}
 #props{flex:0 0 260px;background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:12px}
 .hidden{display:none !important}
 
@@ -49,7 +50,7 @@ body{
 .cat-input .dot{background:var(--in)} .cat-control .dot{background:var(--float)} .cat-output .dot{background:var(--out)}
 
 /* canvas */
-#canvas{width:100%;height:100%;display:block;outline:none;cursor:default}
+#canvas{display:block;outline:none;cursor:default}
 .node rect.body{fill:var(--panel2);stroke:var(--line);stroke-width:1.5;rx:8}
 .node.sel rect.body{stroke:var(--accent);stroke-width:2}
 .node rect.head{fill:#223049;rx:8}

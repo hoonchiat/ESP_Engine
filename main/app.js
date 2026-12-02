@@ -116,11 +116,19 @@ function draw() {
       txt.textContent = os.name + "=" + fmt(n.vals[os.name] ?? 0, os.type);
     }
   }
+
+  // size the canvas so the stage can scroll to reach off-view content
+  const stage = canvas.parentElement;
+  let w = stage.clientWidth, h = stage.clientHeight;
+  for (const n of nodes) { w = Math.max(w, n.x + NODE_W + 120); h = Math.max(h, n.y + nodeHeight(n) + 120); }
+  canvas.setAttribute("width", w); canvas.setAttribute("height", h);
+  const bg = $("bg"); if (bg) { bg.setAttribute("width", w); bg.setAttribute("height", h); }
 }
 
 // live value overlay (phase 3 feeds this)
 function applyLive(list) {
   for (const it of list) {
+    if (it.id === -1 && it.slot === "scan_us") { updateScanTime(it.v); continue; }
     const el = layerNodes.querySelector(`text[data-live="${it.id}/${it.slot}"]`);
     if (!el) continue;
     const n = nodeById(it.id); if (!n) continue;
@@ -181,6 +189,23 @@ function setStatus(msg, cls, autoMs) {
   }, autoMs);
 }
 
+// live-edit a slot on the device without reprogramming
+function liveSet(id, slot, value) {
+  fetch("/api/slot", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, slot, value }) })
+    .then(r => r.json())
+    .then(j => setStatus(j.ok ? ("set " + slot + " ✓") : ("set failed: " + (j.error || "")), j.ok ? "ok" : "err", j.ok ? 2000 : 4000))
+    .catch(() => setStatus("set failed", "err", 4000));
+}
+
+// actual scan-cycle time readout (vs the configured period)
+function updateScanTime(us) {
+  const el = $("scanActual"); if (!el) return;
+  const ms = us / 1000, period = Number($("scanMs").value) || 50;
+  el.textContent = "actual " + ms.toFixed(ms < 10 ? 2 : 1) + " ms";
+  el.className = "scanact" + (ms > period ? " over" : (ms > period * 0.8 ? " warn" : ""));
+}
+
 // ---------- property panel ----------
 function renderProps() {
   const p = $("props");
@@ -214,18 +239,18 @@ function renderProps() {
       [-1, ...pins].forEach(pn => { const o = document.createElement("option"); o.value = pn;
         o.textContent = pn < 0 ? "(none)" : "GPIO" + pn; selEl.appendChild(o); });
       selEl.value = n.vals[s.name];
-      selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); redraw(); });
+      selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); redraw(); });
       p.appendChild(selEl); return;
     }
     if (s.type === "bool") {
       const wrap = document.createElement("div"); wrap.className = "chk";
       const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!n.vals[s.name];
-      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; redraw(); });
+      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; liveSet(n.id, s.name, cb.checked); redraw(); });
       const sp = document.createElement("span"); sp.textContent = s.name;
       wrap.appendChild(cb); wrap.appendChild(sp); p.appendChild(wrap);
     } else {
       const inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.vals[s.name];
-      inp.addEventListener("change", () => { n.vals[s.name] = Number(inp.value); redraw(); });
+      inp.addEventListener("change", () => { n.vals[s.name] = Number(inp.value); liveSet(n.id, s.name, Number(inp.value)); redraw(); });
       p.appendChild(inp);
     }
   });
@@ -346,9 +371,9 @@ canvas.addEventListener("contextmenu", (e) => {
       ctxmenu.appendChild(mi);
     });
   }
-  const wrap = $("stage").getBoundingClientRect();
-  ctxmenu.style.left = (e.clientX - wrap.left) + "px";
-  ctxmenu.style.top = (e.clientY - wrap.top) + "px";
+  const stg = $("stage"), wrap = stg.getBoundingClientRect();
+  ctxmenu.style.left = (e.clientX - wrap.left + stg.scrollLeft) + "px";
+  ctxmenu.style.top = (e.clientY - wrap.top + stg.scrollTop) + "px";
   ctxmenu.classList.remove("hidden");
 });
 function hideMenu() { ctxmenu.classList.add("hidden"); }
@@ -449,5 +474,7 @@ function openLive() {
   ws.onmessage = (ev) => { try { applyLive(JSON.parse(ev.data)); } catch (e) {} };
   ws.onclose = () => setTimeout(openLive, 3000);   // auto-reconnect
 }
+
+window.addEventListener("resize", redraw);   // re-fit the canvas to the viewport
 
 init();

@@ -33,6 +33,10 @@ void bacnet_pub_bi(int inst, bool b);
 void bacnet_pub_bo(int inst, bool b);
 void bacnet_pub_bv(int inst, bool b);
 
+// Read a value point's Present_Value (e.g. written by a BACnet client).
+bool bacnet_read_av(int inst, float *v);
+bool bacnet_read_bv(int inst, float *v);
+
 bool bacnet_bridge_running(void);
 
 // Fill status for the UI/console. Any out pointer may be NULL.

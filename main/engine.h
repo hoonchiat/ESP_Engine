@@ -56,6 +56,7 @@ typedef struct obj_inst {
     float      state[STATE_WORDS];   // runtime scratch (not persisted)
     void      *hw, *hw2;             // runtime HW handles (not persisted)
     int        hw_aux;               // runtime HW aux (e.g. ADC channel)
+    uint16_t   in_driven;            // runtime: bitmask of IN slots fed by a link this scan
 } obj_inst_t;
 
 typedef struct { uint16_t src_obj, dst_obj; uint8_t src_slot, dst_slot; } link_t;
@@ -75,6 +76,10 @@ void      engine_init(void);                 // load from NVS + start scan task
 // On failure, writes a human-readable reason into err (if err != NULL).
 esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen);
 esp_err_t engine_clear(void);                // empty program + persist
+
+// Live-edit one slot on the running program (no reprogram); re-binds HW and
+// persists. value is coerced to the slot's type. config/in slots only.
+esp_err_t engine_set_slot(uint16_t id, const char *slot, double value, char *err, size_t errlen);
 
 // Serialization (caller frees the returned malloc'd string, or NULL on error)
 char     *engine_program_json(void);         // objects + links + scan (config/in)

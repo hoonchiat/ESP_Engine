@@ -124,8 +124,16 @@ static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,
 }
 // ---- BACnet objects ----
 static void ev_bacsrv(obj_inst_t *o, float dt) { (void)dt; o->slots[4].v.b = bacnet_bridge_running(); }
-static void ev_bacav (obj_inst_t *o, float dt) { (void)dt; bacnet_pub_av((int)o->slots[0].v.f, o->slots[1].v.f); }
-static void ev_bacbv (obj_inst_t *o, float dt) { (void)dt; bacnet_pub_bv((int)o->slots[0].v.f, o->slots[1].v.b); }
+static void ev_bacav(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in,out
+    int inst = (int)o->slots[0].v.f;
+    if (o->in_driven & (1u << 1)) bacnet_pub_av(inst, o->slots[1].v.f);  // in linked -> publish
+    float v; if (bacnet_read_av(inst, &v)) o->slots[2].v.f = v;          // out = point value (BMS)
+}
+static void ev_bacbv(obj_inst_t *o, float dt) { (void)dt;
+    int inst = (int)o->slots[0].v.f;
+    if (o->in_driven & (1u << 1)) bacnet_pub_bv(inst, o->slots[1].v.b);
+    float v; if (bacnet_read_bv(inst, &v)) o->slots[2].v.b = (v != 0);
+}
 static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
     if (!o->hw || !o->hw2) return;
     int n = (int)o->slots[1].v.f; if (n < 1) n = 1; if (n > 16) n = 16;
@@ -231,8 +239,8 @@ static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,8},{"num",DIR_C
 static const slot_def_t sd_bacsrv[]= {{"instance",DIR_CONFIG,VT_FLOAT,100},{"port",DIR_CONFIG,VT_FLOAT,47808},
                                       {"vendor",DIR_CONFIG,VT_FLOAT,0},{"enabled",DIR_CONFIG,VT_BOOL,1},
                                       {"online",DIR_OUT,VT_BOOL,0}};
-static const slot_def_t sd_bacav[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},{"in",DIR_IN,VT_FLOAT,0}};
-static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},{"in",DIR_IN,VT_BOOL,0}};
+static const slot_def_t sd_bacav[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},{"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},{"in",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
 
 // --------------------------------------------------------------------------
 // type table (index == persisted-by-name; order only matters locally)
@@ -258,8 +266,8 @@ static const obj_type_t TYPES[] = {
     {"BinaryOutput", CAT_OUTPUT,  4, sd_binout, ev_binout, bd_binout, NULL  },
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
-    {"BACnetAV",     CAT_OUTPUT,  2, sd_bacav,  ev_bacav,  NULL,      NULL  },
-    {"BACnetBV",     CAT_OUTPUT,  2, sd_bacbv,  ev_bacbv,  NULL,      NULL  },
+    {"BACnetAV",     CAT_OUTPUT,  3, sd_bacav,  ev_bacav,  NULL,      NULL  },
+    {"BACnetBV",     CAT_OUTPUT,  3, sd_bacbv,  ev_bacbv,  NULL,      NULL  },
 };
 #define NTYPES ((int)(sizeof(TYPES)/sizeof(TYPES[0])))
 

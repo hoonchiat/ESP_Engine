@@ -130,6 +130,48 @@ static esp_err_t bacnet_get(httpd_req_t *req) {
     return e;
 }
 
+// POST /api/slot {id, slot, value} -> live-edit one slot (no reprogram)
+static esp_err_t slot_post(httpd_req_t *req) {
+    httpd_resp_set_type(req, "application/json");
+    cors(req);
+    int total = req->content_len;
+    if (total <= 0 || total > 512) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
+    }
+    char buf[513];
+    int got = 0;
+    while (got < total) {
+        int r = httpd_req_recv(req, buf + got, total - got);
+        if (r <= 0) { httpd_resp_set_status(req, "400 Bad Request");
+                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
+        got += r;
+    }
+    buf[total] = '\0';
+    cJSON *j = cJSON_ParseWithLength(buf, total);
+    if (!j) { httpd_resp_set_status(req, "400 Bad Request");
+              return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"invalid JSON\"}"); }
+    cJSON *jid = cJSON_GetObjectItem(j, "id");
+    const char *slot = cJSON_GetStringValue(cJSON_GetObjectItem(j, "slot"));
+    cJSON *jv = cJSON_GetObjectItem(j, "value");
+    double val = cJSON_IsBool(jv) ? (cJSON_IsTrue(jv) ? 1 : 0) : (cJSON_IsNumber(jv) ? jv->valuedouble : 0);
+    char err[64] = {0};
+    esp_err_t e = (cJSON_IsNumber(jid) && slot)
+        ? engine_set_slot((uint16_t)jid->valuedouble, slot, val, err, sizeof(err))
+        : (snprintf(err, sizeof(err), "missing id/slot"), ESP_FAIL);
+    cJSON_Delete(j);
+    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_set_status(req, "400 Bad Request");
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", false);
+    cJSON_AddStringToObject(r, "error", err[0] ? err : "failed");
+    char *s = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
+    free(s);
+    return re;
+}
+
 // ---- WebSocket live monitor -----------------------------------------------
 #define WS_MAX 4
 static httpd_handle_t s_srv = NULL;
@@ -194,11 +236,13 @@ void web_api_register(httpd_handle_t server) {
     static const httpd_uri_t pget  = { .uri = "/api/program", .method = HTTP_GET,  .handler = program_get };
     static const httpd_uri_t ppost = { .uri = "/api/program", .method = HTTP_POST, .handler = program_post };
     static const httpd_uri_t bac   = { .uri = "/api/bacnet",  .method = HTTP_GET,  .handler = bacnet_get };
+    static const httpd_uri_t slot  = { .uri = "/api/slot",    .method = HTTP_POST, .handler = slot_post };
     static const httpd_uri_t ws    = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true };
     httpd_register_uri_handler(server, &meta);
     httpd_register_uri_handler(server, &pget);
     httpd_register_uri_handler(server, &ppost);
     httpd_register_uri_handler(server, &bac);
+    httpd_register_uri_handler(server, &slot);
     httpd_register_uri_handler(server, &ws);
     xTaskCreate(ws_push_task, "ws_push", 4096, NULL, 4, NULL);
     ESP_LOGI(TAG, "control-engine API + /ws registered");

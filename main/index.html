@@ -12,6 +12,7 @@
     <span class="sub">wiresheet</span>
     <span class="spacer"></span>
     <label class="scan">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
+    <span id="scanActual" class="scanact" title="actual time to run one scan cycle"></span>
     <button id="btnProgram" class="primary">Program</button>
     <button id="btnClear">Clear</button>
     <span id="status" class="status"></span>
@@ -22,6 +23,12 @@
 
     <main id="stage">
       <svg id="canvas" tabindex="0">
+        <defs>
+          <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="#1c232c"></circle>
+          </pattern>
+        </defs>
+        <rect id="bg" x="0" y="0" fill="url(#grid)"></rect>
         <g id="layerLinks"></g>
         <g id="layerNodes"></g>
         <rect id="rubber" class="rubber hidden" />

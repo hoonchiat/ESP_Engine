@@ -12,6 +12,7 @@
 #include "freertos/semphr.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "cJSON.h"
 
 static const char *TAG = "engine";
@@ -20,6 +21,7 @@ static const char *NVS_KEY = "graph";
 
 static program_t       *s_prog = NULL;      // active program (heap)
 static SemaphoreHandle_t s_lock = NULL;
+static volatile uint32_t s_scan_us = 0;     // last scan-cycle duration (microseconds)
 
 // --------------------------------------------------------------------------
 // helpers
@@ -60,10 +62,14 @@ static void compute_exec(program_t *p) {
 static void run_scan(program_t *p, float dt) {
     for (uint16_t k = 0; k < p->obj_count; k++) {
         obj_inst_t *o = &p->objs[p->exec[k]];
+        o->in_driven = 0;
         for (uint16_t l = 0; l < p->link_count; l++) {       // refresh linked inputs
             if (p->links[l].dst_obj == o->id) {
                 obj_inst_t *src = find_obj(p, p->links[l].src_obj);
-                if (src) o->slots[p->links[l].dst_slot].v = src->slots[p->links[l].src_slot].v;
+                if (src) {
+                    o->slots[p->links[l].dst_slot].v = src->slots[p->links[l].src_slot].v;
+                    o->in_driven |= (uint16_t)(1u << p->links[l].dst_slot);
+                }
             }
         }
         const obj_type_t *t = obj_type(o->type);
@@ -79,7 +85,13 @@ static void scan_task(void *arg) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_prog) {
             ms = s_prog->scan_ms ? s_prog->scan_ms : 50;
-            if (s_prog->obj_count) run_scan(s_prog, ms / 1000.0f);
+            if (s_prog->obj_count) {
+                int64_t t0 = esp_timer_get_time();
+                run_scan(s_prog, ms / 1000.0f);
+                s_scan_us = (uint32_t)(esp_timer_get_time() - t0);
+            } else {
+                s_scan_us = 0;
+            }
         }
         xSemaphoreGive(s_lock);
         vTaskDelayUntil(&last, pdMS_TO_TICKS(ms));
@@ -172,6 +184,11 @@ char *engine_program_json(void) {
 char *engine_live_json(void) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     cJSON *arr = cJSON_CreateArray();
+    cJSON *scan = cJSON_CreateObject();                      // meta: actual scan-cycle time
+    cJSON_AddNumberToObject(scan, "id", -1);
+    cJSON_AddStringToObject(scan, "slot", "scan_us");
+    cJSON_AddNumberToObject(scan, "v", s_scan_us);
+    cJSON_AddItemToArray(arr, scan);
     if (s_prog) for (uint16_t i = 0; i < s_prog->obj_count; i++) {
         obj_inst_t *o = &s_prog->objs[i];
         const obj_type_t *t = obj_type(o->type);
@@ -266,6 +283,30 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
         }
     }
 
+    // unique BACnet instance within each group (AI/AV/BI/BO/BV), range 0..7
+    {
+        struct { int grp, inst; } used[MAX_OBJS];
+        int nu = 0;
+        for (uint16_t i = 0; i < np->obj_count; i++) {
+            const obj_type_t *t = obj_type(np->objs[i].type);
+            int grp = -1; const char *sl = NULL;
+            if      (!strcmp(t->name, "BACnetAV"))     { grp = 0; sl = "inst"; }
+            else if (!strcmp(t->name, "BACnetBV"))     { grp = 1; sl = "inst"; }
+            else if (!strcmp(t->name, "AnalogInput"))  { grp = 2; sl = "aiInst"; }
+            else if (!strcmp(t->name, "BinaryInput"))  { grp = 3; sl = "biInst"; }
+            else if (!strcmp(t->name, "BinaryOutput")) { grp = 4; sl = "boInst"; }
+            if (grp < 0) continue;
+            int si = slot_index(t, sl);
+            if (si < 0) continue;
+            int inst = (int)np->objs[i].slots[si].v.f;
+            if (inst < 0) continue;                       // -1 = not mapped to BACnet
+            if (inst > 7) { emsg = "BACnet instance must be 0-7"; goto fail; }
+            for (int k = 0; k < nu; k++)
+                if (used[k].grp == grp && used[k].inst == inst) { emsg = "two objects share a BACnet instance"; goto fail; }
+            used[nu].grp = grp; used[nu].inst = inst; nu++;
+        }
+    }
+
     // links
     cJSON *links = cJSON_GetObjectItem(root, "links"), *jl = NULL;
     if (links && cJSON_IsArray(links)) cJSON_ArrayForEach(jl, links) {
@@ -330,6 +371,27 @@ esp_err_t engine_clear(void) {
     xSemaphoreGive(s_lock);
     if (old) free(old);
     bacnet_bridge_apply_from_program(np);   // no BACnetServer -> stops the server
+    persist_current();
+    return ESP_OK;
+}
+
+esp_err_t engine_set_slot(uint16_t id, const char *slot, double value, char *err, size_t errlen) {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    obj_inst_t *o = s_prog ? find_obj(s_prog, id) : NULL;
+    if (!o) { if (err) snprintf(err, errlen, "object not found"); xSemaphoreGive(s_lock); return ESP_FAIL; }
+    const obj_type_t *t = obj_type(o->type);
+    int si = slot_index(t, slot);
+    if (si < 0 || t->slots[si].dir == DIR_OUT) {
+        if (err) snprintf(err, errlen, "no settable slot '%s'", slot ? slot : "");
+        xSemaphoreGive(s_lock); return ESP_FAIL;
+    }
+    if (t->slots[si].type == VT_BOOL) o->slots[si].v.b = (value != 0);
+    else                              o->slots[si].v.f = (float)value;
+    if (t->unbind) t->unbind(o);           // a config change may need a HW re-bind
+    if (t->bind)   t->bind(o);
+    xSemaphoreGive(s_lock);
+
+    bacnet_bridge_apply_from_program(s_prog);   // in case a BACnetServer config slot changed
     persist_current();
     return ESP_OK;
 }
