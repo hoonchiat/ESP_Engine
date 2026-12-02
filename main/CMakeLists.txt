@@ -6,6 +6,7 @@ idf_component_register(
          "engine.c"
          "objects.c"
          "web_api.c"
+         "bacnet_bridge.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "index.html" "app.js" "style.css"
     PRIV_REQUIRES
@@ -21,4 +22,6 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_rmt
         json
+        bacnet
+        lwip
 )

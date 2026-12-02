@@ -1,6 +1,7 @@
 // engine.c - control-engine runtime: scan task, persistence, JSON, validation.
 #include "engine.h"
 #include "objects.h"
+#include "bacnet_bridge.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -301,6 +302,7 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
     xSemaphoreGive(s_lock);
     if (old) free(old);
 
+    bacnet_bridge_apply_from_program(np);   // (re)configure BACnet from BACnetServer obj
     persist_current();
     ESP_LOGI(TAG, "program applied: %u objects, %u links", np->obj_count, np->link_count);
     return ESP_OK;
@@ -327,6 +329,7 @@ esp_err_t engine_clear(void) {
     s_prog = np;
     xSemaphoreGive(s_lock);
     if (old) free(old);
+    bacnet_bridge_apply_from_program(np);   // no BACnetServer -> stops the server
     persist_current();
     return ESP_OK;
 }
@@ -376,4 +379,6 @@ void engine_init(void) {
     } else {
         ESP_LOGI(TAG, "no saved program; starting empty");
     }
+
+    bacnet_bridge_apply_from_program(s_prog);
 }

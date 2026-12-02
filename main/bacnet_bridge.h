@@ -1,0 +1,44 @@
+// bacnet_bridge.h - BACnet/IP server glue + control-engine publish bridge.
+//
+// Runs the ported pure-C BACnet stack on ESP_Engine's existing Wi-Fi station.
+// The BACnetServer wiresheet object configures it; the engine publishes values
+// into AI/AV/BI/BO/BV points that other BACnet systems can read.
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "engine.h"   // program_t
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Call once at startup (after wifi_manager_init). Inits the object store and a
+// manager task; the server stays off until a BACnetServer object enables it.
+void bacnet_bridge_init(void);
+
+// Set the desired server config; the manager task (re)starts/stops to match.
+void bacnet_bridge_apply(const char *name, uint32_t instance,
+                         uint16_t port, uint16_t vendor, bool enabled);
+
+// Scan a program for a BACnetServer object and apply it (or stop if absent).
+void bacnet_bridge_apply_from_program(program_t *p);
+
+// Publish an engine value to a BACnet point (no-op if inst outside 0..7).
+void bacnet_pub_ai(int inst, float v);
+void bacnet_pub_av(int inst, float v);
+void bacnet_pub_bi(int inst, bool b);
+void bacnet_pub_bo(int inst, bool b);
+void bacnet_pub_bv(int inst, bool b);
+
+bool bacnet_bridge_running(void);
+
+// Fill status for the UI/console. Any out pointer may be NULL.
+void bacnet_bridge_status(char *ip, size_t iplen, uint16_t *port,
+                          uint32_t *instance, int *objects, const char **name);
+
+#ifdef __cplusplus
+}
+#endif

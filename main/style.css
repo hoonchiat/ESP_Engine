@@ -64,6 +64,8 @@ body{
 .link{fill:none;stroke:#6e7681;stroke-width:2}
 .link:hover{stroke:var(--accent)}
 .link.bool{stroke:#6f54a8} .link.float{stroke:#3a6ea5}
+.link.sel{stroke:var(--accent);stroke-width:3}
+.link-hit{fill:none;stroke:transparent;stroke-width:14;cursor:pointer}
 .temp-link{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:5 4}
 .rubber{fill:rgba(47,129,247,.12);stroke:var(--accent);stroke-width:1;stroke-dasharray:4 3}
 

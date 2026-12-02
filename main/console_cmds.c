@@ -11,6 +11,7 @@
 
 #include "wifi_manager.h"
 #include "engine.h"
+#include "bacnet_bridge.h"
 
 // ---- wifi_set <ssid> [password] -------------------------------------------
 static struct {
@@ -147,6 +148,16 @@ static int cmd_prog_load(int argc, char **argv) {
     else             printf("Load failed: %s\n", err);
     return 0;
 }
+static int cmd_bacnet_status(int argc, char **argv) {
+    (void)argc; (void)argv;
+    char ip[16]; uint16_t port = 0; uint32_t inst = 0; int objs = 0; const char *name = "";
+    bacnet_bridge_status(ip, sizeof(ip), &port, &inst, &objs, &name);
+    printf("BACnet/IP : %s\n", bacnet_bridge_running() ? "running" : "stopped");
+    printf("  device  : %lu (%s)\n", (unsigned long)inst, name ? name : "");
+    printf("  ip:port : %s:%u\n", ip, port);
+    printf("  objects : %d\n", objs);
+    return 0;
+}
 
 static void register_simple(const char *cmd, const char *help,
                             esp_console_cmd_func_t func)
@@ -196,4 +207,6 @@ void console_register_commands(void)
         .hint = NULL, .func = &cmd_prog_load, .argtable = &load_args,
     };
     ESP_ERROR_CHECK(esp_console_cmd_register(&load_cmd));
+
+    register_simple("bacnet_status", "Show BACnet/IP server status", &cmd_bacnet_status);
 }

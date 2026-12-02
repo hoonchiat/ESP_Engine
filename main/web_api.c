@@ -11,6 +11,7 @@
 
 #include "engine.h"
 #include "objects.h"
+#include "bacnet_bridge.h"
 
 static const char *TAG = "web_api";
 #define MAX_BODY 32768
@@ -109,6 +110,26 @@ static esp_err_t program_post(httpd_req_t *req) {
     return re;
 }
 
+// GET /api/bacnet -> BACnet server status
+static esp_err_t bacnet_get(httpd_req_t *req) {
+    char ip[16]; uint16_t port = 0; uint32_t inst = 0; int objs = 0; const char *name = "";
+    bacnet_bridge_status(ip, sizeof(ip), &port, &inst, &objs, &name);
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "running", bacnet_bridge_running());
+    cJSON_AddStringToObject(r, "ip", ip);
+    cJSON_AddNumberToObject(r, "port", port);
+    cJSON_AddNumberToObject(r, "instance", inst);
+    cJSON_AddStringToObject(r, "name", name ? name : "");
+    cJSON_AddNumberToObject(r, "objects", objs);
+    char *s = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    httpd_resp_set_type(req, "application/json");
+    cors(req);
+    esp_err_t e = httpd_resp_sendstr(req, s ? s : "{}");
+    free(s);
+    return e;
+}
+
 // ---- WebSocket live monitor -----------------------------------------------
 #define WS_MAX 4
 static httpd_handle_t s_srv = NULL;
@@ -162,10 +183,12 @@ void web_api_register(httpd_handle_t server) {
     static const httpd_uri_t meta  = { .uri = "/api/meta",    .method = HTTP_GET,  .handler = meta_get };
     static const httpd_uri_t pget  = { .uri = "/api/program", .method = HTTP_GET,  .handler = program_get };
     static const httpd_uri_t ppost = { .uri = "/api/program", .method = HTTP_POST, .handler = program_post };
+    static const httpd_uri_t bac   = { .uri = "/api/bacnet",  .method = HTTP_GET,  .handler = bacnet_get };
     static const httpd_uri_t ws    = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true };
     httpd_register_uri_handler(server, &meta);
     httpd_register_uri_handler(server, &pget);
     httpd_register_uri_handler(server, &ppost);
+    httpd_register_uri_handler(server, &bac);
     httpd_register_uri_handler(server, &ws);
     xTaskCreate(ws_push_task, "ws_push", 4096, NULL, 4, NULL);
     ESP_LOGI(TAG, "control-engine API + /ws registered");

@@ -13,7 +13,9 @@ let nodes = [];                 // {id,type,name,order,x,y,vals:{slot:val}}
 let links = [];                 // {src,srcSlot,dst,dstSlot}
 let nextId = 1;
 let sel = new Set();            // selected node ids
+let selLink = null;             // selected link (for easy delete)
 let clipboard = null;           // {nodes:[...], links:[...]}
+let statusTimer = 0;
 
 // ---------- meta helpers ----------
 const typeDef = (name) => META.types.find(t => t.name === name);
@@ -62,19 +64,21 @@ function mk(tag, attrs, parent) {
 }
 
 function draw() {
-  // links
+  // links: a visible thin path + a wide transparent hit-path (easy to click)
   layerLinks.textContent = "";
   for (const l of links) {
     const a = nodeById(l.src), b = nodeById(l.dst);
     if (!a || !b) continue;
     const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
     const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
-    const path = mk("path", {
-      class: "link " + slotDef(a.type, l.srcSlot).type,
-      d: `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`,
-    }, layerLinks);
-    path.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation();
-      links = links.filter(x => x !== l); redraw(); });
+    const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+    const g = mk("g", {}, layerLinks);
+    mk("path", { class: "link " + slotDef(a.type, l.srcSlot).type + (l === selLink ? " sel" : ""), d }, g);
+    const hit = mk("path", { class: "link-hit", d }, g);
+    const del = () => { links = links.filter(x => x !== l); if (selLink === l) selLink = null; redraw(); };
+    hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); selLink = l; selectOnly(null); redraw(); });
+    hit.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); del(); });
+    hit.addEventListener("dblclick", (e) => { e.stopPropagation(); del(); });
   }
   // nodes
   layerNodes.textContent = "";
@@ -168,7 +172,14 @@ function addLink(src, srcSlot, dst, dstSlot) {
 
 // ---------- selection ----------
 function selectOnly(id) { sel = new Set(id != null ? [id] : []); renderProps(); }
-function setStatus(msg, cls) { statusEl.textContent = msg || ""; statusEl.className = "status " + (cls || ""); }
+function setStatus(msg, cls, autoMs) {
+  statusEl.textContent = msg || "";
+  statusEl.className = "status " + (cls || "");
+  if (statusTimer) { clearTimeout(statusTimer); statusTimer = 0; }
+  if (msg && autoMs) statusTimer = setTimeout(() => {
+    statusEl.textContent = ""; statusEl.className = "status"; statusTimer = 0;
+  }, autoMs);
+}
 
 // ---------- property panel ----------
 function renderProps() {
@@ -219,6 +230,14 @@ function renderProps() {
     }
   });
 
+  if (n.type === "BACnetServer") {
+    const box = document.createElement("div"); box.className = "hint"; box.textContent = "loading status…"; p.appendChild(box);
+    fetch("/api/bacnet").then(r => r.json()).then(j => {
+      box.innerHTML = "<b>Server status</b><br>state: " + (j.running ? "running ✓" : "stopped") +
+        "<br>ip:port: " + j.ip + ":" + j.port + "<br>device: " + j.instance + "<br>objects: " + j.objects;
+    }).catch(() => { box.textContent = "status unavailable"; });
+  }
+
   const del = document.createElement("button"); del.className = "del"; del.textContent = "Delete object";
   del.addEventListener("click", deleteSelected); p.appendChild(del);
 
@@ -234,6 +253,7 @@ let drag = null;  // {mode, ...}
 
 canvas.addEventListener("pointerdown", (e) => {
   hideMenu();
+  if (selLink) { selLink = null; redraw(); }
   const port = e.target.closest(".port");
   const nodeG = e.target.closest(".node");
   const loc = toLocal(e);
@@ -337,7 +357,11 @@ document.addEventListener("pointerdown", (e) => { if (!ctxmenu.contains(e.target
 // ---------- keyboard: delete / copy / paste ----------
 document.addEventListener("keydown", (e) => {
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
-  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelected(); }
+  if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    if (selLink) { links = links.filter(x => x !== selLink); selLink = null; redraw(); }
+    else deleteSelected();
+  }
   else if ((e.ctrlKey || e.metaKey) && e.key === "c") { copySel(); }
   else if ((e.ctrlKey || e.metaKey) && e.key === "v") { pasteClip(); }
 });
@@ -375,7 +399,7 @@ $("btnProgram").addEventListener("click", async () => {
     const r = await fetch("/api/program", { method: "POST", headers: { "Content-Type": "application/json" },
                                              body: JSON.stringify(serialize()) });
     const j = await r.json().catch(() => ({}));
-    if (r.ok && j.ok) setStatus("programmed ✓", "ok");
+    if (r.ok && j.ok) setStatus("programmed ✓", "ok", 5000);
     else setStatus("rejected: " + (j.error || r.status), "err");
   } catch (e) { setStatus("error: " + e.message, "err"); }
 });

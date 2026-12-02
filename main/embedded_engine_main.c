@@ -17,6 +17,7 @@
 #include "web_server.h"
 #include "console_cmds.h"
 #include "engine.h"
+#include "bacnet_bridge.h"
 
 static const char *TAG = "engine";
 
@@ -52,6 +53,7 @@ void app_main(void)
     init_nvs();
     wifi_manager_init();
     ESP_ERROR_CHECK(web_server_start());
+    bacnet_bridge_init();   // BACnet object store + manager task (server off until enabled)
     engine_init();   // load saved program (if any) and start the scan task
 
     if (wifi_manager_has_credentials()) {

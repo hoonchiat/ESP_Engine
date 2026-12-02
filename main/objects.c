@@ -1,5 +1,6 @@
 // objects.c - object-type registry, evaluation, and HW binding.
 #include "objects.h"
+#include "bacnet_bridge.h"
 
 #include <string.h>
 
@@ -44,16 +45,21 @@ static void adc_ensure(void) {
 // --------------------------------------------------------------------------
 // eval functions (slot indices match the slot_def arrays below)
 // --------------------------------------------------------------------------
-static void ev_binin(obj_inst_t *o, float dt) { (void)dt;
-    int pin = (int)o->slots[0].v.f;                        // slots: pin,pull,invert,out
+static void ev_binin(obj_inst_t *o, float dt) { (void)dt;  // slots: pin,pull,invert,biInst,out
+    int pin = (int)o->slots[0].v.f;
     bool level = (pin >= 0) ? (gpio_get_level(pin) != 0) : false;
-    o->slots[3].v.b = o->slots[2].v.b ? !level : level;    // invert for active-low wiring
+    bool out = o->slots[2].v.b ? !level : level;           // invert for active-low wiring
+    o->slots[4].v.b = out;
+    int bi = (int)o->slots[3].v.f;
+    if (bi >= 0) bacnet_pub_bi(bi, out);
 }
-static void ev_anain(obj_inst_t *o, float dt) { (void)dt;
+static void ev_anain(obj_inst_t *o, float dt) { (void)dt;   // slots: pin,aiInst,out
     if (s_adc && o->hw_aux >= 0) {
         int raw = 0;
-        if (adc_oneshot_read(s_adc, o->hw_aux, &raw) == ESP_OK) o->slots[1].v.f = (float)raw;
+        if (adc_oneshot_read(s_adc, o->hw_aux, &raw) == ESP_OK) o->slots[2].v.f = (float)raw;
     }
+    int ai = (int)o->slots[1].v.f;
+    if (ai >= 0) bacnet_pub_ai(ai, o->slots[2].v.f);
 }
 static void ev_add2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f + o->slots[1].v.f; }
 static void ev_sub2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f - o->slots[1].v.f; }
@@ -109,11 +115,17 @@ static void ev_rl(obj_inst_t *o, float dt) {
     else                cur  = tgt;
     o->state[0]=cur; o->slots[2].v.f=cur;
 }
-static void ev_binout(obj_inst_t *o, float dt) { (void)dt;
-    int pin=(int)o->slots[0].v.f; bool v=o->slots[1].v.b;
+static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,val,out
+    int pin = (int)o->slots[0].v.f; bool v = o->slots[2].v.b;
     if (pin >= 0) gpio_set_level(pin, v ? 1 : 0);
-    o->slots[2].v.b = v;
+    o->slots[3].v.b = v;
+    int bo = (int)o->slots[1].v.f;
+    if (bo >= 0) bacnet_pub_bo(bo, v);
 }
+// ---- BACnet objects ----
+static void ev_bacsrv(obj_inst_t *o, float dt) { (void)dt; o->slots[4].v.b = bacnet_bridge_running(); }
+static void ev_bacav (obj_inst_t *o, float dt) { (void)dt; bacnet_pub_av((int)o->slots[0].v.f, o->slots[1].v.f); }
+static void ev_bacbv (obj_inst_t *o, float dt) { (void)dt; bacnet_pub_bv((int)o->slots[0].v.f, o->slots[1].v.b); }
 static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
     if (!o->hw || !o->hw2) return;
     int n = (int)o->slots[1].v.f; if (n < 1) n = 1; if (n > 16) n = 16;
@@ -194,8 +206,10 @@ static void ub_rgb(obj_inst_t *o) {
 // slot definitions
 // --------------------------------------------------------------------------
 static const slot_def_t sd_binin[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"pull",DIR_CONFIG,VT_FLOAT,1},
-                                      {"invert",DIR_CONFIG,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
-static const slot_def_t sd_anain[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"out",DIR_OUT,VT_FLOAT,0}};
+                                      {"invert",DIR_CONFIG,VT_BOOL,0},{"biInst",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_anain[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"aiInst",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_add2[]  = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_cmp[]   = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_gate2[] = {{"a",DIR_IN,VT_BOOL,0},{"b",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
@@ -210,16 +224,22 @@ static const slot_def_t sd_ramp[]  = {{"min",DIR_CONFIG,VT_FLOAT,0},{"max",DIR_C
                                       {"periodMs",DIR_CONFIG,VT_FLOAT,1000},{"mode",DIR_CONFIG,VT_FLOAT,0},
                                       {"enable",DIR_IN,VT_BOOL,1},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_rl[]    = {{"rate",DIR_CONFIG,VT_FLOAT,10},{"target",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
-static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"val",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"val",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,8},{"num",DIR_CONFIG,VT_FLOAT,1},
                                       {"r",DIR_IN,VT_FLOAT,0},{"g",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0}};
+static const slot_def_t sd_bacsrv[]= {{"instance",DIR_CONFIG,VT_FLOAT,100},{"port",DIR_CONFIG,VT_FLOAT,47808},
+                                      {"vendor",DIR_CONFIG,VT_FLOAT,0},{"enabled",DIR_CONFIG,VT_BOOL,1},
+                                      {"online",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_bacav[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},{"in",DIR_IN,VT_FLOAT,0}};
+static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},{"in",DIR_IN,VT_BOOL,0}};
 
 // --------------------------------------------------------------------------
 // type table (index == persisted-by-name; order only matters locally)
 // --------------------------------------------------------------------------
 static const obj_type_t TYPES[] = {
-    {"BinaryInput",  CAT_INPUT,   4, sd_binin,  ev_binin,  bd_binin,  NULL  },
-    {"AnalogInput",  CAT_INPUT,   2, sd_anain,  ev_anain,  bd_anain,  NULL  },
+    {"BinaryInput",  CAT_INPUT,   5, sd_binin,  ev_binin,  bd_binin,  NULL  },
+    {"AnalogInput",  CAT_INPUT,   3, sd_anain,  ev_anain,  bd_anain,  NULL  },
     {"Add2",         CAT_CONTROL, 3, sd_add2,   ev_add2,   NULL,      NULL  },
     {"Sub2",         CAT_CONTROL, 3, sd_add2,   ev_sub2,   NULL,      NULL  },
     {"CEq",          CAT_CONTROL, 3, sd_cmp,    ev_ceq,    NULL,      NULL  },
@@ -235,8 +255,11 @@ static const obj_type_t TYPES[] = {
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },
     {"Ramp",         CAT_CONTROL, 6, sd_ramp,   ev_ramp,   NULL,      NULL  },
     {"RateLimiter",  CAT_CONTROL, 3, sd_rl,     ev_rl,     NULL,      NULL  },
-    {"BinaryOutput", CAT_OUTPUT,  3, sd_binout, ev_binout, bd_binout, NULL  },
+    {"BinaryOutput", CAT_OUTPUT,  4, sd_binout, ev_binout, bd_binout, NULL  },
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
+    {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
+    {"BACnetAV",     CAT_OUTPUT,  2, sd_bacav,  ev_bacav,  NULL,      NULL  },
+    {"BACnetBV",     CAT_OUTPUT,  2, sd_bacbv,  ev_bacbv,  NULL,      NULL  },
 };
 #define NTYPES ((int)(sizeof(TYPES)/sizeof(TYPES[0])))
 
