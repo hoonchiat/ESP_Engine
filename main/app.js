@@ -516,11 +516,18 @@ async function init() {
 
 // ---------- live monitor (WebSocket) ----------
 function openLive() {
-  let ws;
+  let ws, wd;
+  // Watchdog: live frames arrive ~every 250 ms. If none arrives for 4 s the
+  // link has stalled (a half-dead TCP socket won't fire onclose for a long
+  // time), so force-close and let onclose reconnect -- bounds any freeze to
+  // a few seconds instead of a full TCP timeout.
+  const kick = () => { clearTimeout(wd); wd = setTimeout(() => { try { ws.close(); } catch (e) {} }, 4000); };
   try { ws = new WebSocket("ws://" + location.host + "/ws"); }
-  catch (e) { return; }
-  ws.onmessage = (ev) => { try { applyLive(JSON.parse(ev.data)); } catch (e) {} };
-  ws.onclose = () => setTimeout(openLive, 3000);   // auto-reconnect
+  catch (e) { setTimeout(openLive, 3000); return; }
+  ws.onopen = kick;
+  ws.onmessage = (ev) => { kick(); try { applyLive(JSON.parse(ev.data)); } catch (e) {} };
+  ws.onerror = () => { try { ws.close(); } catch (e) {} };
+  ws.onclose = () => { clearTimeout(wd); setTimeout(openLive, 2000); };   // auto-reconnect
 }
 
 window.addEventListener("resize", redraw);   // re-fit the canvas to the viewport

@@ -176,17 +176,22 @@ static esp_err_t slot_post(httpd_req_t *req) {
 // ---- WebSocket live monitor -----------------------------------------------
 #define WS_MAX 4
 static httpd_handle_t s_srv = NULL;
-static int s_ws_fd[WS_MAX];     // 0 == free slot (real socket fds are > 0)
+static int s_ws_fd[WS_MAX];            // 0 == free slot (real socket fds are > 0)
+static volatile bool s_ws_busy[WS_MAX]; // a live frame is queued/in-flight for this slot
 
+static int ws_slot_of(int fd) {
+    for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == fd) return i;
+    return -1;
+}
 static void ws_drop_fd(int fd) {
-    for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == fd) s_ws_fd[i] = 0;
+    for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == fd) { s_ws_fd[i] = 0; s_ws_busy[i] = false; }
 }
 
 // GET /ws -> upgrade; track client fd, drain inbound frames.
 static esp_err_t ws_handler(httpd_req_t *req) {
     if (req->method == HTTP_GET) {                 // handshake completed by framework
         int fd = httpd_req_to_sockfd(req);
-        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == 0) { s_ws_fd[i] = fd; break; }
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == 0) { s_ws_fd[i] = fd; s_ws_busy[i] = false; break; }
         ESP_LOGI(TAG, "ws client %d connected", fd);
         return ESP_OK;
     }
@@ -208,8 +213,12 @@ typedef struct { int fd; char *data; } wsmsg_t;
 static void ws_send_cb(void *arg) {                // runs on the httpd task
     wsmsg_t *m = arg;
     httpd_ws_frame_t f = { .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)m->data, .len = strlen(m->data) };
-    if (httpd_ws_send_frame_async(s_srv, m->fd, &f) != ESP_OK)
-        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == m->fd) s_ws_fd[i] = 0;   // drop dead client
+    esp_err_t e = httpd_ws_send_frame_async(s_srv, m->fd, &f);
+    int i = ws_slot_of(m->fd);
+    if (i >= 0) {
+        s_ws_busy[i] = false;                      // this slot can be fed again
+        if (e != ESP_OK) s_ws_fd[i] = 0;           // drop dead client
+    }
     free(m->data); free(m);
 }
 static void ws_push_task(void *arg) {
@@ -217,15 +226,23 @@ static void ws_push_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(250));
         bool any = false;
-        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i]) any = true;
-        if (!any) continue;
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] && !s_ws_busy[i]) any = true;
+        if (!any) continue;                        // nobody idle -> skip this tick
         char *j = engine_live_json();
         if (!j) continue;
-        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i]) {
+        // Backpressure: queue at most ONE live frame per client at a time. If a
+        // client's previous frame is still in flight (slow / stalled link), skip
+        // it this tick instead of piling up strdup'd frames on the httpd queue --
+        // that backlog is what made the wiresheet lag then jump.
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] && !s_ws_busy[i]) {
             wsmsg_t *m = malloc(sizeof(*m));
             if (!m) break;
             m->fd = s_ws_fd[i]; m->data = strdup(j);
-            if (!m->data || httpd_queue_work(s_srv, ws_send_cb, m) != ESP_OK) { free(m->data); free(m); }
+            if (!m->data) { free(m); continue; }
+            s_ws_busy[i] = true;
+            if (httpd_queue_work(s_srv, ws_send_cb, m) != ESP_OK) {
+                s_ws_busy[i] = false; free(m->data); free(m);
+            }
         }
         free(j);
     }

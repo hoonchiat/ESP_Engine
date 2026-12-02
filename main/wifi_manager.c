@@ -76,6 +76,12 @@ void wifi_manager_init(void)
     // driver's own copy in RAM only.
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_start());
+
+    // Mains-powered controller: disable Wi-Fi modem sleep. Default power save
+    // batches downlink to the DTIM beacon, which delays TCP ACKs and makes the
+    // /ws live stream stutter and the web UI feel frozen. NONE keeps latency low
+    // (also steadier for BACnet/IP UDP).
+    esp_wifi_set_ps(WIFI_PS_NONE);
 }
 
 // ---------------------------------------------------------------------------

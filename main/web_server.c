@@ -104,6 +104,9 @@ esp_err_t web_server_start(void)
     config.lru_purge_enable = true;
     config.max_uri_handlers = 16;      // root + assets + status + api + ws
     config.stack_size = 8192;          // handlers build JSON with cJSON
+    // Bound a stuck send (slow/half-dead WS client) so it cannot block the
+    // single httpd task for the default 10 s and freeze the whole server.
+    config.send_wait_timeout = 4;      // seconds
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
