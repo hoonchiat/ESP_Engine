@@ -135,6 +135,10 @@ static esp_err_t bacnet_get(httpd_req_t *req) {
 static httpd_handle_t s_srv = NULL;
 static int s_ws_fd[WS_MAX];     // 0 == free slot (real socket fds are > 0)
 
+static void ws_drop_fd(int fd) {
+    for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == fd) s_ws_fd[i] = 0;
+}
+
 // GET /ws -> upgrade; track client fd, drain inbound frames.
 static esp_err_t ws_handler(httpd_req_t *req) {
     if (req->method == HTTP_GET) {                 // handshake completed by framework
@@ -144,10 +148,16 @@ static esp_err_t ws_handler(httpd_req_t *req) {
         return ESP_OK;
     }
     httpd_ws_frame_t f = { .type = HTTPD_WS_TYPE_TEXT };
-    if (httpd_ws_recv_frame(req, &f, 0) == ESP_OK && f.len) {
+    esp_err_t r = httpd_ws_recv_frame(req, &f, 0);
+    if (r != ESP_OK) {                             // invalid/broken frame -> drop the client
+        ws_drop_fd(httpd_req_to_sockfd(req));
+        return r;                                  // non-OK makes httpd close the session
+    }
+    if (f.len) {
         uint8_t *b = calloc(1, f.len + 1);
         if (b) { f.payload = b; httpd_ws_recv_frame(req, &f, f.len); free(b); }
     }
+    if (f.type == HTTPD_WS_TYPE_CLOSE) ws_drop_fd(httpd_req_to_sockfd(req));
     return ESP_OK;
 }
 
