@@ -1,12 +1,13 @@
 # Rebuilds ESP_Engine-flasher.html from flash-template.html + esptool.mjs + the
-# staged firmware in fw\c6 and fw\esp32. The page reads the connected chip and
-# flashes the matching build (Web Serial, offline, self-contained).
+# staged firmware in fw\c6, fw\esp32 and fw\s3. The page reads the connected chip
+# and flashes the matching build (Web Serial, offline, self-contained).
 #
 # Stage firmware after building each target (from the project root), e.g.:
 #   idf.py set-target esp32c6 ; idf.py build
 #     copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
 #          build\ESP_Engine.bin   ->  tools\flasher\fw\c6\
 #   idf.py set-target esp32    ; idf.py build   (same three -> tools\flasher\fw\esp32\)
+#   idf.py set-target esp32s3  ; idf.py build   (same three -> tools\flasher\fw\s3\)
 # Then:  powershell -ExecutionPolicy Bypass -File .\build.ps1
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -39,6 +40,7 @@ function FwEntry($key, $chip, $label, $desc, $dir, $blOffset) {
 $entries = @()
 $entries += FwEntry 'c6'    'ESP32-C6' 'ESP_Engine - ESP32-C6'    'Control engine + wiresheet + BACnet/IP' (Join-Path $here 'fw\c6')    0
 $entries += FwEntry 'esp32' 'ESP32'    'ESP_Engine - ESP32-WROOM' 'Control engine + wiresheet + BACnet/IP + DAC AnalogOutput' (Join-Path $here 'fw\esp32') 4096
+$entries += FwEntry 's3'    'ESP32-S3' 'ESP_Engine - ESP32-S3'    'Control engine + wiresheet + BACnet/IP (onboard WS2812 on GPIO48)' (Join-Path $here 'fw\s3') 0
 $entries = @($entries | Where-Object { $_ })
 if ($entries.Count -eq 0) { throw 'No firmware staged. Build a target and copy its bins into fw\<chip>\ first.' }
 $fw = 'window.FW={' + ($entries -join ',') + '};'
