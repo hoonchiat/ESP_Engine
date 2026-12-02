@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include "cJSON.h"
 
@@ -107,12 +109,64 @@ static esp_err_t program_post(httpd_req_t *req) {
     return re;
 }
 
+// ---- WebSocket live monitor -----------------------------------------------
+#define WS_MAX 4
+static httpd_handle_t s_srv = NULL;
+static int s_ws_fd[WS_MAX];     // 0 == free slot (real socket fds are > 0)
+
+// GET /ws -> upgrade; track client fd, drain inbound frames.
+static esp_err_t ws_handler(httpd_req_t *req) {
+    if (req->method == HTTP_GET) {                 // handshake completed by framework
+        int fd = httpd_req_to_sockfd(req);
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == 0) { s_ws_fd[i] = fd; break; }
+        ESP_LOGI(TAG, "ws client %d connected", fd);
+        return ESP_OK;
+    }
+    httpd_ws_frame_t f = { .type = HTTPD_WS_TYPE_TEXT };
+    if (httpd_ws_recv_frame(req, &f, 0) == ESP_OK && f.len) {
+        uint8_t *b = calloc(1, f.len + 1);
+        if (b) { f.payload = b; httpd_ws_recv_frame(req, &f, f.len); free(b); }
+    }
+    return ESP_OK;
+}
+
+typedef struct { int fd; char *data; } wsmsg_t;
+static void ws_send_cb(void *arg) {                // runs on the httpd task
+    wsmsg_t *m = arg;
+    httpd_ws_frame_t f = { .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)m->data, .len = strlen(m->data) };
+    if (httpd_ws_send_frame_async(s_srv, m->fd, &f) != ESP_OK)
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == m->fd) s_ws_fd[i] = 0;   // drop dead client
+    free(m->data); free(m);
+}
+static void ws_push_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+        bool any = false;
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i]) any = true;
+        if (!any) continue;
+        char *j = engine_live_json();
+        if (!j) continue;
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i]) {
+            wsmsg_t *m = malloc(sizeof(*m));
+            if (!m) break;
+            m->fd = s_ws_fd[i]; m->data = strdup(j);
+            if (!m->data || httpd_queue_work(s_srv, ws_send_cb, m) != ESP_OK) { free(m->data); free(m); }
+        }
+        free(j);
+    }
+}
+
 void web_api_register(httpd_handle_t server) {
+    s_srv = server;
     static const httpd_uri_t meta  = { .uri = "/api/meta",    .method = HTTP_GET,  .handler = meta_get };
     static const httpd_uri_t pget  = { .uri = "/api/program", .method = HTTP_GET,  .handler = program_get };
     static const httpd_uri_t ppost = { .uri = "/api/program", .method = HTTP_POST, .handler = program_post };
+    static const httpd_uri_t ws    = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true };
     httpd_register_uri_handler(server, &meta);
     httpd_register_uri_handler(server, &pget);
     httpd_register_uri_handler(server, &ppost);
-    ESP_LOGI(TAG, "control-engine API registered");
+    httpd_register_uri_handler(server, &ws);
+    xTaskCreate(ws_push_task, "ws_push", 4096, NULL, 4, NULL);
+    ESP_LOGI(TAG, "control-engine API + /ws registered");
 }
