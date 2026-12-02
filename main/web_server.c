@@ -1,0 +1,115 @@
+// web_server.c - esp_http_server serving an embedded status page + /api/status.
+#include "web_server.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_http_server.h"
+#include "esp_chip_info.h"
+#include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_log.h"
+
+#include "wifi_manager.h"
+
+static const char *TAG = "web";
+static httpd_handle_t s_server = NULL;
+
+// index.html is embedded via EMBED_TXTFILES in main/CMakeLists.txt.
+extern const char index_html_start[] asm("_binary_index_html_start");
+
+// Escape a string into a JSON-safe buffer (handles " and \ and control chars).
+static void json_escape(const char *in, char *out, size_t out_len)
+{
+    size_t o = 0;
+    for (size_t i = 0; in[i] != '\0' && o + 2 < out_len; i++) {
+        char c = in[i];
+        if (c == '"' || c == '\\') {
+            out[o++] = '\\';
+            out[o++] = c;
+        } else if ((unsigned char)c < 0x20) {
+            // skip control characters
+        } else {
+            out[o++] = c;
+        }
+    }
+    out[o] = '\0';
+}
+
+// GET / -> status dashboard
+static esp_err_t root_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, index_html_start, HTTPD_RESP_USE_STRLEN);
+}
+
+// GET /api/status -> JSON device/Wi-Fi status
+static esp_err_t status_handler(httpd_req_t *req)
+{
+    char ssid[WIFI_SSID_MAXLEN + 1];
+    char pass[WIFI_PASS_MAXLEN + 1];
+    wifi_manager_get_credentials(ssid, sizeof(ssid), pass, sizeof(pass));
+
+    char ssid_esc[WIFI_SSID_MAXLEN * 2 + 1];
+    json_escape(ssid, ssid_esc, sizeof(ssid_esc));
+
+    char ip[16];
+    wifi_manager_get_ip(ip, sizeof(ip));
+
+    esp_chip_info_t ci;
+    esp_chip_info(&ci);
+
+    long long uptime_s = esp_timer_get_time() / 1000000LL;
+
+    char buf[384];
+    int n = snprintf(buf, sizeof(buf),
+        "{\"connected\":%s,"
+        "\"ssid\":\"%s\","
+        "\"ip\":\"%s\","
+        "\"free_heap\":%u,"
+        "\"uptime_s\":%lld,"
+        "\"cores\":%d,"
+        "\"model\":\"ESP32-C6\"}",
+        wifi_manager_is_connected() ? "true" : "false",
+        ssid_esc, ip,
+        (unsigned)esp_get_free_heap_size(),
+        uptime_s, ci.cores);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    return httpd_resp_send(req, buf, n);
+}
+
+esp_err_t web_server_start(void)
+{
+    if (s_server != NULL) {
+        return ESP_OK;
+    }
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.lru_purge_enable = true;
+
+    esp_err_t err = httpd_start(&s_server, &config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "httpd_start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    static const httpd_uri_t root = {
+        .uri = "/", .method = HTTP_GET, .handler = root_handler };
+    static const httpd_uri_t status = {
+        .uri = "/api/status", .method = HTTP_GET, .handler = status_handler };
+
+    httpd_register_uri_handler(s_server, &root);
+    httpd_register_uri_handler(s_server, &status);
+
+    ESP_LOGI(TAG, "HTTP server started on port %d", config.server_port);
+    return ESP_OK;
+}
+
+void web_server_stop(void)
+{
+    if (s_server != NULL) {
+        httpd_stop(s_server);
+        s_server = NULL;
+    }
+}

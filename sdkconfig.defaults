@@ -1,0 +1,14 @@
+# ---- Target ----
+CONFIG_IDF_TARGET="esp32c6"
+
+# ---- Console on UART0 (CH340K USB-UART bridge, e.g. COM7) ----
+# Route logs + the REPL to the same UART the flasher/monitor uses.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# ---- Flash / partitions ----
+# Wi-Fi + HTTP server + console needs more than the default 1 MB app slot.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# ---- HTTP server ----
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

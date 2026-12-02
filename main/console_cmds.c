@@ -1,0 +1,125 @@
+// console_cmds.c - wifi_* commands for the serial REPL.
+#include "console_cmds.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_console.h"
+#include "esp_err.h"
+#include "argtable3/argtable3.h"
+
+#include "wifi_manager.h"
+
+// ---- wifi_set <ssid> [password] -------------------------------------------
+static struct {
+    struct arg_str *ssid;
+    struct arg_str *pass;
+    struct arg_end *end;
+} set_args;
+
+static int cmd_wifi_set(int argc, char **argv)
+{
+    int nerr = arg_parse(argc, argv, (void **)&set_args);
+    if (nerr != 0) {
+        arg_print_errors(stderr, set_args.end, argv[0]);
+        return 1;
+    }
+    const char *ssid = set_args.ssid->sval[0];
+    const char *pass = set_args.pass->count ? set_args.pass->sval[0] : "";
+
+    esp_err_t err = wifi_manager_set_credentials(ssid, pass);
+    if (err == ESP_OK) {
+        printf("Saved SSID '%s' (%s).\n", ssid,
+               pass[0] ? "with password" : "open network");
+        printf("Run 'wifi_connect' to apply now (auto-connects on next boot).\n");
+    } else {
+        printf("Error saving credentials: %s\n", esp_err_to_name(err));
+    }
+    return 0;
+}
+
+// ---- wifi_connect ----------------------------------------------------------
+static int cmd_wifi_connect(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    if (!wifi_manager_has_credentials()) {
+        printf("No credentials stored. Use 'wifi_set <ssid> [password]' first.\n");
+        return 0;
+    }
+    esp_err_t err = wifi_manager_connect();
+    printf("Connecting... (%s)\n", esp_err_to_name(err));
+    printf("Use 'wifi_status' to check progress.\n");
+    return 0;
+}
+
+// ---- wifi_disconnect -------------------------------------------------------
+static int cmd_wifi_disconnect(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    wifi_manager_disconnect();
+    printf("Disconnected.\n");
+    return 0;
+}
+
+// ---- wifi_status -----------------------------------------------------------
+static int cmd_wifi_status(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    char ssid[WIFI_SSID_MAXLEN + 1];
+    char pass[WIFI_PASS_MAXLEN + 1];
+    wifi_manager_get_credentials(ssid, sizeof(ssid), pass, sizeof(pass));
+
+    char ip[16];
+    wifi_manager_get_ip(ip, sizeof(ip));
+
+    printf("Stored SSID : %s\n", ssid[0] ? ssid : "(none)");
+    printf("Security    : %s\n", pass[0] ? "password set" : "open / none");
+    printf("Connected   : %s\n", wifi_manager_is_connected() ? "yes" : "no");
+    printf("IP address  : %s\n", ip);
+    return 0;
+}
+
+// ---- wifi_erase ------------------------------------------------------------
+static int cmd_wifi_erase(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    wifi_manager_disconnect();
+    esp_err_t err = wifi_manager_erase_credentials();
+    printf(err == ESP_OK ? "Credentials erased.\n"
+                         : "Error erasing: %s\n", esp_err_to_name(err));
+    return 0;
+}
+
+static void register_simple(const char *cmd, const char *help,
+                            esp_console_cmd_func_t func)
+{
+    const esp_console_cmd_t c = {
+        .command = cmd, .help = help, .hint = NULL,
+        .func = func, .argtable = NULL,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&c));
+}
+
+void console_register_commands(void)
+{
+    set_args.ssid = arg_str1(NULL, NULL, "<ssid>", "network name");
+    set_args.pass = arg_str0(NULL, NULL, "[password]", "password (omit for open)");
+    set_args.end  = arg_end(2);
+    const esp_console_cmd_t set_cmd = {
+        .command = "wifi_set",
+        .help = "Store Wi-Fi SSID and password in NVS (persistent)",
+        .hint = NULL,
+        .func = &cmd_wifi_set,
+        .argtable = &set_args,
+    };
+    ESP_ERROR_CHECK(esp_console_cmd_register(&set_cmd));
+
+    register_simple("wifi_connect", "Connect using stored credentials",
+                    &cmd_wifi_connect);
+    register_simple("wifi_disconnect", "Disconnect from the network",
+                    &cmd_wifi_disconnect);
+    register_simple("wifi_status", "Show stored credentials and link status",
+                    &cmd_wifi_status);
+    register_simple("wifi_erase", "Erase stored credentials from NVS",
+                    &cmd_wifi_erase);
+}

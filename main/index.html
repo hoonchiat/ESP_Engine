@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>embedded_engine</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: #0e1116; color: #e6edf3;
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .card {
+    width: 100%; max-width: 420px;
+    background: #161b22; border: 1px solid #30363d; border-radius: 14px;
+    padding: 24px 28px; box-shadow: 0 8px 30px rgba(0,0,0,.4);
+  }
+  h1 { margin: 0 0 2px; font-size: 20px; letter-spacing: .3px; }
+  .sub { margin: 0 0 20px; color: #8b949e; font-size: 13px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 4px 11px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    margin-bottom: 18px;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .up   { background: #10281a; color: #3fb950; } .up .dot   { background: #3fb950; }
+  .down { background: #2d1416; color: #f85149; } .down .dot { background: #f85149; }
+  dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; }
+  dt { color: #8b949e; font-size: 13px; }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums;
+       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .foot { margin-top: 20px; color: #6e7681; font-size: 11px; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>embedded_engine</h1>
+    <p class="sub">ESP32-C6 &middot; Wi-Fi web server</p>
+    <div id="pill" class="pill down"><span class="dot"></span><span id="state">connecting…</span></div>
+    <dl>
+      <dt>SSID</dt><dd id="ssid">—</dd>
+      <dt>IP address</dt><dd id="ip">—</dd>
+      <dt>Free heap</dt><dd id="heap">—</dd>
+      <dt>Uptime</dt><dd id="uptime">—</dd>
+      <dt>Cores</dt><dd id="cores">—</dd>
+    </dl>
+    <p class="foot">Set Wi-Fi from the serial console: <code>wifi_set &lt;ssid&gt; [password]</code></p>
+  </div>
+<script>
+  function fmtUptime(s) {
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600);
+    const m = Math.floor(s % 3600 / 60), sec = s % 60;
+    let out = "";
+    if (d) out += d + "d ";
+    if (d || h) out += h + "h ";
+    if (d || h || m) out += m + "m ";
+    return out + sec + "s";
+  }
+  async function refresh() {
+    try {
+      const r = await fetch("/api/status", { cache: "no-store" });
+      const j = await r.json();
+      const pill = document.getElementById("pill");
+      pill.className = "pill " + (j.connected ? "up" : "down");
+      document.getElementById("state").textContent = j.connected ? "connected" : "not connected";
+      document.getElementById("ssid").textContent = j.ssid || "—";
+      document.getElementById("ip").textContent = j.ip;
+      document.getElementById("heap").textContent = (j.free_heap / 1024).toFixed(1) + " KB";
+      document.getElementById("uptime").textContent = fmtUptime(j.uptime_s);
+      document.getElementById("cores").textContent = j.cores;
+    } catch (e) { /* keep last values on transient error */ }
+  }
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+</body>
+</html>
