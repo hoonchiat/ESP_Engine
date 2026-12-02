@@ -1,0 +1,263 @@
+// objects.c - object-type registry, evaluation, and HW binding.
+#include "objects.h"
+
+#include <string.h>
+
+#include "driver/gpio.h"
+#include "esp_adc/adc_oneshot.h"
+#include "driver/rmt_tx.h"
+#include "driver/rmt_encoder.h"
+#include "esp_log.h"
+
+static const char *TAG = "objects";
+
+// --------------------------------------------------------------------------
+// Pin capability tables (ESP32-C6, conservative defaults)
+// --------------------------------------------------------------------------
+static const int ADC_PINS[] = { 0, 1, 2, 3, 4, 5, 6 };            // ADC1 CH0..6
+static const int DIO_PINS[] = { 0,1,2,3,4,5,6,7,8,9,10,11,14,15,18,19,20,21,22,23 };
+
+const int *valid_adc_pins(int *n) { *n = (int)(sizeof(ADC_PINS)/sizeof(ADC_PINS[0])); return ADC_PINS; }
+const int *valid_dio_pins(int *n) { *n = (int)(sizeof(DIO_PINS)/sizeof(DIO_PINS[0])); return DIO_PINS; }
+
+bool pin_is_adc(int pin) {
+    for (size_t i = 0; i < sizeof(ADC_PINS)/sizeof(ADC_PINS[0]); i++) if (ADC_PINS[i] == pin) return true;
+    return false;
+}
+bool pin_is_dio(int pin) {
+    for (size_t i = 0; i < sizeof(DIO_PINS)/sizeof(DIO_PINS[0]); i++) if (DIO_PINS[i] == pin) return true;
+    return false;
+}
+
+static uint8_t clamp255(float f) { if (f < 0) f = 0; if (f > 255) f = 255; return (uint8_t)(f + 0.5f); }
+
+// --------------------------------------------------------------------------
+// Shared ADC oneshot unit (ADC1). Channel n maps to GPIO n (0..6) on the C6.
+// --------------------------------------------------------------------------
+static adc_oneshot_unit_handle_t s_adc = NULL;
+static void adc_ensure(void) {
+    if (s_adc) return;
+    adc_oneshot_unit_init_cfg_t u = { .unit_id = ADC_UNIT_1 };
+    if (adc_oneshot_new_unit(&u, &s_adc) != ESP_OK) s_adc = NULL;
+}
+
+// --------------------------------------------------------------------------
+// eval functions (slot indices match the slot_def arrays below)
+// --------------------------------------------------------------------------
+static void ev_binin(obj_inst_t *o, float dt) { (void)dt;
+    int pin = (int)o->slots[0].v.f;
+    o->slots[1].v.b = (pin >= 0) ? (gpio_get_level(pin) != 0) : false;
+}
+static void ev_anain(obj_inst_t *o, float dt) { (void)dt;
+    if (s_adc && o->hw_aux >= 0) {
+        int raw = 0;
+        if (adc_oneshot_read(s_adc, o->hw_aux, &raw) == ESP_OK) o->slots[1].v.f = (float)raw;
+    }
+}
+static void ev_add2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f + o->slots[1].v.f; }
+static void ev_sub2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f - o->slots[1].v.f; }
+static void ev_ceq (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f == o->slots[1].v.f; }
+static void ev_clg (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f >  o->slots[1].v.f; }
+static void ev_cle (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f <  o->slots[1].v.f; }
+static void ev_clge(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f >= o->slots[1].v.f; }
+static void ev_clee(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f <= o->slots[1].v.f; }
+static void ev_and2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b && o->slots[1].v.b; }
+static void ev_or2 (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b || o->slots[1].v.b; }
+static void ev_xor2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b ^  o->slots[1].v.b; }
+static void ev_not (obj_inst_t *o, float dt) { (void)dt; o->slots[1].v.b = !o->slots[0].v.b; }
+
+static void ev_pid(obj_inst_t *o, float dt) {
+    float Kp=o->slots[0].v.f, Ki=o->slots[1].v.f, Kd=o->slots[2].v.f;
+    float omin=o->slots[3].v.f, omax=o->slots[4].v.f;
+    float sp=o->slots[5].v.f, pv=o->slots[6].v.f; bool en=o->slots[7].v.b;
+    if (!en) { o->state[0]=0; o->state[1]=0; o->slots[8].v.f=0; return; }
+    if (dt <= 0) dt = 0.001f;
+    float err  = sp - pv;
+    float integ= o->state[0] + Ki*err*dt;
+    float deriv= Kd*(err - o->state[1])/dt;
+    float out  = Kp*err + integ + deriv;
+    if      (out > omax) { out = omax; integ -= Ki*err*dt; }   // anti-windup
+    else if (out < omin) { out = omin; integ -= Ki*err*dt; }
+    o->state[0]=integ; o->state[1]=err; o->slots[8].v.f=out;
+}
+static void ev_mv(obj_inst_t *o, float dt) {
+    if (!o->slots[2].v.b) { o->state[0]=0; o->state[1]=0; o->slots[3].v.b=false; return; }
+    float on=o->slots[0].v.f, off=o->slots[1].v.f;
+    o->state[0] += dt*1000.0f;                      // elapsed ms in current phase
+    float dur = (o->state[1] != 0.0f) ? on : off;   // phase 1 = high
+    if (dur < 1.0f) dur = 1.0f;
+    if (o->state[0] >= dur) { o->state[0]=0; o->state[1] = (o->state[1] != 0.0f) ? 0.0f : 1.0f; }
+    o->slots[3].v.b = (o->state[1] != 0.0f);
+}
+static void ev_ramp(obj_inst_t *o, float dt) {
+    float mn=o->slots[0].v.f, mx=o->slots[1].v.f, per=o->slots[2].v.f; int mode=(int)o->slots[3].v.f;
+    if (!o->slots[4].v.b) { o->state[0]=0; o->slots[5].v.f=mn; return; }
+    if (per < 1.0f) per = 1.0f;
+    o->state[0] += dt*1000.0f;
+    while (o->state[0] >= per) o->state[0] -= per;
+    float frac  = o->state[0]/per;
+    float shape = (mode == 1) ? (frac < 0.5f ? frac*2.0f : (1.0f-frac)*2.0f) : frac;  // triangle|sawtooth
+    o->slots[5].v.f = mn + (mx-mn)*shape;
+}
+static void ev_rl(obj_inst_t *o, float dt) {
+    float rate=o->slots[0].v.f, tgt=o->slots[1].v.f, cur=o->state[0];
+    float step = rate*dt; if (step < 0) step = -step;
+    float d = tgt - cur;
+    if      (d >  step) cur += step;
+    else if (d < -step) cur -= step;
+    else                cur  = tgt;
+    o->state[0]=cur; o->slots[2].v.f=cur;
+}
+static void ev_binout(obj_inst_t *o, float dt) { (void)dt;
+    int pin=(int)o->slots[0].v.f; bool v=o->slots[1].v.b;
+    if (pin >= 0) gpio_set_level(pin, v ? 1 : 0);
+    o->slots[2].v.b = v;
+}
+static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
+    if (!o->hw || !o->hw2) return;
+    int n = (int)o->slots[1].v.f; if (n < 1) n = 1; if (n > 16) n = 16;
+    uint8_t r=clamp255(o->slots[2].v.f), g=clamp255(o->slots[3].v.f), b=clamp255(o->slots[4].v.f);
+    uint8_t buf[48];
+    for (int i = 0; i < n; i++) { buf[i*3]=g; buf[i*3+1]=r; buf[i*3+2]=b; }   // WS2812 GRB order
+    rmt_transmit_config_t tx = { .loop_count = 0 };
+    rmt_transmit((rmt_channel_handle_t)o->hw, (rmt_encoder_handle_t)o->hw2, buf, n*3, &tx);
+    rmt_tx_wait_all_done((rmt_channel_handle_t)o->hw, 50);
+}
+
+// --------------------------------------------------------------------------
+// bind / unbind
+// --------------------------------------------------------------------------
+static esp_err_t bd_gpio(obj_inst_t *o, gpio_mode_t mode) {
+    int pin = (int)o->slots[0].v.f;
+    if (pin < 0) return ESP_ERR_INVALID_ARG;
+    gpio_config_t c = {
+        .pin_bit_mask = 1ULL << pin, .mode = mode,
+        .pull_up_en = 0, .pull_down_en = 0, .intr_type = GPIO_INTR_DISABLE,
+    };
+    return gpio_config(&c);
+}
+static esp_err_t bd_binin (obj_inst_t *o) { return bd_gpio(o, GPIO_MODE_INPUT); }
+static esp_err_t bd_binout(obj_inst_t *o) { return bd_gpio(o, GPIO_MODE_OUTPUT); }
+
+static esp_err_t bd_anain(obj_inst_t *o) {
+    int pin = (int)o->slots[0].v.f;
+    if (!pin_is_adc(pin)) return ESP_ERR_INVALID_ARG;
+    adc_ensure();
+    if (!s_adc) return ESP_FAIL;
+    o->hw_aux = pin;   // channel == GPIO on C6 ADC1
+    adc_oneshot_chan_cfg_t c = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+    return adc_oneshot_config_channel(s_adc, pin, &c);
+}
+
+static esp_err_t bd_rgb(obj_inst_t *o) {
+    int pin = (int)o->slots[0].v.f;
+    if (pin < 0) return ESP_ERR_INVALID_ARG;
+    rmt_tx_channel_config_t cc = {
+        .clk_src = RMT_CLK_SRC_DEFAULT, .gpio_num = pin,
+        .mem_block_symbols = 64, .resolution_hz = 10000000, .trans_queue_depth = 4,
+    };
+    rmt_channel_handle_t ch = NULL;
+    esp_err_t e = rmt_new_tx_channel(&cc, &ch);
+    if (e != ESP_OK) return e;
+    // WS2812 bit cells at 0.1 us/tick: 0 = 0.3us hi + 0.9us lo; 1 = 0.9us hi + 0.3us lo.
+    rmt_bytes_encoder_config_t ec = {
+        .bit0 = { .level0 = 1, .duration0 = 3, .level1 = 0, .duration1 = 9 },
+        .bit1 = { .level0 = 1, .duration0 = 9, .level1 = 0, .duration1 = 3 },
+        .flags = { .msb_first = 1 },
+    };
+    rmt_encoder_handle_t enc = NULL;
+    e = rmt_new_bytes_encoder(&ec, &enc);
+    if (e != ESP_OK) { rmt_del_channel(ch); return e; }
+    e = rmt_enable(ch);
+    if (e != ESP_OK) { rmt_del_encoder(enc); rmt_del_channel(ch); return e; }
+    o->hw = ch; o->hw2 = enc;
+    return ESP_OK;
+}
+static void ub_rgb(obj_inst_t *o) {
+    if (o->hw)  { rmt_disable((rmt_channel_handle_t)o->hw); rmt_del_channel((rmt_channel_handle_t)o->hw); o->hw = NULL; }
+    if (o->hw2) { rmt_del_encoder((rmt_encoder_handle_t)o->hw2); o->hw2 = NULL; }
+}
+
+// --------------------------------------------------------------------------
+// slot definitions
+// --------------------------------------------------------------------------
+static const slot_def_t sd_binin[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_anain[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_add2[]  = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_cmp[]   = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_gate2[] = {{"a",DIR_IN,VT_BOOL,0},{"b",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_not[]   = {{"a",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_pid[]   = {{"Kp",DIR_CONFIG,VT_FLOAT,1},{"Ki",DIR_CONFIG,VT_FLOAT,0},{"Kd",DIR_CONFIG,VT_FLOAT,0},
+                                      {"outMin",DIR_CONFIG,VT_FLOAT,0},{"outMax",DIR_CONFIG,VT_FLOAT,100},
+                                      {"sp",DIR_IN,VT_FLOAT,0},{"pv",DIR_IN,VT_FLOAT,0},{"enable",DIR_IN,VT_BOOL,1},
+                                      {"cv",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_mv[]    = {{"onMs",DIR_CONFIG,VT_FLOAT,500},{"offMs",DIR_CONFIG,VT_FLOAT,500},
+                                      {"enable",DIR_IN,VT_BOOL,1},{"q",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_ramp[]  = {{"min",DIR_CONFIG,VT_FLOAT,0},{"max",DIR_CONFIG,VT_FLOAT,100},
+                                      {"periodMs",DIR_CONFIG,VT_FLOAT,1000},{"mode",DIR_CONFIG,VT_FLOAT,0},
+                                      {"enable",DIR_IN,VT_BOOL,1},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_rl[]    = {{"rate",DIR_CONFIG,VT_FLOAT,10},{"target",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"val",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,8},{"num",DIR_CONFIG,VT_FLOAT,1},
+                                      {"r",DIR_IN,VT_FLOAT,0},{"g",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0}};
+
+// --------------------------------------------------------------------------
+// type table (index == persisted-by-name; order only matters locally)
+// --------------------------------------------------------------------------
+static const obj_type_t TYPES[] = {
+    {"BinaryInput",  CAT_INPUT,   2, sd_binin,  ev_binin,  bd_binin,  NULL  },
+    {"AnalogInput",  CAT_INPUT,   2, sd_anain,  ev_anain,  bd_anain,  NULL  },
+    {"Add2",         CAT_CONTROL, 3, sd_add2,   ev_add2,   NULL,      NULL  },
+    {"Sub2",         CAT_CONTROL, 3, sd_add2,   ev_sub2,   NULL,      NULL  },
+    {"CEq",          CAT_CONTROL, 3, sd_cmp,    ev_ceq,    NULL,      NULL  },
+    {"CLg",          CAT_CONTROL, 3, sd_cmp,    ev_clg,    NULL,      NULL  },
+    {"CLe",          CAT_CONTROL, 3, sd_cmp,    ev_cle,    NULL,      NULL  },
+    {"CLgE",         CAT_CONTROL, 3, sd_cmp,    ev_clge,   NULL,      NULL  },
+    {"CLeE",         CAT_CONTROL, 3, sd_cmp,    ev_clee,   NULL,      NULL  },
+    {"And2",         CAT_CONTROL, 3, sd_gate2,  ev_and2,   NULL,      NULL  },
+    {"Or2",          CAT_CONTROL, 3, sd_gate2,  ev_or2,    NULL,      NULL  },
+    {"Xor2",         CAT_CONTROL, 3, sd_gate2,  ev_xor2,   NULL,      NULL  },
+    {"Not",          CAT_CONTROL, 2, sd_not,    ev_not,    NULL,      NULL  },
+    {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
+    {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },
+    {"Ramp",         CAT_CONTROL, 6, sd_ramp,   ev_ramp,   NULL,      NULL  },
+    {"RateLimiter",  CAT_CONTROL, 3, sd_rl,     ev_rl,     NULL,      NULL  },
+    {"BinaryOutput", CAT_OUTPUT,  3, sd_binout, ev_binout, bd_binout, NULL  },
+    {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
+};
+#define NTYPES ((int)(sizeof(TYPES)/sizeof(TYPES[0])))
+
+int               obj_type_count(void)      { return NTYPES; }
+const obj_type_t *obj_type(int idx)         { return (idx >= 0 && idx < NTYPES) ? &TYPES[idx] : NULL; }
+int obj_type_index(const char *name) {
+    for (int i = 0; i < NTYPES; i++) if (strcmp(TYPES[i].name, name) == 0) return i;
+    return -1;
+}
+int slot_index(const obj_type_t *t, const char *name) {
+    if (!t) return -1;
+    for (int i = 0; i < t->slot_count; i++) if (strcmp(t->slots[i].name, name) == 0) return i;
+    return -1;
+}
+
+void objects_init(void) { adc_ensure(); }
+
+esp_err_t objects_bind(program_t *p) {
+    esp_err_t first = ESP_OK;
+    for (uint16_t i = 0; i < p->obj_count; i++) {
+        const obj_type_t *t = obj_type(p->objs[i].type);
+        if (t && t->bind) {
+            esp_err_t e = t->bind(&p->objs[i]);
+            if (e != ESP_OK) {
+                ESP_LOGW(TAG, "bind failed for '%s' (%s): %s", p->objs[i].name, t->name, esp_err_to_name(e));
+                if (first == ESP_OK) first = e;
+            }
+        }
+    }
+    return first;
+}
+void objects_unbind(program_t *p) {
+    for (uint16_t i = 0; i < p->obj_count; i++) {
+        const obj_type_t *t = obj_type(p->objs[i].type);
+        if (t && t->unbind) t->unbind(&p->objs[i]);
+    }
+}

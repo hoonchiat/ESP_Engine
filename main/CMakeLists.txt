@@ -3,6 +3,8 @@ idf_component_register(
          "wifi_manager.c"
          "web_server.c"
          "console_cmds.c"
+         "engine.c"
+         "objects.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "index.html"
     PRIV_REQUIRES
@@ -14,4 +16,8 @@ idf_component_register(
         esp_timer
         console
         esp_driver_uart
+        esp_adc
+        esp_driver_gpio
+        esp_driver_rmt
+        json
 )

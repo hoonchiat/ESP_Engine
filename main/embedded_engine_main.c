@@ -16,6 +16,7 @@
 #include "wifi_manager.h"
 #include "web_server.h"
 #include "console_cmds.h"
+#include "engine.h"
 
 static const char *TAG = "engine";
 
@@ -51,6 +52,7 @@ void app_main(void)
     init_nvs();
     wifi_manager_init();
     ESP_ERROR_CHECK(web_server_start());
+    engine_init();   // load saved program (if any) and start the scan task
 
     if (wifi_manager_has_credentials()) {
         ESP_LOGI(TAG, "stored credentials found - connecting");

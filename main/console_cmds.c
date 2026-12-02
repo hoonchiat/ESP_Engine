@@ -2,6 +2,7 @@
 #include "console_cmds.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_console.h"
@@ -9,6 +10,7 @@
 #include "argtable3/argtable3.h"
 
 #include "wifi_manager.h"
+#include "engine.h"
 
 // ---- wifi_set <ssid> [password] -------------------------------------------
 static struct {
@@ -90,6 +92,30 @@ static int cmd_wifi_erase(int argc, char **argv)
     return 0;
 }
 
+// ---- engine test commands --------------------------------------------------
+static int cmd_prog_show(int argc, char **argv) {
+    (void)argc; (void)argv;
+    engine_dump();
+    return 0;
+}
+static int cmd_prog_clear(int argc, char **argv) {
+    (void)argc; (void)argv;
+    esp_err_t e = engine_clear();
+    printf(e == ESP_OK ? "Program cleared.\n" : "Clear failed: %s\n", esp_err_to_name(e));
+    return 0;
+}
+static int cmd_obj_count(int argc, char **argv) {
+    (void)argc; (void)argv;
+    printf("%d objects loaded.\n", engine_obj_count());
+    return 0;
+}
+static int cmd_scan_period(int argc, char **argv) {
+    if (argc < 2) { printf("scan period = %u ms\n", (unsigned)engine_get_scan_ms()); return 0; }
+    engine_set_scan_ms((uint32_t)atoi(argv[1]));
+    printf("scan period = %u ms\n", (unsigned)engine_get_scan_ms());
+    return 0;
+}
+
 static void register_simple(const char *cmd, const char *help,
                             esp_console_cmd_func_t func)
 {
@@ -122,4 +148,9 @@ void console_register_commands(void)
                     &cmd_wifi_status);
     register_simple("wifi_erase", "Erase stored credentials from NVS",
                     &cmd_wifi_erase);
+
+    register_simple("prog_show", "Dump the current control program as JSON", &cmd_prog_show);
+    register_simple("prog_clear", "Clear the control program (empty sheet)", &cmd_prog_clear);
+    register_simple("obj_count", "Show number of loaded objects", &cmd_obj_count);
+    register_simple("scan_period", "Get/set engine scan period in ms: scan_period [ms]", &cmd_scan_period);
 }
