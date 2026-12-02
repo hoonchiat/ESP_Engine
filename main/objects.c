@@ -9,14 +9,25 @@
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
 #include "esp_log.h"
+#include "soc/soc_caps.h"
+#if SOC_DAC_SUPPORTED
+#include "driver/dac_oneshot.h"
+#endif
 
 static const char *TAG = "objects";
 
 // --------------------------------------------------------------------------
 // Pin capability tables (ESP32-C6, conservative defaults)
 // --------------------------------------------------------------------------
-static const int ADC_PINS[] = { 0, 1, 2, 3, 4, 5, 6 };            // ADC1 CH0..6
+#if CONFIG_IDF_TARGET_ESP32
+// ESP32 (WROOM): ADC1 on GPIO32-39 (34-39 input-only); DAC on GPIO25/26.
+static const int ADC_PINS[] = { 32,33,34,35,36,37,38,39 };
+static const int DIO_PINS[] = { 2,4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33 };
+#else
+// ESP32-C6: ADC1 on GPIO0-6 (channel == GPIO).
+static const int ADC_PINS[] = { 0, 1, 2, 3, 4, 5, 6 };
 static const int DIO_PINS[] = { 0,1,2,3,4,5,6,7,8,9,10,11,14,15,18,19,20,21,22,23 };
+#endif
 
 const int *valid_adc_pins(int *n) { *n = (int)(sizeof(ADC_PINS)/sizeof(ADC_PINS[0])); return ADC_PINS; }
 const int *valid_dio_pins(int *n) { *n = (int)(sizeof(DIO_PINS)/sizeof(DIO_PINS[0])); return DIO_PINS; }
@@ -28,6 +39,19 @@ bool pin_is_adc(int pin) {
 bool pin_is_dio(int pin) {
     for (size_t i = 0; i < sizeof(DIO_PINS)/sizeof(DIO_PINS[0]); i++) if (DIO_PINS[i] == pin) return true;
     return false;
+}
+
+// Map an ADC-capable GPIO to its ADC1 channel.
+static int adc_channel_for(int pin) {
+#if CONFIG_IDF_TARGET_ESP32
+    switch (pin) {
+    case 36: return 0; case 37: return 1; case 38: return 2; case 39: return 3;
+    case 32: return 4; case 33: return 5; case 34: return 6; case 35: return 7;
+    default: return -1;
+    }
+#else
+    return pin_is_adc(pin) ? pin : -1;   // C6: channel == GPIO (0..6)
+#endif
 }
 
 static uint8_t clamp255(float f) { if (f < 0) f = 0; if (f > 255) f = 255; return (uint8_t)(f + 0.5f); }
@@ -173,12 +197,13 @@ static esp_err_t bd_binout(obj_inst_t *o) { return bd_gpio(o, GPIO_MODE_OUTPUT);
 
 static esp_err_t bd_anain(obj_inst_t *o) {
     int pin = (int)o->slots[0].v.f;
-    if (!pin_is_adc(pin)) return ESP_ERR_INVALID_ARG;
+    int ch = adc_channel_for(pin);
+    if (ch < 0) return ESP_ERR_INVALID_ARG;
     adc_ensure();
     if (!s_adc) return ESP_FAIL;
-    o->hw_aux = pin;   // channel == GPIO on C6 ADC1
+    o->hw_aux = ch;
     adc_oneshot_chan_cfg_t c = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
-    return adc_oneshot_config_channel(s_adc, pin, &c);
+    return adc_oneshot_config_channel(s_adc, ch, &c);
 }
 
 static esp_err_t bd_rgb(obj_inst_t *o) {
@@ -209,6 +234,32 @@ static void ub_rgb(obj_inst_t *o) {
     if (o->hw)  { rmt_disable((rmt_channel_handle_t)o->hw); rmt_del_channel((rmt_channel_handle_t)o->hw); o->hw = NULL; }
     if (o->hw2) { rmt_del_encoder((rmt_encoder_handle_t)o->hw2); o->hw2 = NULL; }
 }
+
+#if SOC_DAC_SUPPORTED
+// ---- AnalogOutput (DAC, ESP32 only): slots pin,aoInst,in,out ----
+static const slot_def_t sd_anaout[] = {{"pin",DIR_CONFIG,VT_FLOAT,25},{"aoInst",DIR_CONFIG,VT_FLOAT,-1},
+                                       {"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
+    uint8_t v = clamp255(o->slots[2].v.f);                   // 0..255 DAC code
+    if (o->hw) dac_oneshot_output_voltage((dac_oneshot_handle_t)o->hw, v);
+    o->slots[3].v.f = v;
+    int ao = (int)o->slots[1].v.f;
+    if (ao >= 0) bacnet_pub_ao(ao, v);
+}
+static esp_err_t bd_anaout(obj_inst_t *o) {
+    int pin = (int)o->slots[0].v.f;
+    dac_channel_t ch;
+    if      (pin == 25) ch = DAC_CHAN_0;
+    else if (pin == 26) ch = DAC_CHAN_1;
+    else return ESP_ERR_INVALID_ARG;
+    dac_oneshot_config_t cfg = { .chan_id = ch };
+    dac_oneshot_handle_t h = NULL;
+    esp_err_t e = dac_oneshot_new_channel(&cfg, &h);
+    if (e == ESP_OK) o->hw = h;
+    return e;
+}
+static void ub_anaout(obj_inst_t *o) { if (o->hw) { dac_oneshot_del_channel((dac_oneshot_handle_t)o->hw); o->hw = NULL; } }
+#endif
 
 // --------------------------------------------------------------------------
 // slot definitions
@@ -265,6 +316,9 @@ static const obj_type_t TYPES[] = {
     {"RateLimiter",  CAT_CONTROL, 3, sd_rl,     ev_rl,     NULL,      NULL  },
     {"BinaryOutput", CAT_OUTPUT,  4, sd_binout, ev_binout, bd_binout, NULL  },
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
+#if SOC_DAC_SUPPORTED
+    {"AnalogOutput", CAT_OUTPUT,  4, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
+#endif
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
     {"BACnetAV",     CAT_OUTPUT,  3, sd_bacav,  ev_bacav,  NULL,      NULL  },
     {"BACnetBV",     CAT_OUTPUT,  3, sd_bacbv,  ev_bacbv,  NULL,      NULL  },

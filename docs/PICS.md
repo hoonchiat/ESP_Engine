@@ -1,0 +1,159 @@
+# BACnet Protocol Implementation Conformance Statement (PICS)
+
+**Date:** 2026-12-02
+**Vendor Name:** DIY Open BAS
+**Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
+**Product Name:** ESP_Engine
+**Product Model Number:** ESP32-C6 / ESP32-WROOM
+**Application Software Version:** 0.3
+**Firmware Revision:** 0.3 (built on ESP-IDF v5.4.4)
+**BACnet Protocol Revision:** 23
+
+> Format follows ASHRAE Standard 135 Annex A. The identity fields the Device
+> object reports (Device instance, Vendor_Identifier, Object_Name) are set at run
+> time by the **`BACnetServer`** wiresheet object. This statement describes the
+> protocol conformance of the firmware; it is **not** a BTL certification.
+> Vendor_Identifier 0 is an unassigned placeholder — a real ASHRAE-assigned
+> Vendor ID is required before certification or deployment.
+
+## 1. Product Description
+
+ESP_Engine is a Niagara-style control engine with a BACnet/IP server, for the
+ESP32-C6 and ESP32-WROOM. The BACnet stack is implemented from scratch
+(Apache-2.0, no third-party/GPL stack): Wi-Fi station → UDP :47808 → BVLC
+(Annex J) → NPDU → APDU. It exposes a fixed object model — **8 each of Analog
+Input, Analog Value, Binary Input, Binary Output, Binary Value, 2 Analog
+Output, plus the Device object** — readable/writable from standard BACnet client
+tools (e.g. YABE, VTS). The points are bridged to the control engine: an
+`AnalogInput` object publishes to an AI, a `BinaryInput` to a BI, a
+`BinaryOutput` to a BO, an `AnalogOutput` (DAC, ESP32-WROOM only) to an AO; the
+`BACnetAV`/`BACnetBV` objects publish engine values to AV/BV and read back
+values a client writes.
+
+## 2. BACnet Standardized Device Profile (Annex L)
+
+- [ ] BACnet Operator Workstation (B-OWS)
+- [ ] BACnet Building Controller (B-BC)
+- [ ] BACnet Advanced Application Controller (B-AAC)
+- [x] **BACnet Application Specific Controller (B-ASC)**
+- [ ] BACnet Smart Sensor (B-SS)
+- [ ] BACnet Smart Actuator (B-SA)
+
+## 3. BACnet Interoperability Building Blocks Supported (Annex K)
+
+| BIBB | Name | Role |
+|------|------|------|
+| DS-RP-B   | Data Sharing — ReadProperty             | B (executes) |
+| DS-RPM-B  | Data Sharing — ReadPropertyMultiple     | B (executes) |
+| DS-WP-B   | Data Sharing — WriteProperty            | B (executes) |
+| DM-DDB-B  | Device Management — Dynamic Device Binding (Who-Is / I-Am) | B |
+| DM-DOB-B  | Device Management — Dynamic Object Binding (Who-Has / I-Have) | B |
+| DM-DCC-B  | Device Management — DeviceCommunicationControl | B (executes) |
+| DM-RD-B   | Device Management — ReinitializeDevice  | B (executes) |
+| DM-TS-B   | Device Management — TimeSynchronization | B (receives) |
+| DM-UTC-B  | Device Management — UTCTimeSynchronization | B (receives) |
+
+### Application Services detail
+
+| Service | Initiate (A) | Execute (B) |
+|---------|:---:|:---:|
+| ReadProperty                 |   | ✔ |
+| ReadPropertyMultiple (incl. the `all` property reference) |   | ✔ |
+| WriteProperty (commandable outputs via 16-level priority array) |   | ✔ |
+| DeviceCommunicationControl (with timed re-enable) |   | ✔ |
+| ReinitializeDevice (cold/warm restart) |   | ✔ |
+| Who-Is / I-Am                | ✔ (I-Am) | ✔ (Who-Is) |
+| Who-Has / I-Have             | ✔ (I-Have) | ✔ (Who-Has) |
+| TimeSynchronization          |   | ✔ |
+| UTCTimeSynchronization       |   | ✔ |
+
+I-Am is transmitted unsolicited at power-up and in response to a matching
+Who-Is. The advertised `Protocol_Services_Supported` bit string sets:
+readProperty(12), readPropertyMultiple(14), writeProperty(15),
+deviceCommunicationControl(17), reinitializeDevice(20), i-Am(26), i-Have(27),
+timeSynchronization(32), who-Has(33), who-Is(34), utcTimeSynchronization(36).
+
+## 4. Segmentation Capability
+
+Segmentation is **not supported** (`Segmentation_Supported` = NO-SEGMENTATION).
+
+- Able to transmit segmented messages: **No**
+- Able to receive segmented messages: **No**
+- Maximum APDU length accepted: **1476 octets**
+
+## 5. Standard Object Types Supported
+
+All objects are statically instantiated at start-up. None is dynamically
+creatable or deletable via BACnet. The `Protocol_Object_Types_Supported` bit
+string sets: Analog-Input(0), Analog-Output(1), Analog-Value(2),
+Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
+
+| Object Type | Count | Instances | Dynamically Creatable/Deletable | Writable properties |
+|-------------|:-----:|:---------:|:-------------------------------:|---------------------|
+| Device            | 1 | per `BACnetServer` | No | (none) |
+| Analog Input      | 8 | 0–7 | No | Present_Value¹, Out_Of_Service |
+| Analog Output     | 2 | 0–1 | No | Present_Value² (commandable), Out_Of_Service |
+| Analog Value      | 8 | 0–7 | No | Present_Value, Out_Of_Service |
+| Binary Input      | 8 | 0–7 | No | Present_Value¹, Out_Of_Service |
+| Binary Output     | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
+| Binary Value      | 8 | 0–7 | No | Present_Value, Out_Of_Service |
+
+**Analog Output is limited to 2 instances** to match the ESP32's two DAC
+channels (GPIO25/26); AO points exist on all targets but are engine-driven only
+where a DAC is present.
+
+¹ Input Present_Value is writable only while `Out_Of_Service` is TRUE.
+² Output Present_Value is commandable: writes go to a 16-level priority array
+(a write of NULL relinquishes); the effective value is the highest non-NULL
+priority, else `Relinquish_Default`. `Priority_Array` / `Relinquish_Default`
+are readable.
+
+Present_Value datatype by class: REAL (analog), ENUMERATED/BinaryPV (binary,
+0/1). All objects report `Object_Name`, `Object_Type`, `Present_Value`,
+`Status_Flags`, `Event_State`, `Out_Of_Service`, `Property_List`, and
+type-appropriate `Units` / `Polarity`. The Device object additionally implements
+`Device_Address_Binding` (empty list) and, for DM-TS-B/DM-UTC-B, `Local_Date`,
+`Local_Time`, `UTC_Offset`(0), `Daylight_Savings_Status`(FALSE).
+
+## 6. Data Link Layer Options
+
+- [x] **BACnet/IP (Annex J)** — UDP, default port 0xBAC0 (47808), set per device
+      via `BACnetServer.port`
+- [ ] BACnet/IPv6, MS/TP, ARCNET, Ethernet, Point-To-Point, LonTalk, ZigBee, SC
+
+Not a BBMD; no Foreign Device registration. BVLC functions other than
+Original-Unicast, Original-Broadcast and Forwarded-NPDU are ignored. Operation
+is within a single IP subnet.
+
+## 7. Device Address Binding
+
+Static binding is not required. The device answers Who-Is with I-Am and Who-Has
+with I-Have so clients can bind dynamically. It initiates no bindings itself.
+
+## 8. Networking Options
+
+- [ ] Router — not supported
+- [ ] Annex H tunneling / BBMD — not supported
+- [ ] Foreign Device registration — not supported
+- [ ] Network Layer messages — not originated (received NPDU network messages ignored)
+
+## 9. Character Sets Supported
+
+- [x] **ANSI X3.4 / UTF-8** (encoding 0)
+- [ ] IBM/Microsoft DBCS, JIS X 0208, ISO 8859-1, UCS-2, UCS-4
+
+CharacterString values use encoding 0 and contain ASCII only (e.g. `AI-0`).
+
+## 10. Gateway / Control-Engine Binding
+
+Not a gateway. All objects are native BACnet objects backed by an in-RAM store.
+Points are bound to the control engine (see the wiresheet):
+
+- **Analog Input n** ← `AnalogInput` object with `aiInst = n` (raw ADC value).
+- **Binary Input n** ← `BinaryInput` object with `biInst = n` (pin state).
+- **Binary Output n** ← `BinaryOutput` object with `boInst = n` (commanded state).
+- **Analog Output 0/1** ← `AnalogOutput` object with `aoInst = 0/1` (DAC value,
+  ESP32-WROOM only).
+- **Analog/Binary Value n** ↔ `BACnetAV`/`BACnetBV` object with `inst = n`: the
+  engine publishes its `in` to the point and reads the point's Present_Value
+  (which a BACnet client may write) back onto its `out`.

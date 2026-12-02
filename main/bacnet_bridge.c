@@ -216,6 +216,7 @@ void bacnet_pub_av(int i, float v) { pub(BACNET_OBJ_ANALOG_VALUE,  i, v); }
 void bacnet_pub_bi(int i, bool b)  { pub(BACNET_OBJ_BINARY_INPUT,  i, b ? 1.0f : 0.0f); }
 void bacnet_pub_bo(int i, bool b)  { pub(BACNET_OBJ_BINARY_OUTPUT, i, b ? 1.0f : 0.0f); }
 void bacnet_pub_bv(int i, bool b)  { pub(BACNET_OBJ_BINARY_VALUE,  i, b ? 1.0f : 0.0f); }
+void bacnet_pub_ao(int i, float v) { if (i >= 0 && i <= 1) bacnet_objects_sim_set(BACNET_OBJ_ANALOG_OUTPUT, (uint32_t)i, v); }
 
 bool bacnet_read_av(int i, float *v) { return (i >= 0 && i <= 7) && bacnet_objects_effective(BACNET_OBJ_ANALOG_VALUE, (uint32_t)i, v); }
 bool bacnet_read_bv(int i, float *v) { return (i >= 0 && i <= 7) && bacnet_objects_effective(BACNET_OBJ_BINARY_VALUE, (uint32_t)i, v); }

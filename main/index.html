@@ -13,8 +13,11 @@
     <span class="spacer"></span>
     <label class="scan">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
     <span id="scanActual" class="scanact" title="actual time to run one scan cycle"></span>
-    <button id="btnProgram" class="primary">Program</button>
+    <button id="btnProgram" class="primary" disabled>Program</button>
     <button id="btnClear">Clear</button>
+    <button id="btnBackup" title="Download the wiresheet logic as a .json file">Backup</button>
+    <button id="btnRestore" title="Load logic from a .json file (checked against this ESP)">Restore</button>
+    <input id="restoreFile" type="file" accept=".json,application/json" hidden>
     <span id="status" class="status"></span>
   </header>
 

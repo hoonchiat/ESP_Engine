@@ -6,3 +6,5 @@ __pycache__/
 .vscode/
 managed_components/
 dependencies.lock
+tools/flasher/fw/
+tools/flasher/ESP_Engine-flasher.html

@@ -8,15 +8,18 @@
 
 #define UNIT_DEG_C   62
 #define UNIT_NO      95
-#define N_TYPES      5
-#define N_OBJS       (N_TYPES * BACNET_OBJ_PER_TYPE)
 #define DEF_STATES   4
 
-/* ESP_Engine exposes exactly AI, AV, BI, BO, BV (8 each) — no AO, no multistate. */
-static const uint16_t TYPES[N_TYPES] = {
-    BACNET_OBJ_ANALOG_INPUT, BACNET_OBJ_ANALOG_VALUE,
-    BACNET_OBJ_BINARY_INPUT, BACNET_OBJ_BINARY_OUTPUT, BACNET_OBJ_BINARY_VALUE,
+/* ESP_Engine exposes AI, AV, BI, BO, BV (8 each) + AO (2, matching the ESP32's
+ * two DAC channels); no multistate. Per-type instance counts. */
+typedef struct { uint16_t type; uint8_t count; } bac_typedef_t;
+static const bac_typedef_t TYPEDEFS[] = {
+    { BACNET_OBJ_ANALOG_INPUT,  8 }, { BACNET_OBJ_ANALOG_OUTPUT, 2 },
+    { BACNET_OBJ_ANALOG_VALUE,  8 }, { BACNET_OBJ_BINARY_INPUT,  8 },
+    { BACNET_OBJ_BINARY_OUTPUT, 8 }, { BACNET_OBJ_BINARY_VALUE,  8 },
 };
+#define N_TYPEDEFS ((int)(sizeof(TYPEDEFS) / sizeof(TYPEDEFS[0])))
+#define N_OBJS     42     /* 8+2+8+8+8+8 — keep in sync with TYPEDEFS */
 
 typedef struct {
     uint16_t type;
@@ -115,10 +118,10 @@ void bacnet_objects_init(void)
 {
     memset(g_objs, 0, sizeof(g_objs));
     int k = 0;
-    for (int t = 0; t < N_TYPES; ++t) {
-        for (int inst = 0; inst < BACNET_OBJ_PER_TYPE; ++inst) {
+    for (int t = 0; t < N_TYPEDEFS; ++t) {
+        for (int inst = 0; inst < TYPEDEFS[t].count; ++inst) {
             obj_t *o = &g_objs[k++];
-            o->type = TYPES[t];
+            o->type = TYPEDEFS[t].type;
             o->inst = (uint32_t)inst;
             snprintf(o->name, sizeof(o->name), "%s-%d", type_abbr(o->type), inst);
             o->units = cls_analog(o->type) ? UNIT_DEG_C : UNIT_NO;

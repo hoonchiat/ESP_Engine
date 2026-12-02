@@ -295,12 +295,14 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
             else if (!strcmp(t->name, "AnalogInput"))  { grp = 2; sl = "aiInst"; }
             else if (!strcmp(t->name, "BinaryInput"))  { grp = 3; sl = "biInst"; }
             else if (!strcmp(t->name, "BinaryOutput")) { grp = 4; sl = "boInst"; }
+            else if (!strcmp(t->name, "AnalogOutput")) { grp = 5; sl = "aoInst"; }
             if (grp < 0) continue;
             int si = slot_index(t, sl);
             if (si < 0) continue;
             int inst = (int)np->objs[i].slots[si].v.f;
             if (inst < 0) continue;                       // -1 = not mapped to BACnet
-            if (inst > 7) { emsg = "BACnet instance must be 0-7"; goto fail; }
+            int maxinst = (grp == 5) ? 1 : 7;             // AO limited to the 2 DAC channels
+            if (inst > maxinst) { emsg = (grp == 5) ? "AO instance must be 0-1" : "BACnet instance must be 0-7"; goto fail; }
             for (int k = 0; k < nu; k++)
                 if (used[k].grp == grp && used[k].inst == inst) { emsg = "two objects share a BACnet instance"; goto fail; }
             used[nu].grp = grp; used[nu].inst = inst; nu++;

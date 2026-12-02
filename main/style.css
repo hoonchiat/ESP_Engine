@@ -27,6 +27,7 @@ body{
 #topbar button:hover{border-color:var(--accent)}
 #topbar button.primary{background:var(--accent2);border-color:var(--accent2)}
 #topbar button.primary:hover{background:var(--accent)}
+#topbar button:disabled{opacity:.42;cursor:not-allowed;background:var(--panel2);border-color:var(--line)}
 .status{min-width:120px;font-size:12px}
 .status.ok{color:var(--good)} .status.err{color:var(--bad)}
 .scanact{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;min-width:92px}
@@ -48,6 +49,7 @@ body{
 .lib-item:hover{border-color:var(--accent)}
 .lib-item .dot{width:8px;height:8px;border-radius:2px}
 .cat-input .dot{background:var(--in)} .cat-control .dot{background:var(--float)} .cat-output .dot{background:var(--out)}
+.cat-bacnet .dot{background:#36c5f0}
 
 /* canvas */
 #canvas{display:block;outline:none;cursor:default}

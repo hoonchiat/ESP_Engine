@@ -32,6 +32,7 @@ void bacnet_pub_av(int inst, float v);
 void bacnet_pub_bi(int inst, bool b);
 void bacnet_pub_bo(int inst, bool b);
 void bacnet_pub_bv(int inst, bool b);
+void bacnet_pub_ao(int inst, float v);   // AO: inst 0-1 (two DAC channels)
 
 // Read a value point's Present_Value (e.g. written by a BACnet client).
 bool bacnet_read_av(int inst, float *v);

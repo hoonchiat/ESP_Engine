@@ -1,0 +1,6 @@
+# ESP_Engine partition table. NVS enlarged to ~152 KB so a full control program
+# (up to 64 objects / 128 links, ~16 KB JSON) persists with ample headroom.
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x26000
+phy_init,   data, phy,      0x2F000,  0x1000
+factory,    app,  factory,  0x30000,  0x170000

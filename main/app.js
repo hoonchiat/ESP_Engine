@@ -16,6 +16,7 @@ let sel = new Set();            // selected node ids
 let selLink = null;             // selected link (for easy delete)
 let clipboard = null;           // {nodes:[...], links:[...]}
 let statusTimer = 0;
+let dirty = false;              // unsaved structural changes -> Program enabled
 
 // ---------- meta helpers ----------
 const typeDef = (name) => META.types.find(t => t.name === name);
@@ -75,7 +76,7 @@ function draw() {
     const g = mk("g", {}, layerLinks);
     mk("path", { class: "link " + slotDef(a.type, l.srcSlot).type + (l === selLink ? " sel" : ""), d }, g);
     const hit = mk("path", { class: "link-hit", d }, g);
-    const del = () => { links = links.filter(x => x !== l); if (selLink === l) selLink = null; redraw(); };
+    const del = () => { links = links.filter(x => x !== l); if (selLink === l) selLink = null; setDirty(true); redraw(); };
     hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); selLink = l; selectOnly(null); redraw(); });
     hit.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); del(); });
     hit.addEventListener("dblclick", (e) => { e.stopPropagation(); del(); });
@@ -138,14 +139,17 @@ function applyLive(list) {
 }
 
 // ---------- library ----------
+const LIB_GROUPS = { input: "Inputs", control: "Control", output: "Outputs", bacnet: "BACnet" };
+const groupOf = (t) => t.name.indexOf("BACnet") === 0 ? "bacnet" : t.category;
 function renderLibrary() {
   const lib = $("library"); lib.textContent = "";
-  const cats = { input: "Inputs", control: "Control", output: "Outputs" };
-  for (const cat in cats) {
-    const hdr = document.createElement("div"); hdr.className = "lib-group"; hdr.textContent = cats[cat]; lib.appendChild(hdr);
-    META.types.filter(t => t.category === cat).forEach(t => {
+  for (const g in LIB_GROUPS) {
+    const types = META.types.filter(t => groupOf(t) === g);
+    if (!types.length) continue;
+    const hdr = document.createElement("div"); hdr.className = "lib-group"; hdr.textContent = LIB_GROUPS[g]; lib.appendChild(hdr);
+    types.forEach(t => {
       const d = document.createElement("div");
-      d.className = "lib-item cat-" + cat; d.draggable = true;
+      d.className = "lib-item cat-" + g; d.draggable = true;
       d.innerHTML = `<span class="dot"></span>${t.name}`;
       d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/type", t.name));
       lib.appendChild(d);
@@ -160,13 +164,13 @@ function addNode(type, x, y) {
               x: Math.round(x), y: Math.round(y), vals: {} };
   t.slots.forEach(s => { if (s.dir !== "out") n.vals[s.name] = (s.type === "bool") ? (s.def !== 0) : s.def; });
   nodes.push(n);
-  selectOnly(n.id); redraw(); return n;
+  selectOnly(n.id); setDirty(true); redraw(); return n;
 }
 function deleteSelected() {
   if (!sel.size) return;
   nodes = nodes.filter(n => !sel.has(n.id));
   links = links.filter(l => !sel.has(l.src) && !sel.has(l.dst));
-  sel.clear(); renderProps(); redraw();
+  sel.clear(); setDirty(true); renderProps(); redraw();
 }
 function addLink(src, srcSlot, dst, dstSlot) {
   const a = nodeById(src), b = nodeById(dst); if (!a || !b) return "missing node";
@@ -175,7 +179,7 @@ function addLink(src, srcSlot, dst, dstSlot) {
   if (sdD.dir !== "in")  return "target must be an input";
   if (sdS.type !== sdD.type) return "type mismatch (" + sdS.type + " → " + sdD.type + ")";
   if (inLinked(dst, dstSlot)) return "input already linked";
-  links.push({ src, srcSlot, dst, dstSlot }); redraw(); return null;
+  links.push({ src, srcSlot, dst, dstSlot }); setDirty(true); redraw(); return null;
 }
 
 // ---------- selection ----------
@@ -188,6 +192,9 @@ function setStatus(msg, cls, autoMs) {
     statusEl.textContent = ""; statusEl.className = "status"; statusTimer = 0;
   }, autoMs);
 }
+
+// Program button reflects unsaved STRUCTURAL changes; live slot edits don't count.
+function setDirty(v) { dirty = v; const b = $("btnProgram"); if (b) b.disabled = !v; }
 
 // live-edit a slot on the device without reprogramming
 function liveSet(id, slot, value) {
@@ -223,7 +230,7 @@ function renderProps() {
     const v = nameI.value.trim();
     if (!v) { nameI.value = n.name; return; }
     if (nodes.some(o => o !== n && o.name === v)) { setStatus("name '" + v + "' already used", "err"); nameI.value = n.name; return; }
-    n.name = v; setStatus(""); p.querySelector("#pn").textContent = v; redraw();
+    n.name = v; setStatus(""); setDirty(true); p.querySelector("#pn").textContent = v; redraw();
   });
   p.appendChild(nameI);
 
@@ -311,7 +318,7 @@ canvas.addEventListener("pointermove", (e) => {
   const loc = toLocal(e);
   if (drag.mode === "move") {
     for (const o of drag.offs) { o.n.x = Math.round(loc.x - o.dx); o.n.y = Math.round(loc.y - o.dy); }
-    redraw();
+    drag.moved = true; redraw();
   } else if (drag.mode === "link") {
     const pp = portPos(nodeById(drag.src), drag.srcSlot);
     const dx = Math.max(30, Math.abs(loc.x - pp.x) / 2);
@@ -345,6 +352,7 @@ canvas.addEventListener("pointerup", (e) => {
       renderProps(); redraw();
     }
   }
+  if (drag.mode === "move" && drag.moved) setDirty(true);
   drag = null;
 });
 
@@ -362,10 +370,11 @@ canvas.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   const loc = toLocal(e);
   ctxmenu.innerHTML = "";
-  const cats = { input: "Inputs", control: "Control", output: "Outputs" };
-  for (const cat in cats) {
-    const h = document.createElement("div"); h.className = "mh"; h.textContent = cats[cat]; ctxmenu.appendChild(h);
-    META.types.filter(t => t.category === cat).forEach(t => {
+  for (const g in LIB_GROUPS) {
+    const types = META.types.filter(t => groupOf(t) === g);
+    if (!types.length) continue;
+    const h = document.createElement("div"); h.className = "mh"; h.textContent = LIB_GROUPS[g]; ctxmenu.appendChild(h);
+    types.forEach(t => {
       const mi = document.createElement("div"); mi.className = "mi"; mi.textContent = t.name;
       mi.addEventListener("click", () => { addNode(t.name, loc.x, loc.y); hideMenu(); });
       ctxmenu.appendChild(mi);
@@ -384,7 +393,7 @@ document.addEventListener("keydown", (e) => {
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
   if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
-    if (selLink) { links = links.filter(x => x !== selLink); selLink = null; redraw(); }
+    if (selLink) { links = links.filter(x => x !== selLink); selLink = null; setDirty(true); redraw(); }
     else deleteSelected();
   }
   else if ((e.ctrlKey || e.metaKey) && e.key === "c") { copySel(); }
@@ -407,7 +416,7 @@ function pasteClip() {
   }
   for (const l of clipboard.links)
     if (idMap[l.src] && idMap[l.dst]) links.push({ src: idMap[l.src], srcSlot: l.srcSlot, dst: idMap[l.dst], dstSlot: l.dstSlot });
-  renderProps(); redraw();
+  setDirty(true); renderProps(); redraw();
 }
 
 // ---------- program / clear / scan ----------
@@ -424,21 +433,60 @@ $("btnProgram").addEventListener("click", async () => {
     const r = await fetch("/api/program", { method: "POST", headers: { "Content-Type": "application/json" },
                                              body: JSON.stringify(serialize()) });
     const j = await r.json().catch(() => ({}));
-    if (r.ok && j.ok) setStatus("programmed ✓", "ok", 5000);
+    if (r.ok && j.ok) { setStatus("programmed ✓", "ok", 5000); setDirty(false); }
     else setStatus("rejected: " + (j.error || r.status), "err");
   } catch (e) { setStatus("error: " + e.message, "err"); }
 });
 $("btnClear").addEventListener("click", () => {
   if (!nodes.length || confirm("Clear the wiresheet? (the device keeps running until you Program)")) {
-    nodes = []; links = []; sel.clear(); nextId = 1; renderProps(); redraw(); setStatus("cleared", "");
+    nodes = []; links = []; sel.clear(); nextId = 1; setDirty(true); renderProps(); redraw(); setStatus("cleared", "");
   }
 });
 $("scanMs").addEventListener("change", () => {
   let v = Number($("scanMs").value); if (v < 10) v = 10; if (v > 60000) v = 60000; $("scanMs").value = v;
+  setDirty(true);
+});
+
+// ---------- backup / restore ----------
+function doBackup() {
+  const data = serialize();
+  data.meta = { chip: (META && META.chip) || "?", savedAt: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "esp_engine_logic_" + Date.now() + ".json";
+  a.click(); URL.revokeObjectURL(a.href);
+  setStatus("backed up ✓", "ok", 3000);
+}
+function restoreFrom(text) {
+  let p; try { p = JSON.parse(text); } catch (e) { setStatus("restore: invalid JSON", "err", 5000); return; }
+  const adc = new Set(META.adcPins), dio = new Set(META.dioPins), issues = [];
+  for (const o of (p.objects || [])) {
+    if (!typeDef(o.type)) { issues.push((o.name || "?") + ": type '" + o.type + "' not on this " + META.chip); continue; }
+    const sl = o.slots || {};
+    if ("pin" in sl && sl.pin >= 0) {
+      const ok = (o.type === "AnalogInput") ? adc.has(sl.pin) : dio.has(sl.pin);
+      if (!ok) issues.push((o.name || "?") + ": GPIO" + sl.pin + " invalid on this " + META.chip);
+    }
+  }
+  const src = (p.meta && p.meta.chip) || "?";
+  let msg = "Restore this logic (saved from " + src + ") onto this " + META.chip + "?";
+  if (issues.length) msg += "\n\nNot supported here:\n- " + issues.slice(0, 12).join("\n- ") +
+    (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (fix before Program)?";
+  if (!confirm(msg)) return;
+  loadProgram(p, true);
+  setStatus(issues.length ? ("restored, " + issues.length + " issue(s)") : "restored ✓", issues.length ? "err" : "ok", 5000);
+}
+$("btnBackup").addEventListener("click", doBackup);
+$("btnRestore").addEventListener("click", () => $("restoreFile").click());
+$("restoreFile").addEventListener("change", (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader(); rd.onload = () => restoreFrom(rd.result); rd.readAsText(f);
+  e.target.value = "";
 });
 
 // ---------- load ----------
-function loadProgram(p) {
+function loadProgram(p, markDirty) {
   nodes = []; links = [];
   $("scanMs").value = p.scan_ms || 50;
   for (const o of (p.objects || [])) {
@@ -453,7 +501,7 @@ function loadProgram(p) {
   }
   for (const l of (p.links || [])) links.push({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot });
   nextId = nodes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
-  sel.clear(); renderProps(); redraw();
+  sel.clear(); setDirty(!!markDirty); renderProps(); redraw();
 }
 
 async function init() {
