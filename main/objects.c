@@ -23,6 +23,13 @@ static const char *TAG = "objects";
 // ESP32 (WROOM): ADC1 on GPIO32-39 (34-39 input-only); DAC on GPIO25/26.
 static const int ADC_PINS[] = { 32,33,34,35,36,37,38,39 };
 static const int DIO_PINS[] = { 2,4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33 };
+#elif CONFIG_IDF_TARGET_ESP32S3
+// ESP32-S3: ADC1_CHn = GPIO(n+1), i.e. channel == GPIO-1 (GPIO1-10). Avoid
+// strapping (0,3,45,46), USB (19,20), SPI flash/PSRAM (26-37) and UART0
+// console (43,44). GPIO0 is kept as a DIO (the BOOT button); GPIO48 is the
+// common onboard WS2812.
+static const int ADC_PINS[] = { 1,2,4,5,6,7,8,9,10 };
+static const int DIO_PINS[] = { 0,1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,21,38,39,40,41,42,47,48 };
 #else
 // ESP32-C6: ADC1 on GPIO0-6 (channel == GPIO).
 static const int ADC_PINS[] = { 0, 1, 2, 3, 4, 5, 6 };
@@ -49,6 +56,8 @@ static int adc_channel_for(int pin) {
     case 32: return 4; case 33: return 5; case 34: return 6; case 35: return 7;
     default: return -1;
     }
+#elif CONFIG_IDF_TARGET_ESP32S3
+    return pin_is_adc(pin) ? (pin - 1) : -1;   // S3: ADC1_CHn = GPIO(n+1)
 #else
     return pin_is_adc(pin) ? pin : -1;   // C6: channel == GPIO (0..6)
 #endif
@@ -285,7 +294,14 @@ static const slot_def_t sd_ramp[]  = {{"min",DIR_CONFIG,VT_FLOAT,0},{"max",DIR_C
 static const slot_def_t sd_rl[]    = {{"rate",DIR_CONFIG,VT_FLOAT,10},{"target",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
                                       {"val",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
-static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,8},{"num",DIR_CONFIG,VT_FLOAT,1},
+// Onboard addressable-LED GPIO default: S3 DevKitC-1 = 48, C6 = 8 (WROOM has
+// none, so the default is just a placeholder the user overrides).
+#if CONFIG_IDF_TARGET_ESP32S3
+#define RGB_DEF_PIN 48
+#else
+#define RGB_DEF_PIN 8
+#endif
+static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,RGB_DEF_PIN},{"num",DIR_CONFIG,VT_FLOAT,1},
                                       {"r",DIR_IN,VT_FLOAT,0},{"g",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0}};
 static const slot_def_t sd_bacsrv[]= {{"instance",DIR_CONFIG,VT_FLOAT,100},{"port",DIR_CONFIG,VT_FLOAT,47808},
                                       {"vendor",DIR_CONFIG,VT_FLOAT,0},{"enabled",DIR_CONFIG,VT_BOOL,1},

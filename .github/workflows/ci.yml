@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [ esp32c6, esp32 ]
+        target: [ esp32c6, esp32, esp32s3 ]
     steps:
       - uses: actions/checkout@v4
       - name: ESP-IDF build (${{ matrix.target }})
