@@ -7,6 +7,7 @@
 
 #include "esp_console.h"
 #include "esp_err.h"
+#include "esp_wifi.h"
 #include "argtable3/argtable3.h"
 
 #include "wifi_manager.h"
@@ -79,6 +80,53 @@ static int cmd_wifi_status(int argc, char **argv)
     printf("Security    : %s\n", pass[0] ? "password set" : "open / none");
     printf("Connected   : %s\n", wifi_manager_is_connected() ? "yes" : "no");
     printf("IP address  : %s\n", ip);
+    return 0;
+}
+
+// ---- wifi_scan -------------------------------------------------------------
+static const char *authmode_str(wifi_auth_mode_t m)
+{
+    switch (m) {
+    case WIFI_AUTH_OPEN:            return "OPEN";
+    case WIFI_AUTH_WEP:             return "WEP";
+    case WIFI_AUTH_WPA_PSK:         return "WPA-PSK";
+    case WIFI_AUTH_WPA2_PSK:        return "WPA2-PSK";
+    case WIFI_AUTH_WPA_WPA2_PSK:    return "WPA/WPA2-PSK";
+    case WIFI_AUTH_ENTERPRISE:      return "WPA2-ENT";
+    case WIFI_AUTH_WPA3_PSK:        return "WPA3-PSK";
+    case WIFI_AUTH_WPA2_WPA3_PSK:   return "WPA2/WPA3-PSK";
+    case WIFI_AUTH_WAPI_PSK:        return "WAPI-PSK";
+    case WIFI_AUTH_OWE:             return "OWE";
+    case WIFI_AUTH_WPA3_ENT_192:    return "WPA3-ENT-192";
+    default:                        return "?";
+    }
+}
+
+static int cmd_wifi_scan(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    wifi_scan_config_t sc = {0};   // active scan, all channels, all SSIDs
+    printf("Scanning...\n");
+    esp_err_t e = esp_wifi_scan_start(&sc, true);   // blocking
+    if (e != ESP_OK) {
+        printf("scan failed: %s\n", esp_err_to_name(e));
+        return 0;
+    }
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n == 0) { printf("no APs found\n"); return 0; }
+    wifi_ap_record_t *recs = calloc(n, sizeof(wifi_ap_record_t));
+    if (!recs) { printf("out of memory\n"); return 0; }
+    esp_wifi_scan_get_ap_records(&n, recs);
+    printf("%-26s ch rssi  auth            phy\n", "SSID");
+    for (int i = 0; i < n; i++) {
+        wifi_ap_record_t *r = &recs[i];
+        printf("%-26s %2d %4d  %-15s %s%s%s%s\n",
+               (char *)r->ssid, r->primary, r->rssi, authmode_str(r->authmode),
+               r->phy_11b ? "b" : "", r->phy_11g ? "g" : "",
+               r->phy_11n ? "n" : "", r->phy_11ax ? "/ax" : "");
+    }
+    free(recs);
     return 0;
 }
 
@@ -189,6 +237,8 @@ void console_register_commands(void)
                     &cmd_wifi_disconnect);
     register_simple("wifi_status", "Show stored credentials and link status",
                     &cmd_wifi_status);
+    register_simple("wifi_scan", "Scan for nearby APs (ssid/ch/rssi/auth/phy)",
+                    &cmd_wifi_scan);
     register_simple("wifi_erase", "Erase stored credentials from NVS",
                     &cmd_wifi_erase);
 

@@ -32,15 +32,18 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         ESP_LOGI(TAG, "station started");
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *d = (wifi_event_sta_disconnected_t *)data;
+        int reason = d ? d->reason : -1;
         s_connected = false;
         strcpy(s_ip, "0.0.0.0");
         if (s_want_connect && s_retry < WIFI_MAX_RETRY) {
             s_retry++;
-            ESP_LOGW(TAG, "disconnected, retry %d/%d", s_retry, WIFI_MAX_RETRY);
+            ESP_LOGW(TAG, "disconnected (reason %d), retry %d/%d",
+                     reason, s_retry, WIFI_MAX_RETRY);
             esp_wifi_connect();
         } else if (s_want_connect) {
-            ESP_LOGE(TAG, "connect failed after %d retries; check credentials",
-                     WIFI_MAX_RETRY);
+            ESP_LOGE(TAG, "connect failed after %d retries (last reason %d); "
+                     "check credentials", WIFI_MAX_RETRY, reason);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
@@ -169,7 +172,36 @@ esp_err_t wifi_manager_connect(void)
     strlcpy((char *)wc.sta.ssid, ssid, sizeof(wc.sta.ssid));
     strlcpy((char *)wc.sta.password, pass, sizeof(wc.sta.password));
     // Leave auth threshold at OPEN so both open and secured APs are allowed.
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
+    // WPA3-SAE compatibility: offer BOTH PWE derivation methods
+    // (hunt-and-peck + hash-to-element). A zeroed config leaves this at
+    // UNSPECIFIED, which on the ESP32-classic stack means hunt-and-peck only,
+    // so it stalls in the auth phase against WPA3 / WPA2+WPA3-mixed APs that
+    // require H2E. The newer C6 stack negotiates H2E by default -- that is why
+    // the C6 connects on these same credentials and the WROOM did not.
+    wc.sta.pmf_cfg.capable = true;
+    wc.sta.pmf_cfg.required = false;
+    wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    // Mesh / multi-AP networks (e.g. "pjoshua2.4" advertises 3 BSSIDs) need a
+    // full all-channel scan plus "connect to the strongest" so the station
+    // associates with the nearest node. The default WIFI_FAST_SCAN grabs the
+    // first matching BSSID in scan order, which can be a distant mesh node
+    // whose link is too marginal to complete auth (reason 2 = AUTH_EXPIRE).
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+
+    // Cancel any attempt already in flight before reconfiguring: calling this
+    // while the station is mid-connect makes esp_wifi_set_config() return
+    // ESP_ERR_WIFI_STATE. Clear s_want_connect first so the resulting
+    // STA_DISCONNECTED event does not auto-retry the stale config, and return
+    // the error instead of ESP_ERROR_CHECK()-aborting (which rebooted the board).
+    s_want_connect = false;
+    esp_wifi_disconnect();
+
+    esp_err_t cerr = esp_wifi_set_config(WIFI_IF_STA, &wc);
+    if (cerr != ESP_OK) {
+        ESP_LOGE(TAG, "set_config failed: %s", esp_err_to_name(cerr));
+        return cerr;
+    }
 
     s_want_connect = true;
     s_retry = 0;
