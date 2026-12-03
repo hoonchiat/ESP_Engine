@@ -46,17 +46,27 @@ link-hop per scan**, and feedback loops are allowed.
 | --- | --- | --- | --- | --- |
 | **BinaryInput** | Inputs | — | `out` bool | Read a GPIO as a digital input |
 | **AnalogInput** | Inputs | — | `out` float | Read an ADC GPIO (raw 0–4095) |
-| **Add2** | Control | `a`,`b` float | `out` float | `out = a + b` |
-| **Sub2** | Control | `a`,`b` float | `out` float | `out = a − b` |
-| **CEq** | Control | `a`,`b` float | `out` bool | `out = (a == b)` |
-| **CLg** | Control | `a`,`b` float | `out` bool | `out = (a > b)` |
-| **CLe** | Control | `a`,`b` float | `out` bool | `out = (a < b)` |
-| **CLgE** | Control | `a`,`b` float | `out` bool | `out = (a >= b)` |
-| **CLeE** | Control | `a`,`b` float | `out` bool | `out = (a <= b)` |
-| **And2** | Control | `a`,`b` bool | `out` bool | `out = a AND b` |
-| **Or2** | Control | `a`,`b` bool | `out` bool | `out = a OR b` |
-| **Xor2** | Control | `a`,`b` bool | `out` bool | `out = a XOR b` |
+| **Add** / **Subtract** | Control | `a`,`b` float | `out` float | `a ± b` |
+| **Multiply** / **Divide** | Control | `a`,`b` float | `out` float | `a × b` / `a ÷ b` (÷0 → 0) |
+| **Minimum** / **Maximum** | Control | `a`,`b` float | `out` float | smaller / larger of a,b |
+| **Average** | Control | `a`,`b` float | `out` float | `(a + b) / 2` |
+| **AbsValue** / **Negative** | Control | `a` float | `out` float | `|a|` / `−a` |
+| **And** / **Or** / **Xor** | Control | `a`,`b` bool | `out` bool | boolean gate |
 | **Not** | Control | `a` bool | `out` bool | `out = NOT a` |
+| **Equal** / **NotEqual** | Control | `a`,`b` float | `out` bool | `a == b` / `a != b` |
+| **GreaterThan** / **GreaterThanEqual** | Control | `a`,`b` float | `out` bool | `a > b` / `a >= b` |
+| **LessThan** / **LessThanEqual** | Control | `a`,`b` float | `out` bool | `a < b` / `a <= b` |
+| **OnDelay** / **OffDelay** | Control | `in` bool | `out` bool | delayed turn-on / turn-off (`delayMs`) |
+| **OneShot** | Control | `in` bool | `out` bool | fixed pulse on rising edge (`pulseMs`) |
+| **SRLatch** | Control | `set`,`reset` bool | `out` bool | set/reset latch (reset dominant) |
+| **Counter** | Control | `count`,`reset` bool | `out` float | counts rising edges |
+| **NumericSwitch** | Control | `sel` bool,`whenTrue`,`whenFalse` float | `out` float | pick a float by a bool |
+| **BooleanSwitch** | Control | `sel`,`whenTrue`,`whenFalse` bool | `out` bool | pick a bool by a bool |
+| **Select** | Control | `sel` float,`in0..in3` float | `out` float | 4-way multiplexer |
+| **Hysteresis** | Control | `in` float | `out` bool | deadband comparator (`highLimit`/`lowLimit`) |
+| **Reset** | Control | `in` float | `out` float | linear reset/map (clamped) |
+| **Tstat** | Control | `sp`,`pv` float | `heat`,`cool` bool | thermostat with deadband |
+| **SequenceLinear** | Control | `in` float | `out1..out4` float | spread 0–100 % across 4 stages |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
 | **Multivibrator** | Control | `enable` | `q` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
@@ -99,55 +109,64 @@ Reads an ADC1 channel each scan. Output is the **raw 12-bit code 0–4095** at
 | `aiInst` | config | float | −1 | BACnet **AI** instance 0–7 (−1 = don't publish) |
 | `out` | out | float | — | Raw ADC reading, 0–4095 |
 
-> Scale it yourself downstream (e.g. `Sub2`/`Add2`, or a `RateLimiter` for
-> smoothing). ADC GPIOs: C6 = 0–6, WROOM = 32–39, S3 = 1–10.
+> Scale it yourself downstream (e.g. `Reset` for a linear map, `Subtract`/`Add`,
+> or a `RateLimiter` for smoothing). ADC GPIOs: C6 = 0–6, WROOM = 32–39, S3 = 1–10.
 
 ---
 
 ## Control
 
-### Add2 / Sub2 — arithmetic
-| Slot | Dir | Type | Default |
-| --- | --- | --- | --- |
-| `a` | in | float | 0 |
-| `b` | in | float | 0 |
-| `out` | out | float | — |
+The control library follows Niagara's kitControl naming. Math and compare blocks
+take two float inputs `a`,`b` (AbsValue/Negative take one); logic blocks take
+bools.
 
-`Add2`: `out = a + b`. `Sub2`: `out = a − b`.
+### Math
+| Object | Slots (in → out) | Result |
+| --- | --- | --- |
+| `Add` | `a`,`b` float → `out` float | `a + b` |
+| `Subtract` | `a`,`b` float → `out` float | `a − b` |
+| `Multiply` | `a`,`b` float → `out` float | `a × b` |
+| `Divide` | `a`,`b` float → `out` float | `a ÷ b` (÷0 → 0) |
+| `Minimum` | `a`,`b` float → `out` float | smaller of a,b |
+| `Maximum` | `a`,`b` float → `out` float | larger of a,b |
+| `Average` | `a`,`b` float → `out` float | `(a + b) / 2` |
+| `AbsValue` | `a` float → `out` float | `|a|` |
+| `Negative` | `a` float → `out` float | `−a` |
 
-### CEq / CLg / CLe / CLgE / CLeE — comparators
-Compare two floats, output a bool. Same slots for all five.
+### Logic & compare
+Compare blocks take floats `a`,`b` and output a bool; logic gates take bools.
 
-| Slot | Dir | Type | Default |
-| --- | --- | --- | --- |
-| `a` | in | float | 0 |
-| `b` | in | float | 0 |
-| `out` | out | bool | — |
+| Object | Slots | Result |
+| --- | --- | --- |
+| `And` / `Or` / `Xor` | `a`,`b` bool → `out` bool | boolean gate |
+| `Not` | `a` bool → `out` bool | `NOT a` |
+| `Equal` / `NotEqual` | `a`,`b` float → `out` bool | `a == b` / `a != b` |
+| `GreaterThan` / `GreaterThanEqual` | `a`,`b` float → `out` bool | `a > b` / `a >= b` |
+| `LessThan` / `LessThanEqual` | `a`,`b` float → `out` bool | `a < b` / `a <= b` |
 
-| Object | Result |
-| --- | --- |
-| `CEq` | `out = (a == b)` |
-| `CLg` | `out = (a > b)` |
-| `CLe` | `out = (a < b)` |
-| `CLgE` | `out = (a >= b)` |
-| `CLeE` | `out = (a <= b)` |
+### Timers & latches
+| Object | Slots | Behaviour |
+| --- | --- | --- |
+| `OnDelay` | `delayMs` cfg; `in` bool → `out` bool | `out` turns true after `in` holds true for `delayMs`; false immediately when `in` is false |
+| `OffDelay` | `delayMs` cfg; `in` bool → `out` bool | `out` turns true at once; stays true for `delayMs` after `in` falls |
+| `OneShot` | `pulseMs` cfg; `in` bool → `out` bool | a rising edge on `in` makes `out` true for `pulseMs` |
+| `SRLatch` | `set`,`reset` bool → `out` bool | set/reset latch; **reset dominant** |
+| `Counter` | `count`,`reset` bool → `out` float | counts rising edges of `count`; `reset` (level) clears to 0 |
 
-### And2 / Or2 / Xor2 — two-input logic gates
-| Slot | Dir | Type | Default |
-| --- | --- | --- | --- |
-| `a` | in | bool | false |
-| `b` | in | bool | false |
-| `out` | out | bool | — |
+### Selectors & switches
+| Object | Slots | Behaviour |
+| --- | --- | --- |
+| `NumericSwitch` | `sel` bool,`whenTrue`,`whenFalse` float → `out` float | `out = sel ? whenTrue : whenFalse` |
+| `BooleanSwitch` | `sel`,`whenTrue`,`whenFalse` bool → `out` bool | boolean version |
+| `Select` | `sel` float,`in0`..`in3` float → `out` float | `out = in[round(sel)]`, clamped to 0–3 |
+| `Hysteresis` | `highLimit`,`lowLimit` cfg; `in` float → `out` bool | true at `in ≥ highLimit`, false at `in ≤ lowLimit`, holds between |
 
-`And2` = `a AND b`, `Or2` = `a OR b`, `Xor2` = `a XOR b`.
-
-### Not — inverter
-| Slot | Dir | Type | Default |
-| --- | --- | --- | --- |
-| `a` | in | bool | false |
-| `out` | out | bool | — |
-
-`out = NOT a`.
+### Setpoint & HVAC
+| Object | Slots | Behaviour |
+| --- | --- | --- |
+| `Reset` | `inLow`,`inHigh`,`outLow`,`outHigh` cfg; `in` float → `out` float | linear map of `in` from the input range to the output range, clamped |
+| `Tstat` | `sp`,`pv` float,`deadband` cfg → `heat`,`cool` bool | thermostat: `heat` on below `sp − deadband`, `cool` on above `sp + deadband`, both off through `sp` |
+| `SequenceLinear` | `in` float → `out1`..`out4` float | spreads a 0–100 % input linearly across four 0–100 % stages |
 
 ### PID — proportional-integral-derivative controller
 Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in

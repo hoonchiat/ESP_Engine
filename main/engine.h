@@ -37,7 +37,7 @@ typedef struct {
 } slot_def_t;
 
 typedef struct {
-    const char       *name;        // "Add2"
+    const char       *name;        // "Add"
     obj_cat_t         category;
     uint8_t           slot_count;
     const slot_def_t *slots;

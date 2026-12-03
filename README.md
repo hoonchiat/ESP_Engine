@@ -34,7 +34,7 @@ See the **[Object Guide](docs/OBJECT_GUIDE.md)** for every slot and default.
 | Group | Objects |
 | --- | --- |
 | **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095) |
-| **Control** | `Add2`, `Sub2`; `CEq`/`CLg`/`CLe`/`CLgE`/`CLeE` (compare → bool); `And2`/`Or2`/`Xor2`/`Not`; `PID`; `Multivibrator` (square-wave); `Ramp` (sawtooth/triangle); `RateLimiter` (slew) |
+| **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter` |
 | **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (float → DAC, **WROOM only**) — outputs are **commandable** (16-level BACnet priority array) |
 | **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
 

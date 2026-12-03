@@ -125,16 +125,27 @@ static void ev_anain(obj_inst_t *o, float dt) { (void)dt;   // slots: pin,aiInst
     int ai = (int)o->slots[1].v.f;
     if (ai >= 0) bacnet_pub_ai(ai, o->slots[2].v.f);
 }
-static void ev_add2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f + o->slots[1].v.f; }
-static void ev_sub2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f - o->slots[1].v.f; }
-static void ev_ceq (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f == o->slots[1].v.f; }
-static void ev_clg (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f >  o->slots[1].v.f; }
-static void ev_cle (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f <  o->slots[1].v.f; }
-static void ev_clge(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f >= o->slots[1].v.f; }
-static void ev_clee(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f <= o->slots[1].v.f; }
-static void ev_and2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b && o->slots[1].v.b; }
-static void ev_or2 (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b || o->slots[1].v.b; }
-static void ev_xor2(obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b ^  o->slots[1].v.b; }
+// ---- Math (two float inputs a,b -> float out; abs/neg take one input) ----
+static void ev_add (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f + o->slots[1].v.f; }
+static void ev_sub (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f - o->slots[1].v.f; }
+static void ev_mul (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f * o->slots[1].v.f; }
+static void ev_div (obj_inst_t *o, float dt) { (void)dt; float b=o->slots[1].v.f; o->slots[2].v.f = (b!=0.0f)?o->slots[0].v.f/b:0.0f; }
+static void ev_min (obj_inst_t *o, float dt) { (void)dt; float a=o->slots[0].v.f,b=o->slots[1].v.f; o->slots[2].v.f=(a<b)?a:b; }
+static void ev_max (obj_inst_t *o, float dt) { (void)dt; float a=o->slots[0].v.f,b=o->slots[1].v.f; o->slots[2].v.f=(a>b)?a:b; }
+static void ev_avg (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = (o->slots[0].v.f + o->slots[1].v.f) * 0.5f; }
+static void ev_abs (obj_inst_t *o, float dt) { (void)dt; float a=o->slots[0].v.f; o->slots[1].v.f=(a<0.0f)?-a:a; }
+static void ev_neg (obj_inst_t *o, float dt) { (void)dt; o->slots[1].v.f = -o->slots[0].v.f; }
+// ---- Compare (two float inputs a,b -> bool out) ----
+static void ev_eq  (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f == o->slots[1].v.f; }
+static void ev_neq (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f != o->slots[1].v.f; }
+static void ev_gt  (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f >  o->slots[1].v.f; }
+static void ev_gte (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f >= o->slots[1].v.f; }
+static void ev_lt  (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f <  o->slots[1].v.f; }
+static void ev_lte (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.f <= o->slots[1].v.f; }
+// ---- Logic (bool inputs -> bool out) ----
+static void ev_and (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b && o->slots[1].v.b; }
+static void ev_or  (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b || o->slots[1].v.b; }
+static void ev_xor (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.b = o->slots[0].v.b ^  o->slots[1].v.b; }
 static void ev_not (obj_inst_t *o, float dt) { (void)dt; o->slots[1].v.b = !o->slots[0].v.b; }
 
 static void ev_pid(obj_inst_t *o, float dt) {
@@ -178,6 +189,77 @@ static void ev_rl(obj_inst_t *o, float dt) {
     else if (d < -step) cur -= step;
     else                cur  = tgt;
     o->state[0]=cur; o->slots[2].v.f=cur;
+}
+// ---- Timers & latches ----
+static void ev_ondelay(obj_inst_t *o, float dt) {   // slots: delayMs,in,out ; state[0]=elapsed ms
+    float delay=o->slots[0].v.f; bool in=o->slots[1].v.b;
+    if (in) { o->state[0] += dt*1000.0f; o->slots[2].v.b = (o->state[0] >= delay); }
+    else    { o->state[0] = 0;           o->slots[2].v.b = false; }
+}
+static void ev_offdelay(obj_inst_t *o, float dt) {  // slots: delayMs,in,out ; state[0]=elapsed ms since in fell
+    float delay=o->slots[0].v.f; bool in=o->slots[1].v.b;
+    if (in) { o->state[0] = 0;           o->slots[2].v.b = true; }
+    else    { o->state[0] += dt*1000.0f; o->slots[2].v.b = (o->state[0] < delay); }
+}
+static void ev_oneshot(obj_inst_t *o, float dt) {   // slots: pulseMs,in,out ; state[0]=remaining,state[1]=last-in
+    float pulse=o->slots[0].v.f; bool in=o->slots[1].v.b; bool last=(o->state[1]!=0.0f);
+    if (in && !last) o->state[0] = pulse;            // rising edge loads the timer
+    o->state[1] = in ? 1.0f : 0.0f;
+    bool active = o->state[0] > 0.0f;
+    o->slots[2].v.b = active;
+    if (active) { o->state[0] -= dt*1000.0f; if (o->state[0] < 0) o->state[0] = 0; }
+}
+static void ev_srlatch(obj_inst_t *o, float dt) {   // slots: set,reset,out ; reset dominant ; state[0]=q
+    (void)dt; bool s=o->slots[0].v.b, r=o->slots[1].v.b;
+    if (r) o->state[0] = 0; else if (s) o->state[0] = 1;
+    o->slots[2].v.b = (o->state[0] != 0.0f);
+}
+static void ev_counter(obj_inst_t *o, float dt) {   // slots: count,reset,out ; state[0]=count,state[1]=last-count
+    (void)dt; bool c=o->slots[0].v.b, r=o->slots[1].v.b; bool last=(o->state[1]!=0.0f);
+    if (r)              o->state[0] = 0;
+    else if (c && !last) o->state[0] += 1.0f;        // count rising edges
+    o->state[1] = c ? 1.0f : 0.0f;
+    o->slots[2].v.f = o->state[0];
+}
+// ---- Selectors & switches ----
+static void ev_numsw(obj_inst_t *o, float dt) {     // slots: sel,whenTrue,whenFalse,out
+    (void)dt; o->slots[3].v.f = o->slots[0].v.b ? o->slots[1].v.f : o->slots[2].v.f;
+}
+static void ev_boolsw(obj_inst_t *o, float dt) {    // slots: sel,whenTrue,whenFalse,out
+    (void)dt; o->slots[3].v.b = o->slots[0].v.b ? o->slots[1].v.b : o->slots[2].v.b;
+}
+static void ev_select(obj_inst_t *o, float dt) {    // slots: sel,in0,in1,in2,in3,out
+    (void)dt; int i=(int)(o->slots[0].v.f + 0.5f); if (i<0) i=0; if (i>3) i=3;
+    o->slots[5].v.f = o->slots[1+i].v.f;
+}
+static void ev_hyst(obj_inst_t *o, float dt) {      // slots: highLimit,lowLimit,in,out ; state[0]=q
+    (void)dt; float hi=o->slots[0].v.f, lo=o->slots[1].v.f, in=o->slots[2].v.f;
+    if (in >= hi) o->state[0] = 1; else if (in <= lo) o->state[0] = 0;
+    o->slots[3].v.b = (o->state[0] != 0.0f);
+}
+// ---- Setpoint & HVAC ----
+static void ev_reset(obj_inst_t *o, float dt) {     // slots: inLow,inHigh,outLow,outHigh,in,out (linear reset, clamped)
+    (void)dt; float il=o->slots[0].v.f, ih=o->slots[1].v.f, ol=o->slots[2].v.f, oh=o->slots[3].v.f, in=o->slots[4].v.f;
+    float t = (ih != il) ? (in - il) / (ih - il) : 0.0f;
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    o->slots[5].v.f = ol + (oh - ol) * t;
+}
+static void ev_tstat(obj_inst_t *o, float dt) {     // slots: sp,pv,deadband,heat,cool ; state[0]=heat,state[1]=cool
+    (void)dt; float sp=o->slots[0].v.f, pv=o->slots[1].v.f, db=o->slots[2].v.f;
+    if (pv <= sp - db) o->state[0] = 1; else if (pv >= sp) o->state[0] = 0;   // heat, hysteresis
+    if (pv >= sp + db) o->state[1] = 1; else if (pv <= sp) o->state[1] = 0;   // cool, hysteresis
+    o->slots[3].v.b = (o->state[0] != 0.0f);
+    o->slots[4].v.b = (o->state[1] != 0.0f);
+}
+static void ev_seqlin(obj_inst_t *o, float dt) {    // slots: in,out1,out2,out3,out4 ; spread 0-100% across 4 stages
+    (void)dt; float in=o->slots[0].v.f;
+    for (int k = 0; k < 4; k++) {
+        float v = (in - k*25.0f) / 25.0f * 100.0f;
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        o->slots[1+k].v.f = v;
+    }
 }
 static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,in1,in5,in16,relinqDef,out,prio
     int pin = (int)o->slots[0].v.f, bo = (int)o->slots[1].v.f;
@@ -340,6 +422,26 @@ static const slot_def_t sd_ramp[]  = {{"min",DIR_CONFIG,VT_FLOAT,0},{"max",DIR_C
                                       {"periodMs",DIR_CONFIG,VT_FLOAT,1000},{"mode",DIR_CONFIG,VT_FLOAT,0},
                                       {"enable",DIR_IN,VT_BOOL,1},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_rl[]    = {{"rate",DIR_CONFIG,VT_FLOAT,10},{"target",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+// sd_add2 (a,b float -> out float), sd_cmp (a,b float -> out bool) and sd_gate2
+// (a,b bool -> out bool) are reused across the math / compare / logic families.
+static const slot_def_t sd_math1[] = {{"a",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_delay[] = {{"delayMs",DIR_CONFIG,VT_FLOAT,1000},{"in",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_oneshot[]={{"pulseMs",DIR_CONFIG,VT_FLOAT,1000},{"in",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_srlatch[]={{"set",DIR_IN,VT_BOOL,0},{"reset",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_counter[]={{"count",DIR_IN,VT_BOOL,0},{"reset",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_numsw[] = {{"sel",DIR_IN,VT_BOOL,0},{"whenTrue",DIR_IN,VT_FLOAT,0},{"whenFalse",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_boolsw[]= {{"sel",DIR_IN,VT_BOOL,0},{"whenTrue",DIR_IN,VT_BOOL,0},{"whenFalse",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_select[]= {{"sel",DIR_IN,VT_FLOAT,0},{"in0",DIR_IN,VT_FLOAT,0},{"in1",DIR_IN,VT_FLOAT,0},
+                                      {"in2",DIR_IN,VT_FLOAT,0},{"in3",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_hyst[]  = {{"highLimit",DIR_CONFIG,VT_FLOAT,1},{"lowLimit",DIR_CONFIG,VT_FLOAT,0},
+                                      {"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_reset[] = {{"inLow",DIR_CONFIG,VT_FLOAT,0},{"inHigh",DIR_CONFIG,VT_FLOAT,100},
+                                      {"outLow",DIR_CONFIG,VT_FLOAT,0},{"outHigh",DIR_CONFIG,VT_FLOAT,100},
+                                      {"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_tstat[] = {{"sp",DIR_IN,VT_FLOAT,0},{"pv",DIR_IN,VT_FLOAT,0},{"deadband",DIR_CONFIG,VT_FLOAT,1},
+                                      {"heat",DIR_OUT,VT_BOOL,0},{"cool",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_seqlin[]= {{"in",DIR_IN,VT_FLOAT,0},{"out1",DIR_OUT,VT_FLOAT,0},{"out2",DIR_OUT,VT_FLOAT,0},
+                                      {"out3",DIR_OUT,VT_FLOAT,0},{"out4",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
                                       {"in1",DIR_IN,VT_BOOL,0},{"in5",DIR_IN,VT_BOOL,0},{"in16",DIR_IN,VT_BOOL,0},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
@@ -371,17 +473,43 @@ static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
 static const obj_type_t TYPES[] = {
     {"BinaryInput",  CAT_INPUT,   5, sd_binin,  ev_binin,  bd_binin,  NULL  },
     {"AnalogInput",  CAT_INPUT,   3, sd_anain,  ev_anain,  bd_anain,  NULL  },
-    {"Add2",         CAT_CONTROL, 3, sd_add2,   ev_add2,   NULL,      NULL  },
-    {"Sub2",         CAT_CONTROL, 3, sd_add2,   ev_sub2,   NULL,      NULL  },
-    {"CEq",          CAT_CONTROL, 3, sd_cmp,    ev_ceq,    NULL,      NULL  },
-    {"CLg",          CAT_CONTROL, 3, sd_cmp,    ev_clg,    NULL,      NULL  },
-    {"CLe",          CAT_CONTROL, 3, sd_cmp,    ev_cle,    NULL,      NULL  },
-    {"CLgE",         CAT_CONTROL, 3, sd_cmp,    ev_clge,   NULL,      NULL  },
-    {"CLeE",         CAT_CONTROL, 3, sd_cmp,    ev_clee,   NULL,      NULL  },
-    {"And2",         CAT_CONTROL, 3, sd_gate2,  ev_and2,   NULL,      NULL  },
-    {"Or2",          CAT_CONTROL, 3, sd_gate2,  ev_or2,    NULL,      NULL  },
-    {"Xor2",         CAT_CONTROL, 3, sd_gate2,  ev_xor2,   NULL,      NULL  },
+    // -- Math --
+    {"Add",          CAT_CONTROL, 3, sd_add2,   ev_add,    NULL,      NULL  },
+    {"Subtract",     CAT_CONTROL, 3, sd_add2,   ev_sub,    NULL,      NULL  },
+    {"Multiply",     CAT_CONTROL, 3, sd_add2,   ev_mul,    NULL,      NULL  },
+    {"Divide",       CAT_CONTROL, 3, sd_add2,   ev_div,    NULL,      NULL  },
+    {"Minimum",      CAT_CONTROL, 3, sd_add2,   ev_min,    NULL,      NULL  },
+    {"Maximum",      CAT_CONTROL, 3, sd_add2,   ev_max,    NULL,      NULL  },
+    {"Average",      CAT_CONTROL, 3, sd_add2,   ev_avg,    NULL,      NULL  },
+    {"AbsValue",     CAT_CONTROL, 2, sd_math1,  ev_abs,    NULL,      NULL  },
+    {"Negative",     CAT_CONTROL, 2, sd_math1,  ev_neg,    NULL,      NULL  },
+    // -- Logic & compare --
+    {"And",          CAT_CONTROL, 3, sd_gate2,  ev_and,    NULL,      NULL  },
+    {"Or",           CAT_CONTROL, 3, sd_gate2,  ev_or,     NULL,      NULL  },
+    {"Xor",          CAT_CONTROL, 3, sd_gate2,  ev_xor,    NULL,      NULL  },
     {"Not",          CAT_CONTROL, 2, sd_not,    ev_not,    NULL,      NULL  },
+    {"Equal",        CAT_CONTROL, 3, sd_cmp,    ev_eq,     NULL,      NULL  },
+    {"NotEqual",     CAT_CONTROL, 3, sd_cmp,    ev_neq,    NULL,      NULL  },
+    {"GreaterThan",  CAT_CONTROL, 3, sd_cmp,    ev_gt,     NULL,      NULL  },
+    {"GreaterThanEqual",CAT_CONTROL,3,sd_cmp,   ev_gte,    NULL,      NULL  },
+    {"LessThan",     CAT_CONTROL, 3, sd_cmp,    ev_lt,     NULL,      NULL  },
+    {"LessThanEqual",CAT_CONTROL, 3, sd_cmp,    ev_lte,    NULL,      NULL  },
+    // -- Timers & latches --
+    {"OnDelay",      CAT_CONTROL, 3, sd_delay,  ev_ondelay, NULL,     NULL  },
+    {"OffDelay",     CAT_CONTROL, 3, sd_delay,  ev_offdelay,NULL,     NULL  },
+    {"OneShot",      CAT_CONTROL, 3, sd_oneshot,ev_oneshot, NULL,     NULL  },
+    {"SRLatch",      CAT_CONTROL, 3, sd_srlatch,ev_srlatch, NULL,     NULL  },
+    {"Counter",      CAT_CONTROL, 3, sd_counter,ev_counter, NULL,     NULL  },
+    // -- Selectors & switches --
+    {"NumericSwitch",CAT_CONTROL, 4, sd_numsw,  ev_numsw,  NULL,      NULL  },
+    {"BooleanSwitch",CAT_CONTROL, 4, sd_boolsw, ev_boolsw, NULL,      NULL  },
+    {"Select",       CAT_CONTROL, 6, sd_select, ev_select, NULL,      NULL  },
+    {"Hysteresis",   CAT_CONTROL, 4, sd_hyst,   ev_hyst,   NULL,      NULL  },
+    // -- Setpoint & HVAC --
+    {"Reset",        CAT_CONTROL, 6, sd_reset,  ev_reset,  NULL,      NULL  },
+    {"Tstat",        CAT_CONTROL, 5, sd_tstat,  ev_tstat,  NULL,      NULL  },
+    {"SequenceLinear",CAT_CONTROL,5, sd_seqlin, ev_seqlin, NULL,      NULL  },
+    // -- Loop & dynamics (kept) --
     {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },
     {"Ramp",         CAT_CONTROL, 6, sd_ramp,   ev_ramp,   NULL,      NULL  },
