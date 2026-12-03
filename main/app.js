@@ -178,21 +178,87 @@ function applyLive(list) {
 // ---------- library ----------
 const LIB_GROUPS = { input: "Inputs", control: "Control", output: "Outputs", bacnet: "BACnet" };
 const groupOf = (t) => t.name.indexOf("BACnet") === 0 ? "bacnet" : t.category;
+// collapse state for library sections, persisted per browser
+const COLLAPSE_KEY = "eng_libcollapse";
+function loadCollapse() { try { const r = localStorage.getItem(COLLAPSE_KEY); if (r) return JSON.parse(r) || {}; } catch (e) {} return {}; }
+function saveCollapse(c) { try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(c)); } catch (e) {} }
+// A collapsible section: a clickable header (caret + title + optional right-side
+// controls) over a body. Clicking the header toggles, except on the controls.
+function makeSection(key, title, headerExtra, onToggle) {
+  const col = loadCollapse();
+  const sec = document.createElement("div"); sec.className = "lib-sec" + (col[key] ? " collapsed" : "");
+  const hdr = document.createElement("div"); hdr.className = "lib-group";
+  const car = document.createElement("span"); car.className = "caret"; car.textContent = "▾";
+  const lbl = document.createElement("span"); lbl.className = "secname"; lbl.textContent = title;
+  hdr.appendChild(car); hdr.appendChild(lbl);
+  if (headerExtra) hdr.appendChild(headerExtra);
+  const body = document.createElement("div"); body.className = "lib-secbody";
+  hdr.addEventListener("click", (e) => {
+    if (e.target.closest(".ulbar")) return;             // header controls act, not toggle
+    const c = loadCollapse(); const now = !sec.classList.contains("collapsed");
+    c[key] = now; sec.classList.toggle("collapsed", now); saveCollapse(c);
+    if (onToggle) onToggle(now);
+  });
+  sec.appendChild(hdr); sec.appendChild(body);
+  return { sec, body, hdr };
+}
 function renderLibrary() {
-  const lib = $("library"); lib.textContent = "";
+  const host = $("libTypes"); if (!host) return; host.textContent = "";
   for (const g in LIB_GROUPS) {
     const types = META.types.filter(t => groupOf(t) === g);
     if (!types.length) continue;
-    const hdr = document.createElement("div"); hdr.className = "lib-group"; hdr.textContent = LIB_GROUPS[g]; lib.appendChild(hdr);
+    const { sec, body } = makeSection("type_" + g, LIB_GROUPS[g]);
     types.forEach(t => {
       const d = document.createElement("div");
       d.className = "lib-item cat-" + g; d.draggable = true;
       d.innerHTML = `<span class="dot"></span>${t.name}`;
       d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/type", t.name));
-      lib.appendChild(d);
+      body.appendChild(d);
     });
+    host.appendChild(sec);
   }
   renderUserLib();
+}
+// Draggable divider between the object-type list and My Library: sets an explicit
+// height on #libUser (the types region flexes to fill the rest). Persisted.
+const LIBSPLIT_KEY = "eng_libsplit";
+function userMax() { const a = $("library"); return a ? Math.max(80, a.getBoundingClientRect().height * 0.62) : 9999; }
+function clampUser() {
+  const user = $("libUser"); if (!user || !user.style.height) return;
+  const h = parseInt(user.style.height, 10), m = userMax();
+  if (h > m) user.style.height = Math.round(m) + "px";
+}
+// Keep the My Library panel height sane vs its collapsed state: collapsed shrinks
+// to just the header; expanded restores the stored drag height.
+function applyUserHeight(collapsed) {
+  const user = $("libUser"); if (!user) return;
+  if (collapsed) { user.style.height = ""; return; }
+  const stored = parseInt(localStorage.getItem(LIBSPLIT_KEY) || "", 10);
+  if (stored > 0) { user.style.height = stored + "px"; clampUser(); }
+}
+function initLibSplit() {
+  const split = $("libSplit"), user = $("libUser"), aside = $("library");
+  if (!split || !user || !aside) return;
+  if (!loadCollapse().userlib) applyUserHeight(false);     // restore unless My Library is collapsed
+  let drag = null;
+  split.addEventListener("pointerdown", (e) => {
+    if (loadCollapse().userlib) return;                    // nothing to resize while collapsed
+    drag = { y: e.clientY, h: user.getBoundingClientRect().height };
+    split.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  split.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    let nh = drag.h + (drag.y - e.clientY);                // drag up grows My Library
+    nh = Math.max(60, Math.min(nh, userMax()));
+    user.style.height = nh + "px";
+  });
+  const end = () => {
+    if (!drag) return; drag = null;
+    try { localStorage.setItem(LIBSPLIT_KEY, String(Math.round(user.getBoundingClientRect().height))); } catch (err) {}
+  };
+  split.addEventListener("pointerup", end);
+  split.addEventListener("pointercancel", end);
+  window.addEventListener("resize", clampUser);
 }
 
 // ---------- node ops ----------
@@ -720,25 +786,30 @@ function importUserLib(text) {
   if (saveUserLib(lib)) { renderUserLib(); setStatus("imported " + added + " group(s)", "ok", 3000); }
 }
 // "My Library" section appended to the object library (#library), below the types.
+// icons for the My Library action bar (currentColor = follow theme)
+const UL_ICONS = {
+  save:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>',
+  upload:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V9"/><path d="M7 14l5-5 5 5"/><path d="M4 3h16"/></svg>',
+};
 function renderUserLib() {
-  const lib = $("library"); if (!lib) return;
-  const old = lib.querySelector(".userlib"); if (old) old.remove();
+  const host = $("libUser"); if (!host) return; host.textContent = "";
   const store = loadUserLib();
-  const sec = document.createElement("div"); sec.className = "userlib";
-  const hdr = document.createElement("div"); hdr.className = "lib-group"; hdr.textContent = "My Library"; sec.appendChild(hdr);
   const bar = document.createElement("div"); bar.className = "ulbar";
-  const mkbtn = (label, title, fn) => {
-    const b = document.createElement("button"); b.className = "ulbtn"; b.textContent = label; b.title = title;
-    b.addEventListener("click", fn); return b;
+  const mkbtn = (aria, title, svg, fn) => {
+    const b = document.createElement("button"); b.className = "iconbtn-sm"; b.title = title;
+    b.setAttribute("aria-label", aria); b.innerHTML = svg;
+    b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
+    return b;
   };
-  bar.appendChild(mkbtn("＋ Save", "Save the selected objects + links as a reusable group (Ctrl+G)", saveSelectionAsGroup));
-  bar.appendChild(mkbtn("Export", "Download the whole library as a .json file", exportUserLib));
-  bar.appendChild(mkbtn("Import", "Merge a library .json file into this browser", () => $("libImportFile").click()));
-  sec.appendChild(bar);
+  bar.appendChild(mkbtn("Save selection as group", "Save the selected objects + links as a reusable group (Ctrl+G)", UL_ICONS.save, saveSelectionAsGroup));
+  bar.appendChild(mkbtn("Export library", "Download the whole library as a .json file", UL_ICONS.download, exportUserLib));
+  bar.appendChild(mkbtn("Import library", "Merge a library .json file into this browser", UL_ICONS.upload, () => $("libImportFile").click()));
+  const { sec, body } = makeSection("userlib", "My Library", bar, applyUserHeight);
   if (!store.groups.length) {
     const e = document.createElement("div"); e.className = "ulempty";
     e.textContent = "Select objects on the sheet, then Save.";
-    sec.appendChild(e);
+    body.appendChild(e);
   }
   store.groups.forEach((g, idx) => {
     const d = document.createElement("div"); d.className = "lib-item grp"; d.draggable = true;
@@ -751,9 +822,9 @@ function renderUserLib() {
     d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/group", String(idx)));
     d.addEventListener("dblclick", (e) => { if (e.target === x) return; renameGroup(idx); });
     x.addEventListener("click", (e) => { e.stopPropagation(); deleteGroup(idx); });
-    sec.appendChild(d);
+    body.appendChild(d);
   });
-  lib.appendChild(sec);
+  host.appendChild(sec);
 }
 
 // ---------- load ----------
@@ -830,6 +901,7 @@ async function fetchJSON(url, tries) {
 async function finishInit() {
   const ver = $("ver"); if (ver) ver.textContent = META.version ? "v" + META.version : "";
   renderLibrary();
+  initLibSplit();
   const p = await fetchJSON("/api/program", 3);
   if (p) loadProgram(p); else redraw();
   openLive();
