@@ -245,6 +245,34 @@ static void ev_reset(obj_inst_t *o, float dt) {     // slots: inLow,inHigh,outLo
     if (t > 1) t = 1;
     o->slots[5].v.f = ol + (oh - ol) * t;
 }
+// CurveFit: nPts (x,y) breakpoints (x ascending) -> piecewise-linear interpolation,
+// clamped at both ends. slots: in,out,nPts, then x1,y1,x2,y2,...,x15,y15.
+static void ev_curve(obj_inst_t *o, float dt) {
+    (void)dt;
+    float in = o->slots[0].v.f;
+    int n = (int)o->slots[2].v.f;
+    if (n < 2)  n = 2;
+    if (n > 15) n = 15;
+    #define CX(k) (o->slots[3 + 2*(k)].v.f)
+    #define CY(k) (o->slots[4 + 2*(k)].v.f)
+    float out;
+    if      (in <= CX(0))   out = CY(0);          // clamp below the first point
+    else if (in >= CX(n-1)) out = CY(n-1);        // clamp above the last point
+    else {
+        out = CY(n-1);
+        for (int k = 0; k < n-1; k++) {           // find the bracketing segment
+            float xa = CX(k), xb = CX(k+1);
+            if (in >= xa && in <= xb) {
+                float span = xb - xa;
+                out = (span != 0.0f) ? CY(k) + (CY(k+1) - CY(k)) * (in - xa) / span : CY(k);
+                break;
+            }
+        }
+    }
+    #undef CX
+    #undef CY
+    o->slots[1].v.f = out;
+}
 static void ev_tstat(obj_inst_t *o, float dt) {     // slots: cv,sp,diff,action,out ; state[0]=out
     (void)dt;
     float cv=o->slots[0].v.f, sp=o->slots[1].v.f, diff=o->slots[2].v.f;
@@ -461,6 +489,25 @@ static const slot_def_t sd_tstat[] = {{"cv",DIR_IN,VT_FLOAT,0},{"sp",DIR_IN,VT_F
 static const slot_def_t sd_seqlin[]= {{"in",DIR_IN,VT_FLOAT,0},
                                       {"inMin",DIR_CONFIG,VT_FLOAT,0},{"inMax",DIR_CONFIG,VT_FLOAT,100},{"numOut",DIR_CONFIG,VT_FLOAT,4},
                                       {"out1",DIR_OUT,VT_BOOL,0},{"out2",DIR_OUT,VT_BOOL,0},{"out3",DIR_OUT,VT_BOOL,0},{"out4",DIR_OUT,VT_BOOL,0}};
+// CurveFit: 15-point piecewise-linear lookup. Fill the first nPts (x,y) breakpoints
+// with x ascending; out interpolates in between and clamps past the ends. Defaults to
+// a 2-point 0..100 identity line; raise nPts and set more points to shape the curve.
+static const slot_def_t sd_curve[] = {{"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0},{"nPts",DIR_CONFIG,VT_FLOAT,2},
+                                      {"x1",DIR_CONFIG,VT_FLOAT,0},  {"y1",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x2",DIR_CONFIG,VT_FLOAT,100},{"y2",DIR_CONFIG,VT_FLOAT,100},
+                                      {"x3",DIR_CONFIG,VT_FLOAT,0},  {"y3",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x4",DIR_CONFIG,VT_FLOAT,0},  {"y4",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x5",DIR_CONFIG,VT_FLOAT,0},  {"y5",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x6",DIR_CONFIG,VT_FLOAT,0},  {"y6",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x7",DIR_CONFIG,VT_FLOAT,0},  {"y7",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x8",DIR_CONFIG,VT_FLOAT,0},  {"y8",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x9",DIR_CONFIG,VT_FLOAT,0},  {"y9",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x10",DIR_CONFIG,VT_FLOAT,0}, {"y10",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x11",DIR_CONFIG,VT_FLOAT,0}, {"y11",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x12",DIR_CONFIG,VT_FLOAT,0}, {"y12",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x13",DIR_CONFIG,VT_FLOAT,0}, {"y13",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x14",DIR_CONFIG,VT_FLOAT,0}, {"y14",DIR_CONFIG,VT_FLOAT,0},
+                                      {"x15",DIR_CONFIG,VT_FLOAT,0}, {"y15",DIR_CONFIG,VT_FLOAT,0}};
 static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
                                       {"in1",DIR_IN,VT_BOOL,0},{"in5",DIR_IN,VT_BOOL,0},{"in16",DIR_IN,VT_BOOL,0},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
@@ -528,6 +575,7 @@ static const obj_type_t TYPES[] = {
     {"Reset",        CAT_CONTROL, 6, sd_reset,  ev_reset,  NULL,      NULL  },
     {"Tstat",        CAT_CONTROL, 5, sd_tstat,  ev_tstat,  NULL,      NULL  },
     {"SequenceLinear",CAT_CONTROL,8, sd_seqlin, ev_seqlin, NULL,      NULL  },
+    {"CurveFit",     CAT_CONTROL,33, sd_curve,  ev_curve,  NULL,      NULL  },
     // -- Loop & dynamics (kept) --
     {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },

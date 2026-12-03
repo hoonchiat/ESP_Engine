@@ -67,6 +67,7 @@ link-hop per scan**, and feedback loops are allowed.
 | **Reset** | Control | `in` float | `out` float | linear reset/map (clamped) |
 | **Tstat** | Control | `cv`,`sp` float | `out` bool | two-position controller, centred differential + action |
 | **SequenceLinear** | Control | `in` float | `out1..out4` bool | stage `numOut` outputs across `inMin..inMax` |
+| **CurveFit** | Control | `in` float | `out` float | 15-point piecewise-linear lookup table |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
 | **Multivibrator** | Control | `enable` | `q` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
@@ -167,6 +168,7 @@ Compare blocks take floats `a`,`b` and output a bool; logic gates take bools.
 | `Reset` | `inLow`,`inHigh`,`outLow`,`outHigh` cfg; `in` float → `out` float | linear map of `in` from the input range to the output range, clamped |
 | `Tstat` | `cv`,`sp` float, `diff`/`action` cfg → `out` bool | two-position control with a centred differential (`sp ± diff/2`); `action` 0 = direct (cooling: `out` on above the band), 1 = reverse (heating: `out` on below it). Hysteresis holds `out` inside the band to stop short-cycling |
 | `SequenceLinear` | `in` float, `inMin`/`inMax`/`numOut` cfg → `out1`..`out4` bool | staged sequencer: energises `numOut` boolean stages one at a time as `in` rises across `inMin..inMax`, first-on / last-off (`out1` leads) |
+| `CurveFit` | `in` float, `nPts` + `x1..x15`/`y1..y15` cfg → `out` float | piecewise-linear lookup: set the first `nPts` (x,y) breakpoints with **x ascending**; `out` interpolates linearly between the two surrounding points and clamps to `y1`/`y_nPts` outside the range. Edit the points in the property panel (the node shows the first rows + "N more"). Non-finite results are forced to 0. |
 
 ### PID — proportional-integral-derivative controller
 Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in

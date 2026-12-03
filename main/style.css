@@ -65,6 +65,7 @@ body{
 .port.bool{fill:var(--bool)} .port.float{fill:var(--float)}
 .port.linked{stroke:var(--ink)}
 .port.snap{stroke:var(--good);stroke-width:3;r:9}
+.slot.more{fill:var(--mut);font-style:italic}
 #canvas.linking{cursor:crosshair}
 #canvas.linking.link-ok{cursor:copy}
 .link{fill:none;stroke:#6e7681;stroke-width:2}

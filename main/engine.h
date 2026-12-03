@@ -17,7 +17,7 @@ extern "C" {
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
-#define MAX_SLOTS    12
+#define MAX_SLOTS    34   // CurveFit needs 33 (in,out,nPts + 15 x/y pairs); keep IN slots at index <16 for in_driven
 #define STATE_WORDS  4
 #define OBJ_NAME_LEN 24
 
