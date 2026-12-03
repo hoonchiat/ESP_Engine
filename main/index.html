@@ -19,16 +19,25 @@
     <label class="scan" data-only="wiresheet">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
     <span id="scanActual" class="scanact" data-only="wiresheet" title="actual time to run one scan cycle"></span>
     <span id="countReadout" class="countro" data-only="wiresheet" title="objects and links in use vs the firmware limits"></span>
-    <button id="btnProgram" class="primary" data-only="wiresheet" disabled>Program</button>
-    <button id="btnClear" data-only="wiresheet">Clear</button>
+    <button id="btnProgram" class="primary iconbtn" data-only="wiresheet" title="Program — apply &amp; run this sheet on the device" aria-label="Program" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+    </button>
+    <button id="btnClear" class="iconbtn" data-only="wiresheet" title="Clear the wiresheet" aria-label="Clear">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg>
+    </button>
 
     <button id="btnDesign" data-only="dashboard" title="Toggle dashboard design mode">Design</button>
     <button id="btnTheme" data-only="dashboard" title="Toggle dashboard light/dark">&#9681;</button>
     <button id="btnDashSave" class="primary" data-only="dashboard" disabled>Save</button>
 
-    <button id="btnBackup" title="Download wiresheet + dashboard as a .json file">Backup</button>
-    <button id="btnRestore" title="Load a .json file (checked against this ESP)">Restore</button>
+    <button id="btnBackup" class="iconbtn" title="Backup — download wiresheet + dashboard as a .json file" aria-label="Backup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
+    </button>
+    <button id="btnRestore" class="iconbtn" title="Restore — load a .json file (checked against this ESP)" aria-label="Restore">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V9"/><path d="M7 14l5-5 5 5"/><path d="M4 3h16"/></svg>
+    </button>
     <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+    <input id="libImportFile" type="file" accept=".json,application/json" hidden>
     <span id="status" class="status"></span>
   </header>
 

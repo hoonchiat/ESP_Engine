@@ -29,6 +29,9 @@ body{
 #topbar button.primary{background:var(--accent2);border-color:var(--accent2)}
 #topbar button.primary:hover{background:var(--accent)}
 #topbar button:disabled{opacity:.42;cursor:not-allowed;background:var(--panel2);border-color:var(--line)}
+#topbar button.iconbtn{padding:0;width:34px;height:32px;display:inline-flex;align-items:center;justify-content:center}
+#topbar button.iconbtn svg{width:17px;height:17px;display:block}
+#topbar button.primary.iconbtn{color:#fff}
 .status{min-width:120px;font-size:12px}
 .status.ok{color:var(--good)} .status.err{color:var(--bad)}
 .scanact{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;min-width:92px}
@@ -53,6 +56,18 @@ body{
 .lib-item .dot{width:8px;height:8px;border-radius:2px}
 .cat-input .dot{background:var(--in)} .cat-control .dot{background:var(--float)} .cat-output .dot{background:var(--out)}
 .cat-bacnet .dot{background:#36c5f0}
+
+/* user library */
+.userlib{margin-top:14px;border-top:1px solid var(--line);padding-top:4px}
+.ulbar{display:flex;gap:4px;margin:4px 2px 6px;flex-wrap:wrap}
+.ulbtn{flex:1 1 auto;background:var(--panel2);color:var(--ink);border:1px solid var(--line);
+  border-radius:6px;padding:4px 6px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap}
+.ulbtn:hover{border-color:var(--accent)}
+.ulempty{color:var(--mut);font-size:11px;padding:4px 2px;line-height:1.5}
+.lib-item.grp{justify-content:space-between;background:var(--panel2)}
+.lib-item.grp .glabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-item.grp .gdel{color:var(--mut);font-size:11px;padding:0 2px;cursor:pointer;flex:0 0 auto}
+.lib-item.grp .gdel:hover{color:var(--bad)}
 
 /* canvas */
 #canvas{display:block;outline:none;cursor:default}

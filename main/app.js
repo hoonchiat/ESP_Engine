@@ -192,6 +192,7 @@ function renderLibrary() {
       lib.appendChild(d);
     });
   }
+  renderUserLib();
 }
 
 // ---------- node ops ----------
@@ -437,7 +438,12 @@ canvas.addEventListener("dragover", (e) => e.preventDefault());
 canvas.addEventListener("drop", (e) => {
   e.preventDefault();
   const type = e.dataTransfer.getData("text/type");
-  if (type && typeDef(type)) { const loc = toLocal(e); addNode(type, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); }
+  if (type && typeDef(type)) { const loc = toLocal(e); addNode(type, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); return; }
+  const gi = e.dataTransfer.getData("text/group");
+  if (gi !== "") {
+    const g = loadUserLib().groups[Number(gi)];
+    if (g) { const loc = toLocal(e); instantiateGroup(g, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); }
+  }
 });
 
 // ---------- context menu (add object) ----------
@@ -474,6 +480,7 @@ document.addEventListener("keydown", (e) => {
   }
   else if ((e.ctrlKey || e.metaKey) && e.key === "c") { copySel(); }
   else if ((e.ctrlKey || e.metaKey) && e.key === "v") { pasteClip(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") { e.preventDefault(); saveSelectionAsGroup(); }
 });
 function copySel() {
   if (!sel.size) return;
@@ -482,23 +489,32 @@ function copySel() {
   clipboard = JSON.parse(JSON.stringify({ nodes: ns, links: ls }));
   setStatus(ns.length + " copied", "");
 }
-function pasteClip() {
-  if (!clipboard) return;
-  if (nodes.length + clipboard.nodes.length > maxObjs()) {
-    setStatus("paste would exceed the object limit (" + maxObjs() + ")", "err", 4000); return;
+// Clone a cluster (nodes + the links whose both ends are in the cluster) onto the
+// sheet with fresh ids, unique names and remapped links. `place(srcNode)` returns
+// the {x,y} for each new node. All-or-nothing on the limits: if the cluster won't
+// fit, nothing is added. Shared by paste and by stamping a User Library group.
+function stampCluster(srcNodes, srcLinks, place) {
+  if (nodes.length + srcNodes.length > maxObjs()) {
+    setStatus("would exceed the object limit (" + maxObjs() + ")", "err", 4000); return false;
   }
-  if (links.length + clipboard.links.length > maxLinks()) {
-    setStatus("paste would exceed the link limit (" + maxLinks() + ")", "err", 4000); return;
+  if (links.length + srcLinks.length > maxLinks()) {
+    setStatus("would exceed the link limit (" + maxLinks() + ")", "err", 4000); return false;
   }
   const idMap = {}; sel = new Set();
-  for (const c of clipboard.nodes) {
+  for (const c of srcNodes) {
+    const pos = place(c);
     const n = { id: nextId++, type: c.type, name: uniqueName(c.name), order: nodes.length,
-                x: c.x + 24, y: c.y + 24, vals: JSON.parse(JSON.stringify(c.vals)) };
+                x: Math.round(pos.x), y: Math.round(pos.y), vals: JSON.parse(JSON.stringify(c.vals)) };
     idMap[c.id] = n.id; nodes.push(n); sel.add(n.id);
   }
-  for (const l of clipboard.links)
+  for (const l of srcLinks)
     if (idMap[l.src] && idMap[l.dst]) links.push({ src: idMap[l.src], srcSlot: l.srcSlot, dst: idMap[l.dst], dstSlot: l.dstSlot });
   setDirty(true); renderProps(); redraw();
+  return true;
+}
+function pasteClip() {
+  if (!clipboard) return;
+  stampCluster(clipboard.nodes, clipboard.links, (n) => ({ x: n.x + 24, y: n.y + 24 }));
 }
 
 // ---------- program / clear / scan ----------
@@ -573,6 +589,172 @@ $("restoreFile").addEventListener("change", (e) => {
   const rd = new FileReader(); rd.onload = () => restoreFrom(rd.result); rd.readAsText(f);
   e.target.value = "";
 });
+$("libImportFile").addEventListener("change", (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader(); rd.onload = () => importUserLib(rd.result); rd.readAsText(f);
+  e.target.value = "";
+});
+
+// ---------- user library (reusable object/link groups) ----------
+// A cross-controller, design-time asset owned by the browser (localStorage), not
+// by any one device. Export/Import moves it between machines. No firmware state.
+function loadUserLib() {
+  try {
+    const raw = localStorage.getItem("eng_userlib");
+    if (raw) { const o = JSON.parse(raw); if (o && Array.isArray(o.groups)) return o; }
+  } catch (e) {}
+  return { version: 1, groups: [] };
+}
+function saveUserLib(lib) {
+  try { localStorage.setItem("eng_userlib", JSON.stringify(lib)); return true; }
+  catch (e) { setStatus("could not save library (storage full?)", "err", 4000); return false; }
+}
+// major.minor.patch compare, ignoring any -dev/-rc suffix. >0 => a is newer than b.
+function cmpVer(a, b) {
+  const parse = (s) => String(s || "0").split("-")[0].split(".").map(x => parseInt(x, 10) || 0);
+  const A = parse(a), B = parse(b);
+  for (let i = 0; i < 3; i++) { const d = (A[i] || 0) - (B[i] || 0); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+// Capture the current selection as a group payload (nodes + internal links),
+// same rule as copySelection: only links whose BOTH ends are selected.
+function captureGroup() {
+  const ns = nodes.filter(n => sel.has(n.id));
+  const ls = links.filter(l => sel.has(l.src) && sel.has(l.dst));
+  return JSON.parse(JSON.stringify({
+    nodes: ns.map(n => ({ id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, vals: n.vals })),
+    links: ls.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
+  }));
+}
+function saveSelectionAsGroup() {
+  if (!sel.size) { setStatus("select objects first", "err", 3000); return; }
+  const name = (prompt("Group name:") || "").trim();
+  if (!name) return;
+  const lib = loadUserLib(), cap = captureGroup();
+  const grp = { name, savedAt: new Date().toISOString(),
+                chip: (META && META.chip) || "?", fwVersion: (META && META.version) || "",
+                nodes: cap.nodes, links: cap.links };
+  const i = lib.groups.findIndex(g => g.name === name);
+  if (i >= 0) { if (!confirm("A group named \"" + name + "\" exists. Overwrite it?")) return; lib.groups[i] = grp; }
+  else lib.groups.push(grp);
+  if (saveUserLib(lib)) { renderUserLib(); setStatus("saved \"" + name + "\" (" + cap.nodes.length + " obj / " + cap.links.length + " links)", "ok", 3000); }
+}
+// Stamp a saved group onto the sheet at (originX, originY) = the group's top-left.
+// Every check is done BEFORE anything is placed (no incomplete paste); relative
+// positions are preserved by translating the whole cluster as a rigid unit.
+function instantiateGroup(grp, originX, originY) {
+  if (!grp || !grp.nodes || !grp.nodes.length) return;
+  const links0 = Array.isArray(grp.links) ? grp.links : [];
+  // 1. limit pre-check (whole group)
+  const freeO = maxObjs() - nodes.length, freeL = maxLinks() - links.length;
+  if (grp.nodes.length > freeO || links0.length > freeL) {
+    setStatus("group needs " + grp.nodes.length + " obj / " + links0.length +
+              " links — only " + freeO + " / " + freeL + " free", "err", 5000);
+    return;
+  }
+  // 2. type pre-check — any unsupported type refuses the whole stamp
+  const missing = [...new Set(grp.nodes.map(n => n.type).filter(t => !typeDef(t)))];
+  if (missing.length) {
+    setStatus("group not loaded — type(s) not on this " + META.chip + ": " + missing.join(", "), "err", 6000);
+    return;
+  }
+  // 3. compatibility warnings -> one soft confirm (cancel = add nothing)
+  const warns = [];
+  if (cmpVer(grp.fwVersion, META.version) > 0)
+    warns.push("saved on v" + grp.fwVersion + "; this controller runs v" + (META.version || "?") +
+               " (older) — some objects/slots may behave differently.");
+  if (grp.chip && META.chip && grp.chip !== META.chip) {
+    const adc = new Set(META.adcPins), dio = new Set(META.dioPins);
+    for (const o of grp.nodes) {
+      const sl = o.vals || {};
+      if ("pin" in sl && sl.pin >= 0 && o.type !== "AnalogOutput") {
+        const ok = (o.type === "AnalogInput") ? adc.has(sl.pin) : dio.has(sl.pin);
+        if (!ok) warns.push((o.name || "?") + ": GPIO" + sl.pin + " invalid on this " + META.chip + " — reassign before Program.");
+      }
+    }
+  }
+  if (warns.length && !confirm("Load group \"" + grp.name + "\" (from " + (grp.chip || "?") +
+      " v" + (grp.fwVersion || "?") + ")?\n\n- " + warns.slice(0, 12).join("\n- ") +
+      (warns.length > 12 ? "\n…and " + (warns.length - 12) + " more" : ""))) return;
+  // 4. stamp with relative positions preserved (rigid translate to the drop point)
+  let minX = Infinity, minY = Infinity;
+  for (const n of grp.nodes) { if (n.x < minX) minX = n.x; if (n.y < minY) minY = n.y; }
+  const ok = stampCluster(grp.nodes, links0, (n) => ({ x: originX + (n.x - minX), y: originY + (n.y - minY) }));
+  if (ok) setStatus("placed \"" + grp.name + "\" (" + grp.nodes.length + " obj)", "ok", 3000);
+}
+function renameGroup(idx) {
+  const lib = loadUserLib(), g = lib.groups[idx]; if (!g) return;
+  const name = (prompt("Rename group:", g.name) || "").trim();
+  if (!name || name === g.name) return;
+  if (lib.groups.some((x, i) => i !== idx && x.name === name)) { setStatus("a group with that name exists", "err", 3000); return; }
+  g.name = name; if (saveUserLib(lib)) renderUserLib();
+}
+function deleteGroup(idx) {
+  const lib = loadUserLib(), g = lib.groups[idx]; if (!g) return;
+  if (!confirm("Delete group \"" + g.name + "\"?")) return;
+  lib.groups.splice(idx, 1); if (saveUserLib(lib)) { renderUserLib(); setStatus("deleted \"" + g.name + "\"", "", 2500); }
+}
+function exportUserLib() {
+  const lib = loadUserLib();
+  if (!lib.groups.length) { setStatus("library is empty", "err", 3000); return; }
+  const blob = new Blob([JSON.stringify(lib, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "user_library_" + Date.now() + ".json";
+  a.click(); URL.revokeObjectURL(a.href);
+  setStatus("library exported ✓", "ok", 3000);
+}
+function importUserLib(text) {
+  let p; try { p = JSON.parse(text); } catch (e) { setStatus("import: invalid JSON", "err", 5000); return; }
+  if (!p || !Array.isArray(p.groups)) { setStatus("import: not a library file", "err", 5000); return; }
+  const lib = loadUserLib(); let added = 0;
+  for (const g of p.groups) {
+    if (!g || !g.name || !Array.isArray(g.nodes)) continue;
+    let name = g.name;
+    while (lib.groups.some(x => x.name === name)) name += "_2";
+    lib.groups.push({ name, savedAt: g.savedAt || new Date().toISOString(),
+                      chip: g.chip || "?", fwVersion: g.fwVersion || "",
+                      nodes: g.nodes, links: Array.isArray(g.links) ? g.links : [] });
+    added++;
+  }
+  if (saveUserLib(lib)) { renderUserLib(); setStatus("imported " + added + " group(s)", "ok", 3000); }
+}
+// "My Library" section appended to the object library (#library), below the types.
+function renderUserLib() {
+  const lib = $("library"); if (!lib) return;
+  const old = lib.querySelector(".userlib"); if (old) old.remove();
+  const store = loadUserLib();
+  const sec = document.createElement("div"); sec.className = "userlib";
+  const hdr = document.createElement("div"); hdr.className = "lib-group"; hdr.textContent = "My Library"; sec.appendChild(hdr);
+  const bar = document.createElement("div"); bar.className = "ulbar";
+  const mkbtn = (label, title, fn) => {
+    const b = document.createElement("button"); b.className = "ulbtn"; b.textContent = label; b.title = title;
+    b.addEventListener("click", fn); return b;
+  };
+  bar.appendChild(mkbtn("＋ Save", "Save the selected objects + links as a reusable group (Ctrl+G)", saveSelectionAsGroup));
+  bar.appendChild(mkbtn("Export", "Download the whole library as a .json file", exportUserLib));
+  bar.appendChild(mkbtn("Import", "Merge a library .json file into this browser", () => $("libImportFile").click()));
+  sec.appendChild(bar);
+  if (!store.groups.length) {
+    const e = document.createElement("div"); e.className = "ulempty";
+    e.textContent = "Select objects on the sheet, then Save.";
+    sec.appendChild(e);
+  }
+  store.groups.forEach((g, idx) => {
+    const d = document.createElement("div"); d.className = "lib-item grp"; d.draggable = true;
+    d.title = g.name + " — " + g.nodes.length + " obj / " + ((g.links && g.links.length) || 0) +
+              " links\nsaved on " + (g.chip || "?") + " v" + (g.fwVersion || "?") +
+              "\ndrag onto the sheet · double-click to rename";
+    const nm = document.createElement("span"); nm.className = "glabel"; nm.textContent = g.name;
+    const x = document.createElement("span"); x.className = "gdel"; x.textContent = "✕"; x.title = "Delete this group";
+    d.appendChild(nm); d.appendChild(x);
+    d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/group", String(idx)));
+    d.addEventListener("dblclick", (e) => { if (e.target === x) return; renameGroup(idx); });
+    x.addEventListener("click", (e) => { e.stopPropagation(); deleteGroup(idx); });
+    sec.appendChild(d);
+  });
+  lib.appendChild(sec);
+}
 
 // ---------- load ----------
 function loadProgram(p, markDirty) {
