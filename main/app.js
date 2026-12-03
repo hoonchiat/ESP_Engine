@@ -23,7 +23,7 @@ let programmed = new Set();     // node ids that exist in the RUNNING engine (sa
 const typeDef = (name) => META.types.find(t => t.name === name);
 const slotDef = (type, slot) => typeDef(type).slots.find(s => s.name === slot);
 const leftSlots  = (t) => typeDef(t).slots.filter(s => s.dir !== "out");
-const outSlot    = (t) => typeDef(t).slots.find(s => s.dir === "out");
+const outSlots   = (t) => typeDef(t).slots.filter(s => s.dir === "out");
 const nodeById   = (id) => nodes.find(n => n.id === id);
 const inLinked = (id, slot) => links.some(l => l.dst === id && l.dstSlot === slot);
 
@@ -40,12 +40,16 @@ function fmt(v, type) {
 
 // ---------- geometry ----------
 function nodeHeight(n) {
-  return HEAD_H + Math.max(leftSlots(n.type).length, 1) * ROW_H + 6;
+  const rows = Math.max(leftSlots(n.type).length, outSlots(n.type).length, 1);
+  return HEAD_H + rows * ROW_H + 6;
 }
 function portPos(n, slot) {
   const t = typeDef(n.type);
   const sd = slotDef(n.type, slot);
-  if (sd.dir === "out") return { x: n.x + NODE_W, y: n.y + HEAD_H + ROW_H / 2 };
+  if (sd.dir === "out") {
+    const oidx = outSlots(n.type).findIndex(s => s.name === slot);
+    return { x: n.x + NODE_W, y: n.y + HEAD_H + oidx * ROW_H + ROW_H / 2 };
+  }
   const idx = leftSlots(n.type).findIndex(s => s.name === slot);
   return { x: n.x, y: n.y + HEAD_H + idx * ROW_H + ROW_H / 2 };
 }
@@ -107,16 +111,15 @@ function draw() {
       txt.dataset.name = s.name;
       txt.textContent = s.name + "=" + fmt(n.vals[s.name], s.type);
     });
-    // single out slot
-    const os = outSlot(n.type);
-    if (os) {
-      const y = HEAD_H + ROW_H / 2;
+    // out slots (right side), one row each
+    outSlots(n.type).forEach((os, i) => {
+      const y = HEAD_H + i * ROW_H + ROW_H / 2;
       const c = mk("circle", { class: "port pout " + os.type, cx: NODE_W, cy: y, r: PORT_R }, g);
       c.dataset.node = n.id; c.dataset.slot = os.name;
       const txt = mk("text", { class: "val", x: NODE_W - 11, y: y + 4, "text-anchor": "end" }, g);
       txt.dataset.live = n.id + "/" + os.name; txt.dataset.name = os.name;
       txt.textContent = os.name + "=" + fmt(n.vals[os.name] ?? 0, os.type);
-    }
+    });
   }
 
   // size the canvas so the stage can scroll to reach off-view content

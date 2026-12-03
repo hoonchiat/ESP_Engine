@@ -245,21 +245,34 @@ static void ev_reset(obj_inst_t *o, float dt) {     // slots: inLow,inHigh,outLo
     if (t > 1) t = 1;
     o->slots[5].v.f = ol + (oh - ol) * t;
 }
-static void ev_tstat(obj_inst_t *o, float dt) {     // slots: sp,pv,deadband,heat,cool ; state[0]=heat,state[1]=cool
-    (void)dt; float sp=o->slots[0].v.f, pv=o->slots[1].v.f, db=o->slots[2].v.f;
-    if (pv <= sp - db) o->state[0] = 1; else if (pv >= sp) o->state[0] = 0;   // heat, hysteresis
-    if (pv >= sp + db) o->state[1] = 1; else if (pv <= sp) o->state[1] = 0;   // cool, hysteresis
-    o->slots[3].v.b = (o->state[0] != 0.0f);
-    o->slots[4].v.b = (o->state[1] != 0.0f);
-}
-static void ev_seqlin(obj_inst_t *o, float dt) {    // slots: in,out1,out2,out3,out4 ; spread 0-100% across 4 stages
-    (void)dt; float in=o->slots[0].v.f;
-    for (int k = 0; k < 4; k++) {
-        float v = (in - k*25.0f) / 25.0f * 100.0f;
-        if (v < 0) v = 0;
-        if (v > 100) v = 100;
-        o->slots[1+k].v.f = v;
+static void ev_tstat(obj_inst_t *o, float dt) {     // slots: cv,sp,diff,action,out ; state[0]=out
+    (void)dt;
+    float cv=o->slots[0].v.f, sp=o->slots[1].v.f, diff=o->slots[2].v.f;
+    int reverse = (o->slots[3].v.f != 0.0f);        // 0=direct(cool), 1=reverse(heat)
+    float hi = sp + diff/2.0f, lo = sp - diff/2.0f;
+    if (reverse) {                                  // heating: on below the band, off above it
+        if (cv <= lo) o->state[0] = 1;
+        else if (cv >= hi) o->state[0] = 0;
+    } else {                                        // cooling: on above the band, off below it
+        if (cv >= hi) o->state[0] = 1;
+        else if (cv <= lo) o->state[0] = 0;
     }
+    o->slots[4].v.b = (o->state[0] != 0.0f);
+}
+static void ev_seqlin(obj_inst_t *o, float dt) {    // slots: in,inMin,inMax,numOut,out1..out4
+    (void)dt;
+    float in=o->slots[0].v.f, lo=o->slots[1].v.f, hi=o->slots[2].v.f;
+    int n=(int)o->slots[3].v.f;
+    if (n < 1) n = 1;
+    if (n > 4) n = 4;
+    float span = hi - lo;
+    float f = (span != 0.0f) ? (in - lo)/span : 0.0f;
+    if (f < 0) f = 0;
+    if (f > 1) f = 1;
+    int active = (int)(f * n + 1e-4f);              // how many stages are energised (0..n)
+    if (active > n) active = n;
+    for (int k = 0; k < 4; k++)                     // out1 first-on / last-off; stages above numOut stay off
+        o->slots[4+k].v.b = (k < active);
 }
 static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,in1,in5,in16,relinqDef,out,prio
     int pin = (int)o->slots[0].v.f, bo = (int)o->slots[1].v.f;
@@ -438,10 +451,16 @@ static const slot_def_t sd_hyst[]  = {{"highLimit",DIR_CONFIG,VT_FLOAT,1},{"lowL
 static const slot_def_t sd_reset[] = {{"inLow",DIR_CONFIG,VT_FLOAT,0},{"inHigh",DIR_CONFIG,VT_FLOAT,100},
                                       {"outLow",DIR_CONFIG,VT_FLOAT,0},{"outHigh",DIR_CONFIG,VT_FLOAT,100},
                                       {"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
-static const slot_def_t sd_tstat[] = {{"sp",DIR_IN,VT_FLOAT,0},{"pv",DIR_IN,VT_FLOAT,0},{"deadband",DIR_CONFIG,VT_FLOAT,1},
-                                      {"heat",DIR_OUT,VT_BOOL,0},{"cool",DIR_OUT,VT_BOOL,0}};
-static const slot_def_t sd_seqlin[]= {{"in",DIR_IN,VT_FLOAT,0},{"out1",DIR_OUT,VT_FLOAT,0},{"out2",DIR_OUT,VT_FLOAT,0},
-                                      {"out3",DIR_OUT,VT_FLOAT,0},{"out4",DIR_OUT,VT_FLOAT,0}};
+// Tstat: two-position controller with a centred differential (Sp +/- diff/2);
+// action 0=direct (cooling: on above the band), 1=reverse (heating: on below it).
+static const slot_def_t sd_tstat[] = {{"cv",DIR_IN,VT_FLOAT,0},{"sp",DIR_IN,VT_FLOAT,0},
+                                      {"diff",DIR_CONFIG,VT_FLOAT,1},{"action",DIR_CONFIG,VT_FLOAT,0},
+                                      {"out",DIR_OUT,VT_BOOL,0}};
+// SequenceLinear: stages numOut boolean outputs across the input span (inMin..inMax),
+// first-on/last-off. out1 energises first as the demand rises.
+static const slot_def_t sd_seqlin[]= {{"in",DIR_IN,VT_FLOAT,0},
+                                      {"inMin",DIR_CONFIG,VT_FLOAT,0},{"inMax",DIR_CONFIG,VT_FLOAT,100},{"numOut",DIR_CONFIG,VT_FLOAT,4},
+                                      {"out1",DIR_OUT,VT_BOOL,0},{"out2",DIR_OUT,VT_BOOL,0},{"out3",DIR_OUT,VT_BOOL,0},{"out4",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
                                       {"in1",DIR_IN,VT_BOOL,0},{"in5",DIR_IN,VT_BOOL,0},{"in16",DIR_IN,VT_BOOL,0},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
@@ -508,7 +527,7 @@ static const obj_type_t TYPES[] = {
     // -- Setpoint & HVAC --
     {"Reset",        CAT_CONTROL, 6, sd_reset,  ev_reset,  NULL,      NULL  },
     {"Tstat",        CAT_CONTROL, 5, sd_tstat,  ev_tstat,  NULL,      NULL  },
-    {"SequenceLinear",CAT_CONTROL,5, sd_seqlin, ev_seqlin, NULL,      NULL  },
+    {"SequenceLinear",CAT_CONTROL,8, sd_seqlin, ev_seqlin, NULL,      NULL  },
     // -- Loop & dynamics (kept) --
     {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },

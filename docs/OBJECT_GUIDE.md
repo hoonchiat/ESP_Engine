@@ -65,8 +65,8 @@ link-hop per scan**, and feedback loops are allowed.
 | **Select** | Control | `sel` float,`in0..in3` float | `out` float | 4-way multiplexer |
 | **Hysteresis** | Control | `in` float | `out` bool | deadband comparator (`highLimit`/`lowLimit`) |
 | **Reset** | Control | `in` float | `out` float | linear reset/map (clamped) |
-| **Tstat** | Control | `sp`,`pv` float | `heat`,`cool` bool | thermostat with deadband |
-| **SequenceLinear** | Control | `in` float | `out1..out4` float | spread 0–100 % across 4 stages |
+| **Tstat** | Control | `cv`,`sp` float | `out` bool | two-position controller, centred differential + action |
+| **SequenceLinear** | Control | `in` float | `out1..out4` bool | stage `numOut` outputs across `inMin..inMax` |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
 | **Multivibrator** | Control | `enable` | `q` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
@@ -165,8 +165,8 @@ Compare blocks take floats `a`,`b` and output a bool; logic gates take bools.
 | Object | Slots | Behaviour |
 | --- | --- | --- |
 | `Reset` | `inLow`,`inHigh`,`outLow`,`outHigh` cfg; `in` float → `out` float | linear map of `in` from the input range to the output range, clamped |
-| `Tstat` | `sp`,`pv` float,`deadband` cfg → `heat`,`cool` bool | thermostat: `heat` on below `sp − deadband`, `cool` on above `sp + deadband`, both off through `sp` |
-| `SequenceLinear` | `in` float → `out1`..`out4` float | spreads a 0–100 % input linearly across four 0–100 % stages |
+| `Tstat` | `cv`,`sp` float, `diff`/`action` cfg → `out` bool | two-position control with a centred differential (`sp ± diff/2`); `action` 0 = direct (cooling: `out` on above the band), 1 = reverse (heating: `out` on below it). Hysteresis holds `out` inside the band to stop short-cycling |
+| `SequenceLinear` | `in` float, `inMin`/`inMax`/`numOut` cfg → `out1`..`out4` bool | staged sequencer: energises `numOut` boolean stages one at a time as `in` rises across `inMin..inMax`, first-on / last-off (`out1` leads) |
 
 ### PID — proportional-integral-derivative controller
 Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in
