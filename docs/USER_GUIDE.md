@@ -22,12 +22,14 @@ and pin dropdowns automatically match whichever board you flashed.
 
 | Target | `idf.py` target | Onboard RGB LED | Analog output (DAC) | ADC input GPIOs |
 | --- | --- | --- | --- | --- |
-| **ESP32-C6** | `esp32c6` | WS2812 on **GPIO8** | — (no DAC) | 0–6 |
+| **ESP32-C6** | `esp32c6` | WS2812 on **GPIO8** | — (no DAC; AO engine/BACnet only) | 0–6 |
 | **ESP32-WROOM** (classic ESP32) | `esp32` | none onboard | **GPIO25 / GPIO26** | 32–39 |
-| **ESP32-S3** | `esp32s3` | WS2812 on **GPIO48** (see note) | — (no DAC) | 1–10 |
+| **ESP32-S3** | `esp32s3` | WS2812 on **GPIO48** (see note) | — (no DAC; AO engine/BACnet only) | 1–10 |
 
-- The **WROOM** is the only target with a real DAC, so the **`AnalogOutput`**
-  object appears **only** in the WROOM build.
+- The **WROOM** is the only target with a real **DAC**. The **`AnalogOutput`**
+  object is available on **every** target so logic restores across chips — on the
+  WROOM it drives the DAC pin, on the C6/S3 it is a commandable **BACnet AO** with
+  an inert `pin`.
 - On many **YD-ESP32-S3** boards the onboard WS2812 data line is wired through an
   **open solder jumper labelled "RGB"** — you must bridge that pad for the LED to
   light. See [§11 Board-specific notes](#11-board-specific-notes).
@@ -127,13 +129,14 @@ controls and the **Program / Clear / Backup / Restore** buttons.
 - **Right-click** the canvas to add one at the cursor.
 
 The library is grouped **Inputs · Control · Outputs · BACnet**. Which types
-appear depends on the board (e.g. `AnalogOutput` only on WROOM).
+appear can depend on the board (the pin dropdowns always reflect the flashed
+chip, read from `/api/meta`).
 
 ### Wire slots
 - A node shows only its **linkable** slots — `in` ports down the left, `out`
   ports down the right. Config values can't be wired, so they don't appear on
   the node; edit them in the property panel. This keeps even large objects
-  (e.g. `CurveFit`, which has 30 config points) compact on the sheet.
+  (e.g. `CurveFit`, whose 15 x/y points are ~30 config fields) compact on the sheet.
 - Drag from a **right-side (output) port** to a **left-side (input) port**.
 - You don't need to be precise: as you drag near a **compatible** input it
   **snaps** to the nearest one — the target port turns **green** and the cursor
@@ -285,8 +288,8 @@ restore normally and leave the current dashboard untouched.
   a value simply advances one stage each cycle.
 - The **whole program** (objects, links, values, names, positions, scan period)
   is saved to **NVS** and **auto-runs on boot** — no browser needed to run.
-- Capacity: up to **64 objects** and **128 links**. NVS is sized (~152 KB) so a
-  full program (~16 KB JSON) persists with ample headroom.
+- Capacity: up to **128 objects** and **300 links**. NVS is sized (~152 KB) so a
+  full program (~45 KB JSON) persists with ample headroom.
 
 ---
 
@@ -303,7 +306,7 @@ Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
 | **AI** Analog Input | `AnalogInput.aiInst` | engine → BMS (read-only) |
 | **BI** Binary Input | `BinaryInput.biInst` | engine → BMS (read-only) |
 | **BO** Binary Output | `BinaryOutput.boInst` | commandable (16-level priority) |
-| **AO** Analog Output | `AnalogOutput.aoInst` (WROOM) | commandable (16-level priority) |
+| **AO** Analog Output | `AnalogOutput.aoInst` (all chips) | commandable (16-level priority) |
 | **AV** Analog Value | `BACnetAV` object | commandable (16-level priority) |
 | **BV** Binary Value | `BACnetBV` object | commandable (16-level priority) |
 
@@ -401,10 +404,13 @@ The **program JSON** shape (also what Backup saves):
   shows the valid GPIOs for your chip; the firmware maps GPIO → ADC1 channel
   internally. Input is 12-bit (0–4095) at 12 dB attenuation.
 
-**Analog output (WROOM only)**
-- `AnalogOutput.pin` must be **25 or 26** (the two DAC channels). The priority
-  inputs (`in1`/`in5`/`in16`) carry a **0–255** DAC code; the effective value is
-  applied to the DAC.
+**Analog output**
+- `AnalogOutput` is a commandable AO on every chip. On the **WROOM** its `pin`
+  must be **25 or 26** (the two DAC channels) and the priority inputs
+  (`in1`/`in5`/`in16`) carry a **0–255** DAC code applied to the DAC.
+- On the **C6/S3** (no DAC) the `pin` slot is inert; `in1`/`in5`/`in16` carry the
+  raw value, `out` mirrors the effective command, and `aoInst` ≥ 0 publishes it
+  as a commandable BACnet **AO** point.
 
 **Flashing offsets** (for the flasher / manual `esptool`): bootloader at **0x0**
 on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
@@ -419,7 +425,7 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 | Device never gets an IP | Wrong band/security — run `wifi_scan` and confirm the SSID is 2.4 GHz and the auth mode you expect. If the SSID is visible but auth keeps failing, check the **router isn't MAC-filtering** the board. |
 | `wifi_status` shows connected but page won't load | You're on a different subnet/VLAN than the device, or a client-isolation ("AP isolation") setting is blocking peer traffic. |
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
-| `AnalogOutput` missing from the library | Expected on C6/S3 — only the WROOM has a DAC. |
+| `AnalogOutput` drives no voltage on C6/S3 | Expected — only the WROOM has a DAC. On the C6/S3 it still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | Program rejected | The status line / `POST /api/program` error names the reason (bad pin for this chip, duplicate name, too many objects/links, duplicate BACnet instance). |
 | Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |

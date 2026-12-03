@@ -35,17 +35,17 @@ See the **[Object Guide](docs/OBJECT_GUIDE.md)** for every slot and default.
 | --- | --- |
 | **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095) |
 | **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter` |
-| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (float → DAC, **WROOM only**) — outputs are **commandable** (16-level BACnet priority array) |
+| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable AO on every chip; also drives a **DAC** pin on the WROOM) — outputs are **commandable** (16-level BACnet priority array) |
 | **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
 
 All analog values are 32-bit float. The object library and pin dropdowns are
 **data-driven** from `/api/meta`, so they match whichever target you flashed:
 
-| Target | Onboard RGB LED | DAC (`AnalogOutput`) | ADC input GPIOs |
+| Target | Onboard RGB LED | DAC pin (`AnalogOutput`) | ADC input GPIOs |
 | --- | --- | --- | --- |
-| **ESP32-C6** | WS2812 on GPIO8 | — | 0–6 |
+| **ESP32-C6** | WS2812 on GPIO8 | — (AO engine/BACnet only) | 0–6 |
 | **ESP32-WROOM** | none | GPIO25 / GPIO26 | 32–39 |
-| **ESP32-S3** | WS2812 on GPIO48 | — | 1–10 |
+| **ESP32-S3** | WS2812 on GPIO48 | — (AO engine/BACnet only) | 1–10 |
 
 ## Wiresheet UI (served at `http://<device-ip>/`)
 
@@ -124,7 +124,7 @@ Prompt `engine>` on UART0 (115200 baud):
 ## Notes
 
 - Partitions: a custom table (`partitions.csv`) with an **enlarged ~152 KB NVS**,
-  so a full program (up to 64 objects / 128 links) persists with headroom.
+  so a full program (up to 128 objects / 300 links) persists with headroom.
   Credentials and the program are stored in NVS (plaintext; enable NVS encryption
   if required). A full erase or partition change wipes NVS — **Backup** first.
 - Voltage-scaled analog input and HSV colour are left for later.

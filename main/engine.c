@@ -443,16 +443,30 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
         int ps = slot_index(t, "pin");
         if (ps >= 0) {
             int pin = (int)o->slots[ps].v.f;
-            if (strcmp(t->name, "AnalogInput") == 0) { if (!pin_is_adc(pin)) { emsg = "AnalogInput pin must be GPIO0-6"; goto fail; } }
-            else                                      { if (!pin_is_dio(pin)) { emsg = "invalid digital pin"; goto fail; } }
+            if      (strcmp(t->name, "AnalogInput") == 0)  { if (!pin_is_adc(pin)) { emsg = "AnalogInput pin must be GPIO0-6"; goto fail; } }
+            else if (strcmp(t->name, "AnalogOutput") == 0) {
+                // AnalogOutput's pin is a DAC channel (WROOM) or inert (C6/S3), not a generic GPIO.
+#if SOC_DAC_SUPPORTED
+                if (pin != 25 && pin != 26) { emsg = "AnalogOutput pin must be GPIO25 or 26 (DAC)"; goto fail; }
+#endif
+            }
+            else                                           { if (!pin_is_dio(pin)) { emsg = "invalid digital pin"; goto fail; } }
         }
     }
     // duplicate pin across objects
     for (uint16_t i = 0; i < np->obj_count; i++) {
-        int pi = slot_index(obj_type(np->objs[i].type), "pin"); if (pi < 0) continue;
+        const obj_type_t *ti = obj_type(np->objs[i].type);
+        int pi = slot_index(ti, "pin"); if (pi < 0) continue;
+#if !SOC_DAC_SUPPORTED
+        if (strcmp(ti->name, "AnalogOutput") == 0) continue;   // inert pin: never conflicts on non-DAC chips
+#endif
         int a = (int)np->objs[i].slots[pi].v.f;
         for (uint16_t j = i + 1; j < np->obj_count; j++) {
-            int pj = slot_index(obj_type(np->objs[j].type), "pin"); if (pj < 0) continue;
+            const obj_type_t *tj = obj_type(np->objs[j].type);
+            int pj = slot_index(tj, "pin"); if (pj < 0) continue;
+#if !SOC_DAC_SUPPORTED
+            if (strcmp(tj->name, "AnalogOutput") == 0) continue;
+#endif
             if ((int)np->objs[j].slots[pj].v.f == a) { emsg = "two objects share a pin"; goto fail; }
         }
     }

@@ -421,8 +421,10 @@ static void ub_rgb(obj_inst_t *o) {
     if (o->hw2) { rmt_del_encoder((rmt_encoder_handle_t)o->hw2); o->hw2 = NULL; }
 }
 
-#if SOC_DAC_SUPPORTED
-// ---- AnalogOutput (DAC, ESP32 only): slots pin,aoInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio ----
+// ---- AnalogOutput: slots pin,aoInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio ----
+// Priority arbitration + commandable BACnet AO run on every chip; the physical
+// DAC write exists only where there is a DAC (ESP32-WROOM). On the C6/S3 the pin
+// slot is inert and `out` carries the effective command (not a 0..255 DAC code).
 static const slot_def_t sd_anaout[] = {{"pin",DIR_CONFIG,VT_FLOAT,25},{"aoInst",DIR_CONFIG,VT_FLOAT,-1},
                                        {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,0},
                                        {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,0},
@@ -436,11 +438,16 @@ static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
                            o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f, relq, &eff, &ap);
     else         local_drive(o,             2,4,6, 3,5,7,
                            o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f, relq, &eff, &ap);
+#if SOC_DAC_SUPPORTED
     uint8_t v = clamp255(eff);                               // 0..255 DAC code
     if (o->hw) dac_oneshot_output_voltage((dac_oneshot_handle_t)o->hw, v);
     o->slots[9].v.f = v;
+#else
+    o->slots[9].v.f = eff;                                   // no DAC: out mirrors the effective command
+#endif
     o->slots[10].v.f = (float)ap;
 }
+#if SOC_DAC_SUPPORTED
 static esp_err_t bd_anaout(obj_inst_t *o) {
     int pin = (int)o->slots[0].v.f;
     dac_channel_t ch;
@@ -606,6 +613,8 @@ static const obj_type_t TYPES[] = {
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
 #if SOC_DAC_SUPPORTED
     {"AnalogOutput", CAT_OUTPUT, 11, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
+#else
+    {"AnalogOutput", CAT_OUTPUT, 11, sd_anaout, ev_anaout, NULL,      NULL     },
 #endif
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
     {"BACnetAV",     CAT_OUTPUT, 10, sd_bacav,  ev_bacav,  NULL,      NULL  },

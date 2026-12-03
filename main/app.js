@@ -517,7 +517,7 @@ function restoreFrom(text) {
   for (const o of (p.objects || [])) {
     if (!typeDef(o.type)) { issues.push((o.name || "?") + ": type '" + o.type + "' not on this " + META.chip); continue; }
     const sl = o.slots || {};
-    if ("pin" in sl && sl.pin >= 0) {
+    if ("pin" in sl && sl.pin >= 0 && o.type !== "AnalogOutput") {  // AO pin is a DAC channel / inert, not a generic GPIO
       const ok = (o.type === "AnalogInput") ? adc.has(sl.pin) : dio.has(sl.pin);
       if (!ok) issues.push((o.name || "?") + ": GPIO" + sl.pin + " invalid on this " + META.chip);
     }
