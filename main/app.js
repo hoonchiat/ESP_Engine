@@ -17,6 +17,7 @@ let selLink = null;             // selected link (for easy delete)
 let clipboard = null;           // {nodes:[...], links:[...]}
 let statusTimer = 0;
 let dirty = false;              // unsaved structural changes -> Program enabled
+let programmed = new Set();     // node ids that exist in the RUNNING engine (safe to live-edit)
 
 // ---------- meta helpers ----------
 const typeDef = (name) => META.types.find(t => t.name === name);
@@ -198,6 +199,10 @@ function setDirty(v) { dirty = v; const b = $("btnProgram"); if (b) b.disabled =
 
 // live-edit a slot on the device without reprogramming
 function liveSet(id, slot, value) {
+  // A newly-added object isn't in the running engine until the user Programs.
+  // Writing /api/slot for it would hit "object not found"; the value is already
+  // held locally (n.vals) and goes to the device on Program, so just skip.
+  if (!programmed.has(id)) { setStatus("edit saved · Program to apply", "", 2500); return; }
   fetch("/api/slot", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, slot, value }) })
     .then(r => r.json())
@@ -433,13 +438,16 @@ $("btnProgram").addEventListener("click", async () => {
     const r = await fetch("/api/program", { method: "POST", headers: { "Content-Type": "application/json" },
                                              body: JSON.stringify(serialize()) });
     const j = await r.json().catch(() => ({}));
-    if (r.ok && j.ok) { setStatus("programmed ✓", "ok", 5000); setDirty(false); }
+    if (r.ok && j.ok) {
+      setStatus("programmed ✓", "ok", 5000); setDirty(false);
+      programmed = new Set(nodes.map(n => n.id));   // these objects are now in the engine
+    }
     else setStatus("rejected: " + (j.error || r.status), "err");
   } catch (e) { setStatus("error: " + e.message, "err"); }
 });
 $("btnClear").addEventListener("click", () => {
   if (!nodes.length || confirm("Clear the wiresheet? (the device keeps running until you Program)")) {
-    nodes = []; links = []; sel.clear(); nextId = 1; setDirty(true); renderProps(); redraw(); setStatus("cleared", "");
+    nodes = []; links = []; sel.clear(); nextId = 1; programmed = new Set(); setDirty(true); renderProps(); redraw(); setStatus("cleared", "");
   }
 });
 $("scanMs").addEventListener("change", () => {
@@ -501,6 +509,9 @@ function loadProgram(p, markDirty) {
   }
   for (const l of (p.links || [])) links.push({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot });
   nextId = nodes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+  // Loaded from the device (markDirty falsy) => these objects are live in the
+  // engine. A restore (markDirty true) is not applied until the user Programs.
+  programmed = markDirty ? new Set() : new Set(nodes.map(n => n.id));
   sel.clear(); setDirty(!!markDirty); renderProps(); redraw();
 }
 

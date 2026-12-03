@@ -150,6 +150,12 @@ So tuning a setpoint, a pin, or a gain is instant; changing the *shape* of the
 logic requires a **Program**. The Program button is **greyed out whenever the
 sheet matches the device**, which is your at-a-glance "saved?" indicator.
 
+One exception: an object you have **just added but not yet Programmed** doesn't
+exist in the running engine, so a slot edit on it isn't written live (that would
+hit *object not found*). The value is held on the sheet — the status shows
+*edit saved · Program to apply* — and pushed to the device the next time you
+press **Program**. Once the object is Programmed, its slot edits are live again.
+
 ### Scan rate and scan-time readout
 - Set the **scan period** (ms) in the toolbar (10–60000 ms, default 50). Changing
   it is a structural edit — press Program to apply.
