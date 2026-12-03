@@ -87,7 +87,9 @@
 #define ECLASS_DEVICE   0
 #define ECLASS_OBJECT   1
 #define ECLASS_PROPERTY 2
+#define ECLASS_SECURITY 3
 #define ECLASS_SERVICES 5
+#define ECODE_PASSWORD_FAILURE 26
 #define ECODE_OTHER 0
 #define ECODE_UNKNOWN_OBJECT      31
 #define ECODE_UNKNOWN_PROPERTY    32
@@ -318,10 +320,11 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
             return bacnet_encode_bitstring(v, b, 20);
         }
         case PROP_OBJECT_LIST: {
-            uint32_t elems[40]; int n = 0;
+            /* Device + up to 42 objects (AI/AO/AV/BI/BO/BV) = 43; size with headroom. */
+            uint32_t elems[48]; int n = 0;
             elems[n++] = ((uint32_t)BACNET_OBJ_DEVICE << 22) | (dev->device_instance & 0x3FFFFF);
             uint32_t cnt = io->count();
-            for (uint32_t k = 0; k < cnt && n < 40; ++k) {
+            for (uint32_t k = 0; k < cnt && n < (int)(sizeof elems / sizeof elems[0]); ++k) {
                 uint16_t t; uint32_t i2;
                 if (io->at(k, &t, &i2)) elems[n++] = ((uint32_t)t << 22) | (i2 & 0x3FFFFF);
             }
@@ -456,6 +459,10 @@ static int rpm_emit_one(uint8_t *out, int n, uint16_t out_cap, uint16_t otype,
                         bool is_device, bool known,
                         const bacnet_device_info_t *dev, const bacnet_object_io_t *io)
 {
+    /* The propid (context-2) + optional arrayidx (context-3) prelude is up to
+     * ~10 bytes; guard it before writing, since out[] has no slack beyond
+     * out_cap. The value/error block has its own checks below. */
+    if ((uint16_t)(n + 10) > out_cap) return -1;
     n += bacnet_encode_context_unsigned(out + n, 2, propid);
     if (arrayidx >= 0) n += bacnet_encode_context_unsigned(out + n, 3, (uint32_t)arrayidx);
 
@@ -491,6 +498,7 @@ static int handle_read_property_multiple(const uint8_t *p, int rem, uint8_t invo
                                          const bacnet_object_io_t *io,
                                          uint8_t *out, uint16_t out_cap)
 {
+    if (out_cap < 8) return 0;                      /* no room even for the ACK header */
     int n = 0;
     out[n++] = PDU_COMPLEX_ACK; out[n++] = invoke; out[n++] = SVC_READ_PROP_MULT;
 
@@ -508,6 +516,8 @@ static int handle_read_property_multiple(const uint8_t *p, int rem, uint8_t invo
         const char *nm; bool w; uint16_t u, ns;
         bool known = is_device || io->info(otype, oinst, &nm, &w, &u, &ns);
 
+        if ((uint16_t)(n + 8) > out_cap)            /* object-id header (~6) must fit */
+            return abort_pdu(out, invoke, ABORT_SEGMENTATION_NOT_SUPPORTED);
         n += put_context_object_id(out + n, 0, otype, oinst);
         n += bacnet_encode_opening_tag(out + n, 1);
 
@@ -544,6 +554,8 @@ static int handle_read_property_multiple(const uint8_t *p, int rem, uint8_t invo
         }
         if (rem < 1) return 0;
         p += 1; rem -= 1;                                    /* consume CLOSING_TAG(1) */
+        if ((uint16_t)(n + 1) > out_cap)
+            return abort_pdu(out, invoke, ABORT_SEGMENTATION_NOT_SUPPORTED);
         n += bacnet_encode_closing_tag(out + n, 1);
     }
     return n;
@@ -647,24 +659,50 @@ static int handle_write_property(const uint8_t *p, int rem, uint8_t invoke,
 
 /* ---- Phase 3: device management ------------------------------------------ */
 
+/* Device-management password check (DCC/ReinitializeDevice). When no password is
+ * configured, requests are accepted unchanged (fail-open: conformance-preserving).
+ * When one IS configured, the request must carry the matching char-string.
+ * `pw`/`pwlen` are the password char-string body (without the leading character-
+ * set octet), or NULL if the request omitted it. */
+static bool dm_password_ok(const char *configured, const uint8_t *pw, uint32_t pwlen)
+{
+    if (!configured || configured[0] == '\0') return true;   /* not configured */
+    if (!pw) return false;
+    size_t cl = strlen(configured);
+    return (uint32_t)cl == pwlen && memcmp(configured, pw, cl) == 0;
+}
+
 static int handle_dcc(const uint8_t *p, int rem, uint8_t invoke,
                       bacnet_runtime_t *rt, uint8_t *out)
 {
     /* DeviceCommunicationControl: [0] time-duration (minutes, opt),
      * [1] enable-disable, [2] password (char string, opt). */
     uint32_t duration = 0; int32_t endis = -1;
+    const uint8_t *pw = NULL; uint32_t pwlen = 0;
     while (rem > 0) {
         uint8_t tn; bool ctx; uint32_t lvt;
         int c = bacnet_decode_tag(p, rem, &tn, &ctx, &lvt);
         if (c <= 0 || !ctx) break;
+        if ((uint32_t)(rem - c) < lvt) break;           /* value runs past the buffer */
         if (tn == 0)       bacnet_decode_unsigned(p + c, rem - c, lvt, &duration);
         else if (tn == 1) { uint32_t e = 0; bacnet_decode_unsigned(p + c, rem - c, lvt, &e); endis = (int32_t)e; }
-        /* tn == 2 (password) accepted without a configured password */
-        p += c + lvt; rem -= c + lvt;
+        else if (tn == 2 && lvt >= 1) { pw = p + c + 1; pwlen = lvt - 1; }  /* skip charset octet */
+        p += c + lvt; rem -= c + lvt;                   /* in-bounds (guarded above) */
     }
     if (endis < 0 || endis > 2)
         return error_pdu(out, SVC_DCC, invoke, ECLASS_SERVICES, ECODE_OTHER);
-    if (rt) { rt->comms_state = (int)endis; rt->comms_timer_s = duration * 60; }
+    if (!dm_password_ok(rt ? rt->dm_password : NULL, pw, pwlen))
+        return error_pdu(out, SVC_DCC, invoke, ECLASS_SECURITY, ECODE_PASSWORD_FAILURE);
+    if (rt) {
+        bool authed = (rt->dm_password && rt->dm_password[0]);
+        rt->comms_state = (int)endis;
+        /* Unauthenticated (no password set): never allow an indefinite or long
+         * disable -- force auto-recovery within 24 h so a single packet can't
+         * silence BACnet for good. With a configured+matched password, honour the
+         * request as given (0 = indefinite). */
+        if (!authed && (duration == 0 || duration > 1440)) duration = 1440;
+        rt->comms_timer_s = duration * 60;
+    }
     int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_DCC;
     return n;
 }
@@ -674,14 +712,24 @@ static int handle_rd(const uint8_t *p, int rem, uint8_t invoke,
 {
     /* ReinitializeDevice: [0] reinitialized-state, [1] password (opt). */
     uint8_t tn; bool ctx; uint32_t lvt, state = 0xFFFF;
+    const uint8_t *pw = NULL; uint32_t pwlen = 0;
     int c = bacnet_decode_tag(p, rem, &tn, &ctx, &lvt);
-    if (c > 0 && ctx && tn == 0) bacnet_decode_unsigned(p + c, rem - c, lvt, &state);
-    if (state == 0 || state == 1) {                 /* coldstart / warmstart */
-        if (rt) rt->reinit_request = true;
-        int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_RD;
-        return n;
+    if (c <= 0 || !ctx || tn != 0 || (uint32_t)(rem - c) < lvt)
+        return error_pdu(out, SVC_RD, invoke, ECLASS_DEVICE, ECODE_OPT_NOT_SUPPORTED);
+    bacnet_decode_unsigned(p + c, rem - c, lvt, &state);
+    p += c + lvt; rem -= c + lvt;                   /* in-bounds (guarded above) */
+    /* optional [1] password char-string */
+    c = bacnet_decode_tag(p, rem, &tn, &ctx, &lvt);
+    if (c > 0 && ctx && tn == 1 && lvt >= 1 && (uint32_t)(rem - c) >= lvt) {
+        pw = p + c + 1; pwlen = lvt - 1;            /* skip the character-set octet */
     }
-    return error_pdu(out, SVC_RD, invoke, ECLASS_DEVICE, ECODE_OPT_NOT_SUPPORTED);
+    if (state != 0 && state != 1)                   /* only coldstart / warmstart */
+        return error_pdu(out, SVC_RD, invoke, ECLASS_DEVICE, ECODE_OPT_NOT_SUPPORTED);
+    if (!dm_password_ok(rt ? rt->dm_password : NULL, pw, pwlen))
+        return error_pdu(out, SVC_RD, invoke, ECLASS_SECURITY, ECODE_PASSWORD_FAILURE);
+    if (rt) rt->reinit_request = true;
+    int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_RD;
+    return n;
 }
 
 /* TimeSynchronization / UTCTimeSynchronization (unconfirmed, no reply): decode

@@ -246,6 +246,10 @@ static esp_err_t ws_handler(httpd_req_t *req) {
         return r;                                  // non-OK makes httpd close the session
     }
     if (f.len) {
+        if (f.len > 256) {                         // bound inbound frames; payload is unused
+            ws_drop_fd(httpd_req_to_sockfd(req));
+            return ESP_FAIL;                       // oversized -> close the session
+        }
         uint8_t *b = calloc(1, f.len + 1);
         if (b) { f.payload = b; httpd_ws_recv_frame(req, &f, f.len); free(b); }
     }
