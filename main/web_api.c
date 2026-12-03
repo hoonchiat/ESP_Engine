@@ -53,6 +53,10 @@ static esp_err_t meta_get(httpd_req_t *req) {
     cJSON *dj = cJSON_AddArrayToObject(root, "dioPins");
     for (int i = 0; i < nd; i++) cJSON_AddItemToArray(dj, cJSON_CreateNumber(dp[i]));
 
+    // program capacity, so the wiresheet can show counts vs the real limits
+    cJSON_AddNumberToObject(root, "maxObjs", MAX_OBJS);
+    cJSON_AddNumberToObject(root, "maxLinks", MAX_LINKS);
+
     char *s = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     httpd_resp_set_type(req, "application/json");

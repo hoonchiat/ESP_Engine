@@ -155,6 +155,7 @@ function draw() {
   for (const n of nodes) { w = Math.max(w, n.x + NODE_W + 120); h = Math.max(h, n.y + nodeHeight(n) + 120); }
   canvas.setAttribute("width", w); canvas.setAttribute("height", h);
   const bg = $("bg"); if (bg) { bg.setAttribute("width", w); bg.setAttribute("height", h); }
+  updateCounts();
 }
 
 // live value overlay (phase 3 feeds this)
@@ -248,6 +249,24 @@ function updateScanTime(us) {
   const ms = us / 1000, period = Number($("scanMs").value) || 50;
   el.textContent = "actual " + ms.toFixed(ms < 10 ? 2 : 1) + " ms";
   el.className = "scanact" + (ms > period ? " over" : (ms > period * 0.8 ? " warn" : ""));
+}
+
+// objects/links in use vs the firmware capacity (beside the scan readout) so an
+// engineer can see how close a sheet is to the MAX_OBJS / MAX_LINKS ceilings.
+function updateCounts() {
+  const el = $("countReadout"); if (!el) return;
+  const oMax = (META && META.maxObjs) || 128, lMax = (META && META.maxLinks) || 300;
+  const cls = (n, max) => n >= max ? "over" : (n >= max * 0.8 ? "warn" : "");
+  const part = (label, n, max) => {
+    const s = document.createElement("span");
+    s.className = "cn " + cls(n, max);
+    s.textContent = label + " " + n + "/" + max;
+    return s;
+  };
+  el.textContent = "";
+  el.appendChild(part("obj", nodes.length, oMax));
+  el.appendChild(document.createTextNode(" · "));
+  el.appendChild(part("links", links.length, lMax));
 }
 
 // ---------- property panel ----------
