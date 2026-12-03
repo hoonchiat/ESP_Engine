@@ -314,8 +314,12 @@ Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
 - **`BACnetAV` / `BACnetBV` / `BinaryOutput` / `AnalogOutput`** are **commandable**:
   each has a 16-level BACnet priority array. Wire **`in1`/`in5`/`in16`** to command
   priorities 1/5/16 from the engine (an unwired input relinquishes that level, so a
-  BMS write at e.g. priority 8 takes over). `out` is the arbitrated effective value
-  and `prio` shows which priority is driving it (0 = relinquished to `relinqDef`).
+  BMS write at e.g. priority 8 takes over). Each has a boolean **enable gate**
+  **`en1`/`en5`/`en16`**: wire it to a condition to **release that priority at
+  runtime** (gate false ⇒ NULL/relinquish) — something a value link alone can't do;
+  leave it unwired and the priority behaves as before. `out` is the arbitrated
+  effective value and `prio` shows which priority is driving it (0 = relinquished to
+  `relinqDef`).
 
 Check status over serial with **`bacnet_status`** (running state, device id,
 ip:port, object count) or over HTTP at `GET /api/bacnet`. See
