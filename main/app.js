@@ -32,6 +32,9 @@ const inSlots    = (t) => typeDef(t).slots.filter(s => s.dir === "in");
 const outSlots   = (t) => typeDef(t).slots.filter(s => s.dir === "out");
 const nodeById   = (id) => nodes.find(n => n.id === id);
 const inLinked = (id, slot) => links.some(l => l.dst === id && l.dstSlot === slot);
+// firmware capacity (from /api/meta; fall back to the known ceilings)
+const maxObjs  = () => (META && META.maxObjs)  || 128;
+const maxLinks = () => (META && META.maxLinks) || 300;
 
 function uniqueName(base) {
   if (!nodes.some(n => n.name === base)) return base;
@@ -193,6 +196,10 @@ function renderLibrary() {
 
 // ---------- node ops ----------
 function addNode(type, x, y) {
+  if (nodes.length >= maxObjs()) {
+    setStatus("object limit reached (" + maxObjs() + ") — delete some to add more", "err", 4000);
+    return null;
+  }
   const t = typeDef(type);
   const n = { id: nextId++, type, name: uniqueName(type), order: nodes.length,
               x: Math.round(x), y: Math.round(y), vals: {} };
@@ -213,6 +220,7 @@ function addLink(src, srcSlot, dst, dstSlot) {
   if (sdD.dir !== "in")  return "target must be an input";
   if (sdS.type !== sdD.type) return "type mismatch (" + sdS.type + " → " + sdD.type + ")";
   if (inLinked(dst, dstSlot)) return "input already linked";
+  if (links.length >= maxLinks()) return "link limit reached (" + maxLinks() + ")";
   links.push({ src, srcSlot, dst, dstSlot }); setDirty(true); redraw(); return null;
 }
 
@@ -255,7 +263,7 @@ function updateScanTime(us) {
 // engineer can see how close a sheet is to the MAX_OBJS / MAX_LINKS ceilings.
 function updateCounts() {
   const el = $("countReadout"); if (!el) return;
-  const oMax = (META && META.maxObjs) || 128, lMax = (META && META.maxLinks) || 300;
+  const oMax = maxObjs(), lMax = maxLinks();
   const cls = (n, max) => n >= max ? "over" : (n >= max * 0.8 ? "warn" : "");
   const part = (label, n, max) => {
     const s = document.createElement("span");
@@ -476,6 +484,12 @@ function copySel() {
 }
 function pasteClip() {
   if (!clipboard) return;
+  if (nodes.length + clipboard.nodes.length > maxObjs()) {
+    setStatus("paste would exceed the object limit (" + maxObjs() + ")", "err", 4000); return;
+  }
+  if (links.length + clipboard.links.length > maxLinks()) {
+    setStatus("paste would exceed the link limit (" + maxLinks() + ")", "err", 4000); return;
+  }
   const idMap = {}; sel = new Set();
   for (const c of clipboard.nodes) {
     const n = { id: nextId++, type: c.type, name: uniqueName(c.name), order: nodes.length,
