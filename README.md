@@ -1,9 +1,11 @@
 # ESP_Engine
 
-A small **Niagara-style control engine** for the ESP32-C6, configured from a
-browser **wiresheet**. You drag function-block objects onto a sheet, wire their
-slots together, press **Program**, and the device runs that logic on a fixed
-scan — standalone, straight from flash, with no PC or browser needed after.
+A small **Niagara-style control engine** for the **ESP32** (C6, WROOM, and S3),
+configured from a browser **wiresheet**. You drag function-block objects onto a
+sheet, wire their slots together, press **Program**, and the device runs that
+logic on a fixed scan — standalone, straight from flash, with no PC or browser
+needed after. Points are also exposed over **BACnet/IP** for a building
+controller to read and command.
 
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
 device joins your network on boot and serves the wiresheet at its IP.
@@ -27,13 +29,23 @@ device joins your network on boot and serves the wiresheet at its IP.
 
 ## Object library
 
-| Category | Objects |
-| --- | --- |
-| **Inputs** | `BinaryInput` (GPIO → bool), `AnalogInput` (ADC GPIO0–6 → float, raw 0–4095) |
-| **Control** | `Add2`, `Sub2`; `CEq`/`CLg`/`CLe`/`CLgE`/`CLeE` (compare → bool); `And2`/`Or2`/`Xor2`/`Not`; `PID`; `Multivibrator` (square-wave); `Ramp` (sawtooth/triangle); `RateLimiter` (slew) |
-| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → onboard WS2812 on GPIO8, via RMT) |
+See the **[Object Guide](docs/OBJECT_GUIDE.md)** for every slot and default.
 
-All analog values are 32-bit float. (There is no `AnalogOutput`: the C6 has no DAC.)
+| Group | Objects |
+| --- | --- |
+| **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095) |
+| **Control** | `Add2`, `Sub2`; `CEq`/`CLg`/`CLe`/`CLgE`/`CLeE` (compare → bool); `And2`/`Or2`/`Xor2`/`Not`; `PID`; `Multivibrator` (square-wave); `Ramp` (sawtooth/triangle); `RateLimiter` (slew) |
+| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (float → DAC, **WROOM only**) |
+| **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (two-way analog/binary values) |
+
+All analog values are 32-bit float. The object library and pin dropdowns are
+**data-driven** from `/api/meta`, so they match whichever target you flashed:
+
+| Target | Onboard RGB LED | DAC (`AnalogOutput`) | ADC input GPIOs |
+| --- | --- | --- | --- |
+| **ESP32-C6** | WS2812 on GPIO8 | — | 0–6 |
+| **ESP32-WROOM** | none | GPIO25 / GPIO26 | 32–39 |
+| **ESP32-S3** | WS2812 on GPIO48 | — | 1–10 |
 
 ## Wiresheet UI (served at `http://<device-ip>/`)
 
@@ -42,45 +54,58 @@ All analog values are 32-bit float. (There is no `AnalogOutput`: the C6 has no D
 - **Wire** a right (output) port to a left (input) port; links are type-checked
   (bool↔bool, float↔float).
 - **Property panel** — edit a selected object's name and unlinked slot values;
-  pins are dropdowns of valid GPIOs.
+  pins are dropdowns of valid GPIOs. Editing a value here is a **live edit** —
+  applied to the running engine immediately (no re-program needed).
 - **Rubber-band** select, **Ctrl+C / Ctrl+V** to duplicate, **Del** to remove.
   Object names are unique and positions are preserved.
-- **Program** pushes the sheet to the engine; **Clear** blanks the canvas (the
-  device keeps running until you Program an empty sheet).
-- **Live monitor** — slot values stream over a WebSocket and overlay on the ports.
+- **Program** pushes structural changes (adds, deletes, links, moves, scan rate)
+  to the engine and greys out once the sheet matches the device; **Clear** blanks
+  the canvas (the device keeps running until you Program an empty sheet).
+- **Backup / Restore** — download the sheet as JSON, or load one back (checked
+  against this chip's types and pins before it loads).
+- **Live monitor** — slot values stream over a WebSocket (~4 Hz) and overlay on
+  the ports; a scan-time readout shows the real cycle time. Auto-reconnects.
 
 ### HTTP API
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/meta` | object-type catalog + valid pin lists (drives the UI) |
+| `GET /api/meta` | object-type catalog + valid pin lists + `chip` (drives the UI) |
 | `GET /api/program` | current program as JSON |
 | `POST /api/program` | validate, persist, hot-swap the program |
+| `POST /api/slot` | live-edit one slot `{id, slot, value}` (no reprogram) |
+| `GET /api/bacnet` | BACnet/IP server status |
 | `GET /ws` | WebSocket stream of live slot values |
 
 ## Build & flash
 
-ESP-IDF v5.4.x, target `esp32c6`:
+ESP-IDF v5.4.x. Builds for `esp32c6`, `esp32` (WROOM), or `esp32s3`:
 
 ```powershell
 . C:\esp\v5.4.4\esp-idf\export.ps1
-idf.py set-target esp32c6
+idf.py set-target esp32c6        # or: esp32 | esp32s3
 idf.py build
-idf.py -p COM7 flash monitor
+idf.py -p COM7 flash monitor     # your board's COM port
 ```
+
+Or flash a prebuilt image from the browser with the self-contained Web-Serial
+flasher (`tools/flasher/`), which reads the chip and writes the matching build.
 
 ## Serial console commands
 
-Prompt `engine>` on UART0 (the CH340K bridge):
+Prompt `engine>` on UART0 (115200 baud):
 
 | Command | Description |
 | --- | --- |
 | `wifi_set <ssid> [password]` | store Wi-Fi credentials in NVS |
-| `wifi_connect` / `wifi_status` / `wifi_erase` | manage Wi-Fi |
-| `prog_show` | dump the current program as JSON |
-| `prog_clear` | clear the program |
+| `wifi_connect` / `wifi_disconnect` / `wifi_status` / `wifi_erase` | manage Wi-Fi |
+| `wifi_scan` | scan nearby APs (SSID / ch / RSSI / auth / PHY) |
+| `prog_show` / `prog_clear` | dump / clear the current program |
+| `prog_load "<json>"` | load a program from JSON (serial form of `POST /api/program`) |
+| `prog_demo` / `prog_live` | load the LED self-test demo / print live slot values |
 | `obj_count` | number of loaded objects |
 | `scan_period [ms]` | get/set the scan period |
+| `bacnet_status` | BACnet/IP server status |
 | `help` | list all commands |
 
 ## Source layout
@@ -91,13 +116,15 @@ Prompt `engine>` on UART0 (the CH340K bridge):
 | `main/objects.c/.h` | object-type table, eval functions, GPIO/ADC/RMT binding |
 | `main/web_api.c/.h` | `/api/*` + `/ws` handlers |
 | `main/web_server.c/.h` | HTTP server + embedded asset serving |
+| `main/bacnet_bridge.c/.h` | BACnet/IP server + engine publish/read bridge |
 | `main/wifi_manager.c/.h` | Wi-Fi STA + credential storage |
 | `main/console_cmds.c/.h` | serial REPL commands |
 | `main/index.html`, `app.js`, `style.css` | the wiresheet UI (embedded in flash) |
 
 ## Notes
 
-- Flash config: 4 MB, "single app, large" partition. Credentials and the program
-  are stored in NVS (plaintext; enable NVS encryption if required).
-- Pull-up/down config, voltage-scaled analog input, HSV color, and larger
-  programs via a filesystem are left for later.
+- Partitions: a custom table (`partitions.csv`) with an **enlarged ~152 KB NVS**,
+  so a full program (up to 64 objects / 128 links) persists with headroom.
+  Credentials and the program are stored in NVS (plaintext; enable NVS encryption
+  if required). A full erase or partition change wipes NVS — **Backup** first.
+- Voltage-scaled analog input and HSV colour are left for later.
