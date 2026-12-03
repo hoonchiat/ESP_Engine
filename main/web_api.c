@@ -14,7 +14,7 @@
 #include "bacnet_bridge.h"
 
 static const char *TAG = "web_api";
-#define MAX_BODY 32768
+#define MAX_BODY 65536   // a full 128-obj / 300-link program JSON is ~45 KB
 
 static void cors(httpd_req_t *req) {
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");

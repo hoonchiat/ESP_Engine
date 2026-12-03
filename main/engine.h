@@ -15,8 +15,8 @@
 extern "C" {
 #endif
 
-#define MAX_OBJS     64
-#define MAX_LINKS    128
+#define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
+#define MAX_LINKS    300
 #define MAX_SLOTS    12
 #define STATE_WORDS  4
 #define OBJ_NAME_LEN 24

@@ -8,6 +8,8 @@
 #include "esp_console.h"
 #include "esp_err.h"
 #include "esp_wifi.h"
+#include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "argtable3/argtable3.h"
 
 #include "wifi_manager.h"
@@ -207,6 +209,23 @@ static int cmd_bacnet_status(int argc, char **argv) {
     return 0;
 }
 
+// ---- heap ------------------------------------------------------------------
+// Report real RAM headroom so program-capacity estimates can be grounded:
+//   free    = current free heap (all caps)
+//   min     = low-water mark since boot (captures worst transient, e.g. apply)
+//   largest = largest single contiguous block (caps one calloc/cJSON malloc)
+//   internal= free internal DRAM (what program_t + cJSON draw from)
+static int cmd_heap(int argc, char **argv) {
+    (void)argc; (void)argv;
+    printf("HEAP free=%u min=%u largest=%u internal=%u objs=%d\n",
+           (unsigned)esp_get_free_heap_size(),
+           (unsigned)esp_get_minimum_free_heap_size(),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           engine_obj_count());
+    return 0;
+}
+
 static void register_simple(const char *cmd, const char *help,
                             esp_console_cmd_func_t func)
 {
@@ -259,4 +278,5 @@ void console_register_commands(void)
     ESP_ERROR_CHECK(esp_console_cmd_register(&load_cmd));
 
     register_simple("bacnet_status", "Show BACnet/IP server status", &cmd_bacnet_status);
+    register_simple("heap", "Show free heap: free/min/largest-block/internal", &cmd_heap);
 }

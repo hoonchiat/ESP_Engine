@@ -135,32 +135,91 @@ static void persist_current(void) {
 
 // --------------------------------------------------------------------------
 // serialization
+//
+// Emitted by appending straight into a grown heap buffer (no intermediate
+// cJSON tree): a full 128-object / 300-link program is ~33 KB of text, but a
+// cJSON DOM of it balloons to ~200 KB and nearly exhausts the C6 heap. The
+// string builder peaks at roughly the output size.
 // --------------------------------------------------------------------------
+typedef struct { char *b; size_t len, cap; bool ok; } sbuf_t;
+static void sb_init(sbuf_t *s, size_t hint) {
+    s->cap = hint < 128 ? 128 : hint;
+    s->b = malloc(s->cap);
+    s->len = 0; s->ok = (s->b != NULL);
+    if (s->ok) s->b[0] = '\0';
+}
+static void sb_raw(sbuf_t *s, const char *p, size_t n) {
+    if (!s->ok) return;
+    if (s->len + n + 1 > s->cap) {
+        size_t ncap = s->cap * 2;
+        while (ncap < s->len + n + 1) ncap *= 2;
+        char *nb = realloc(s->b, ncap);
+        if (!nb) { free(s->b); s->b = NULL; s->ok = false; return; }
+        s->b = nb; s->cap = ncap;
+    }
+    memcpy(s->b + s->len, p, n); s->len += n; s->b[s->len] = '\0';
+}
+static void sb_cstr(sbuf_t *s, const char *p) { sb_raw(s, p, strlen(p)); }
+static void sb_int(sbuf_t *s, long long v) { char t[24]; snprintf(t, sizeof t, "%lld", v); sb_cstr(s, t); }
+static void sb_float(sbuf_t *s, float f) {
+    double v = (double)f; char t[32];
+    if (v == (double)(long long)v && v < 9e15 && v > -9e15) snprintf(t, sizeof t, "%lld", (long long)v);
+    else snprintf(t, sizeof t, "%.9g", v);
+    sb_cstr(s, t);
+}
+// emit "<p>" with JSON escaping (object names are user-supplied)
+static void sb_qstr(sbuf_t *s, const char *p) {
+    sb_raw(s, "\"", 1);
+    for (; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        switch (c) {
+            case '"':  sb_raw(s, "\\\"", 2); break;
+            case '\\': sb_raw(s, "\\\\", 2); break;
+            case '\n': sb_raw(s, "\\n", 2);  break;
+            case '\r': sb_raw(s, "\\r", 2);  break;
+            case '\t': sb_raw(s, "\\t", 2);  break;
+            default:
+                if (c < 0x20) { char u[8]; snprintf(u, sizeof u, "\\u%04x", c); sb_raw(s, u, 6); }
+                else sb_raw(s, (const char *)&c, 1);
+        }
+    }
+    sb_raw(s, "\"", 1);
+}
+
 char *engine_program_json(void) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddNumberToObject(root, "scan_ms", s_prog ? s_prog->scan_ms : 50);
-    cJSON *oa = cJSON_AddArrayToObject(root, "objects");
+    sbuf_t s;
+    sb_init(&s, 64 + (s_prog ? (size_t)s_prog->obj_count * 220 + (size_t)s_prog->link_count * 52 : 0));
+    sb_cstr(&s, "{\"scan_ms\":");
+    sb_int(&s, s_prog ? s_prog->scan_ms : 50);
+    sb_cstr(&s, ",\"objects\":[");
+    bool first = true;
     if (s_prog) for (uint16_t i = 0; i < s_prog->obj_count; i++) {
         obj_inst_t *o = &s_prog->objs[i];
         const obj_type_t *t = obj_type(o->type);
         if (!t) continue;
-        cJSON *j = cJSON_CreateObject();
-        cJSON_AddNumberToObject(j, "id", o->id);
-        cJSON_AddStringToObject(j, "type", t->name);
-        cJSON_AddStringToObject(j, "name", o->name);
-        cJSON_AddNumberToObject(j, "order", o->order);
-        cJSON_AddNumberToObject(j, "x", o->x);
-        cJSON_AddNumberToObject(j, "y", o->y);
-        cJSON *sl = cJSON_AddObjectToObject(j, "slots");
-        for (int s = 0; s < t->slot_count; s++) {
-            if (t->slots[s].dir == DIR_OUT) continue;        // persist config + in only
-            if (t->slots[s].type == VT_BOOL) cJSON_AddBoolToObject(sl, t->slots[s].name, o->slots[s].v.b);
-            else                             cJSON_AddNumberToObject(sl, t->slots[s].name, o->slots[s].v.f);
+        if (!first) sb_raw(&s, ",", 1);
+        first = false;
+        sb_cstr(&s, "{\"id\":");    sb_int(&s, o->id);
+        sb_cstr(&s, ",\"type\":");  sb_qstr(&s, t->name);
+        sb_cstr(&s, ",\"name\":");  sb_qstr(&s, o->name);
+        sb_cstr(&s, ",\"order\":"); sb_int(&s, o->order);
+        sb_cstr(&s, ",\"x\":");     sb_int(&s, o->x);
+        sb_cstr(&s, ",\"y\":");     sb_int(&s, o->y);
+        sb_cstr(&s, ",\"slots\":{");
+        bool fs = true;
+        for (int sidx = 0; sidx < t->slot_count; sidx++) {
+            if (t->slots[sidx].dir == DIR_OUT) continue;     // persist config + in only
+            if (!fs) sb_raw(&s, ",", 1);
+            fs = false;
+            sb_qstr(&s, t->slots[sidx].name); sb_raw(&s, ":", 1);
+            if (t->slots[sidx].type == VT_BOOL) sb_cstr(&s, o->slots[sidx].v.b ? "true" : "false");
+            else                                sb_float(&s, o->slots[sidx].v.f);
         }
-        cJSON_AddItemToArray(oa, j);
+        sb_cstr(&s, "}}");
     }
-    cJSON *la = cJSON_AddArrayToObject(root, "links");
+    sb_cstr(&s, "],\"links\":[");
+    first = true;
     if (s_prog) for (uint16_t i = 0; i < s_prog->link_count; i++) {
         link_t *lk = &s_prog->links[i];
         obj_inst_t *src = find_obj(s_prog, lk->src_obj);
@@ -168,94 +227,202 @@ char *engine_program_json(void) {
         const obj_type_t *ts = src ? obj_type(src->type) : NULL;
         const obj_type_t *td = dst ? obj_type(dst->type) : NULL;
         if (!ts || !td) continue;
-        cJSON *j = cJSON_CreateObject();
-        cJSON_AddNumberToObject(j, "src", lk->src_obj);
-        cJSON_AddStringToObject(j, "srcSlot", ts->slots[lk->src_slot].name);
-        cJSON_AddNumberToObject(j, "dst", lk->dst_obj);
-        cJSON_AddStringToObject(j, "dstSlot", td->slots[lk->dst_slot].name);
-        cJSON_AddItemToArray(la, j);
+        if (!first) sb_raw(&s, ",", 1);
+        first = false;
+        sb_cstr(&s, "{\"src\":");     sb_int(&s, lk->src_obj);
+        sb_cstr(&s, ",\"srcSlot\":"); sb_qstr(&s, ts->slots[lk->src_slot].name);
+        sb_cstr(&s, ",\"dst\":");     sb_int(&s, lk->dst_obj);
+        sb_cstr(&s, ",\"dstSlot\":"); sb_qstr(&s, td->slots[lk->dst_slot].name);
+        sb_cstr(&s, "}");
     }
-    char *out = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
+    sb_cstr(&s, "]}");
     xSemaphoreGive(s_lock);
-    return out;
+    return s.ok ? s.b : NULL;   // caller frees
 }
 
 char *engine_live_json(void) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    cJSON *arr = cJSON_CreateArray();
-    cJSON *scan = cJSON_CreateObject();                      // meta: actual scan-cycle time
-    cJSON_AddNumberToObject(scan, "id", -1);
-    cJSON_AddStringToObject(scan, "slot", "scan_us");
-    cJSON_AddNumberToObject(scan, "v", s_scan_us);
-    cJSON_AddItemToArray(arr, scan);
+    sbuf_t s;
+    sb_init(&s, 64 + (s_prog ? (size_t)s_prog->obj_count * 96 : 0));
+    sb_cstr(&s, "[{\"id\":-1,\"slot\":\"scan_us\",\"v\":");  // meta: actual scan-cycle time
+    sb_int(&s, (long long)s_scan_us);
+    sb_raw(&s, "}", 1);
     if (s_prog) for (uint16_t i = 0; i < s_prog->obj_count; i++) {
         obj_inst_t *o = &s_prog->objs[i];
         const obj_type_t *t = obj_type(o->type);
         if (!t) continue;
-        for (int s = 0; s < t->slot_count; s++) {
-            if (t->slots[s].dir == DIR_CONFIG) continue;     // config is static; skip
-            cJSON *j = cJSON_CreateObject();
-            cJSON_AddNumberToObject(j, "id", o->id);
-            cJSON_AddStringToObject(j, "slot", t->slots[s].name);
-            if (t->slots[s].type == VT_BOOL) cJSON_AddBoolToObject(j, "v", o->slots[s].v.b);
-            else                             cJSON_AddNumberToObject(j, "v", o->slots[s].v.f);
-            cJSON_AddItemToArray(arr, j);
+        for (int sidx = 0; sidx < t->slot_count; sidx++) {
+            if (t->slots[sidx].dir == DIR_CONFIG) continue;  // config is static; skip
+            sb_cstr(&s, ",{\"id\":");  sb_int(&s, o->id);
+            sb_cstr(&s, ",\"slot\":"); sb_qstr(&s, t->slots[sidx].name);
+            sb_cstr(&s, ",\"v\":");
+            if (t->slots[sidx].type == VT_BOOL) sb_cstr(&s, o->slots[sidx].v.b ? "true" : "false");
+            else                                sb_float(&s, o->slots[sidx].v.f);
+            sb_raw(&s, "}", 1);
         }
     }
-    char *out = cJSON_PrintUnformatted(arr);
-    cJSON_Delete(arr);
+    sb_cstr(&s, "]");
     xSemaphoreGive(s_lock);
-    return out;
+    return s.ok ? s.b : NULL;
 }
 
 // --------------------------------------------------------------------------
 // apply (parse + validate + persist + hot-swap)
+//
+// A full program (up to MAX_OBJS objects / MAX_LINKS links) is ~30-45 KB of
+// JSON, and cJSON's DOM for the whole document balloons to ~6x that (~200 KB) -
+// enough to exhaust the C6 heap. So instead of parsing the whole body at once,
+// we locate the "objects" and "links" arrays with a tiny string-aware scanner
+// and cJSON-parse ONE element at a time, freeing each before the next. Peak
+// memory is then ~body + new-program + one-element-DOM (~tens of KB), which
+// scales well past 128 objects. Element reading/validation is unchanged.
 // --------------------------------------------------------------------------
+static const char *sk_ws(const char *p, const char *e) {
+    while (p < e && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    return p;
+}
+// p is at '{' or '['; return just past the matching closer (string/escape aware),
+// or NULL if unbalanced before e.
+static const char *sk_span(const char *p, const char *e) {
+    int depth = 0; bool instr = false, esc = false;
+    for (; p < e; p++) {
+        char c = *p;
+        if (instr) {
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') instr = false;
+        } else if (c == '"') instr = true;
+        else if (c == '{' || c == '[') depth++;
+        else if (c == '}' || c == ']') { if (--depth == 0) return p + 1; }
+    }
+    return NULL;
+}
+// Find a top-level member value for `key` in the object [buf,e) (buf at '{').
+// Returns a pointer to the first char of the value, or NULL if not present.
+static const char *top_value(const char *buf, const char *e, const char *key) {
+    const char *p = sk_ws(buf, e);
+    if (p >= e || *p != '{') return NULL;
+    p++;
+    size_t klen = strlen(key);
+    while (1) {
+        p = sk_ws(p, e);
+        if (p >= e || *p == '}') return NULL;
+        if (*p != '"') return NULL;
+        const char *ks = p + 1, *ke = ks; bool esc = false;
+        while (ke < e && (esc || *ke != '"')) { esc = (!esc && *ke == '\\'); ke++; }
+        if (ke >= e) return NULL;
+        const char *after = sk_ws(ke + 1, e);
+        if (after >= e || *after != ':') return NULL;
+        const char *val = sk_ws(after + 1, e);
+        if (val >= e) return NULL;
+        if ((size_t)(ke - ks) == klen && memcmp(ks, key, klen) == 0) return val;
+        const char *vend;
+        if (*val == '{' || *val == '[') vend = sk_span(val, e);
+        else if (*val == '"') {
+            const char *q = val + 1; bool es = false;
+            while (q < e && (es || *q != '"')) { es = (!es && *q == '\\'); q++; }
+            vend = (q < e) ? q + 1 : NULL;
+        } else {
+            const char *q = val;
+            while (q < e && *q != ',' && *q != '}') q++;
+            vend = q;
+        }
+        if (!vend) return NULL;
+        p = sk_ws(vend, e);
+        if (p < e && *p == ',') p++;
+    }
+}
+// Read one object element (jo) into np->objs[np->obj_count] WITHOUT incrementing
+// the count; returns NULL on success or a static error message.
+static const char *parse_object(program_t *np, cJSON *jo) {
+    obj_inst_t *o = &np->objs[np->obj_count];
+    const char *tn = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "type"));
+    int ti = tn ? obj_type_index(tn) : -1;
+    if (ti < 0) return "unknown object type";
+    o->type = (uint8_t)ti;
+    const obj_type_t *t = obj_type(ti);
+
+    cJSON *jid = cJSON_GetObjectItem(jo, "id");
+    o->id = cJSON_IsNumber(jid) ? (uint16_t)jid->valuedouble : (uint16_t)(np->obj_count + 1);
+    const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "name"));
+    if (nm && nm[0]) strlcpy(o->name, nm, sizeof(o->name));
+    else snprintf(o->name, sizeof(o->name), "%s_%u", t->name, (unsigned)o->id);
+
+    cJSON *jord = cJSON_GetObjectItem(jo, "order"); o->order = cJSON_IsNumber(jord) ? (uint8_t)jord->valuedouble : 0;
+    cJSON *jx = cJSON_GetObjectItem(jo, "x"); o->x = cJSON_IsNumber(jx) ? (int16_t)jx->valuedouble : 0;
+    cJSON *jy = cJSON_GetObjectItem(jo, "y"); o->y = cJSON_IsNumber(jy) ? (int16_t)jy->valuedouble : 0;
+    o->hw = NULL; o->hw2 = NULL; o->hw_aux = -1;
+    memset(o->state, 0, sizeof(o->state));
+    init_obj_slots(o);
+
+    cJSON *sl = cJSON_GetObjectItem(jo, "slots"), *sv = NULL;
+    if (sl && cJSON_IsObject(sl)) cJSON_ArrayForEach(sv, sl) {
+        int si = slot_index(t, sv->string);
+        if (si < 0 || t->slots[si].dir == DIR_OUT) continue;
+        if (t->slots[si].type == VT_BOOL) o->slots[si].v.b = cJSON_IsTrue(sv) || (cJSON_IsNumber(sv) && sv->valuedouble != 0);
+        else                              o->slots[si].v.f = (float)sv->valuedouble;
+    }
+    return NULL;
+}
+// Read one link element (jl) into np->links[np->link_count] WITHOUT incrementing;
+// returns NULL on success or a static error message.
+static const char *parse_link(program_t *np, cJSON *jl) {
+    cJSON *js = cJSON_GetObjectItem(jl, "src"), *jd = cJSON_GetObjectItem(jl, "dst");
+    const char *ss = cJSON_GetStringValue(cJSON_GetObjectItem(jl, "srcSlot"));
+    const char *ds = cJSON_GetStringValue(cJSON_GetObjectItem(jl, "dstSlot"));
+    if (!cJSON_IsNumber(js) || !cJSON_IsNumber(jd) || !ss || !ds) return "malformed link";
+    obj_inst_t *src = find_obj(np, (uint16_t)js->valuedouble);
+    obj_inst_t *dst = find_obj(np, (uint16_t)jd->valuedouble);
+    if (!src || !dst) return "link references missing object";
+    const obj_type_t *ts = obj_type(src->type), *td = obj_type(dst->type);
+    int si = slot_index(ts, ss), di = slot_index(td, ds);
+    if (si < 0 || di < 0) return "link references missing slot";
+    if (ts->slots[si].dir != DIR_OUT) return "link source must be an OUT slot";
+    if (td->slots[di].dir != DIR_IN)  return "link dest must be an IN slot";
+    if (ts->slots[si].type != td->slots[di].type) return "link type mismatch";
+    for (uint16_t k = 0; k < np->link_count; k++)
+        if (np->links[k].dst_obj == dst->id && np->links[k].dst_slot == di) return "input slot already linked";
+    link_t *lk = &np->links[np->link_count];
+    lk->src_obj = src->id; lk->src_slot = (uint8_t)si;
+    lk->dst_obj = dst->id; lk->dst_slot = (uint8_t)di;
+    return NULL;
+}
+
 esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen) {
     const char *emsg = "error";
-    cJSON *root = cJSON_ParseWithLength(json, len);
-    if (!root) { if (err) snprintf(err, errlen, "invalid JSON"); return ESP_FAIL; }
+    const char *end = json + len;
+    const char *root = sk_ws(json, end);
+    if (root >= end || *root != '{') { if (err) snprintf(err, errlen, "invalid JSON"); return ESP_FAIL; }
 
     program_t *np = calloc(1, sizeof(program_t));
-    if (!np) { cJSON_Delete(root); if (err) snprintf(err, errlen, "out of memory"); return ESP_ERR_NO_MEM; }
+    if (!np) { if (err) snprintf(err, errlen, "out of memory"); return ESP_ERR_NO_MEM; }
     np->scan_ms = 50;
 
-    cJSON *sm = cJSON_GetObjectItem(root, "scan_ms");
-    if (cJSON_IsNumber(sm)) { int v = (int)sm->valuedouble; if (v < 10) v = 10; if (v > 60000) v = 60000; np->scan_ms = v; }
+    const char *smv = top_value(json, end, "scan_ms");
+    if (smv) { int v = (int)strtod(smv, NULL); if (v < 10) v = 10; if (v > 60000) v = 60000; np->scan_ms = v; }
 
-    // objects
-    cJSON *objs = cJSON_GetObjectItem(root, "objects"), *jo = NULL;
-    if (objs && cJSON_IsArray(objs)) cJSON_ArrayForEach(jo, objs) {
-        if (np->obj_count >= MAX_OBJS) { emsg = "too many objects"; goto fail; }
-        obj_inst_t *o = &np->objs[np->obj_count];
-        const char *tn = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "type"));
-        int ti = tn ? obj_type_index(tn) : -1;
-        if (ti < 0) { emsg = "unknown object type"; goto fail; }
-        o->type = (uint8_t)ti;
-        const obj_type_t *t = obj_type(ti);
-
-        cJSON *jid = cJSON_GetObjectItem(jo, "id");
-        o->id = cJSON_IsNumber(jid) ? (uint16_t)jid->valuedouble : (uint16_t)(np->obj_count + 1);
-        const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "name"));
-        if (nm && nm[0]) strlcpy(o->name, nm, sizeof(o->name));
-        else snprintf(o->name, sizeof(o->name), "%s_%u", t->name, (unsigned)o->id);
-
-        cJSON *jord = cJSON_GetObjectItem(jo, "order"); o->order = cJSON_IsNumber(jord) ? (uint8_t)jord->valuedouble : 0;
-        cJSON *jx = cJSON_GetObjectItem(jo, "x"); o->x = cJSON_IsNumber(jx) ? (int16_t)jx->valuedouble : 0;
-        cJSON *jy = cJSON_GetObjectItem(jo, "y"); o->y = cJSON_IsNumber(jy) ? (int16_t)jy->valuedouble : 0;
-        o->hw = NULL; o->hw2 = NULL; o->hw_aux = -1;
-        memset(o->state, 0, sizeof(o->state));
-        init_obj_slots(o);
-
-        cJSON *sl = cJSON_GetObjectItem(jo, "slots"), *sv = NULL;
-        if (sl && cJSON_IsObject(sl)) cJSON_ArrayForEach(sv, sl) {
-            int si = slot_index(t, sv->string);
-            if (si < 0 || t->slots[si].dir == DIR_OUT) continue;
-            if (t->slots[si].type == VT_BOOL) o->slots[si].v.b = cJSON_IsTrue(sv) || (cJSON_IsNumber(sv) && sv->valuedouble != 0);
-            else                              o->slots[si].v.f = (float)sv->valuedouble;
+    // objects: parse each array element on its own to bound peak memory
+    const char *objs = top_value(json, end, "objects");
+    if (objs) {
+        if (*objs != '[') { emsg = "invalid JSON"; goto fail; }
+        const char *p = objs + 1;
+        while (1) {
+            p = sk_ws(p, end);
+            if (p >= end) { emsg = "invalid JSON"; goto fail; }
+            if (*p == ']') break;
+            if (*p != '{') { emsg = "invalid JSON"; goto fail; }
+            const char *ee = sk_span(p, end);
+            if (!ee) { emsg = "invalid JSON"; goto fail; }
+            if (np->obj_count >= MAX_OBJS) { emsg = "too many objects"; goto fail; }
+            cJSON *jo = cJSON_ParseWithLength(p, (size_t)(ee - p));
+            if (!jo) { emsg = "invalid JSON"; goto fail; }
+            const char *e2 = parse_object(np, jo);
+            cJSON_Delete(jo);
+            if (e2) { emsg = e2; goto fail; }
+            np->obj_count++;
+            p = sk_ws(ee, end);
+            if (p < end && *p == ',') p++;
         }
-        np->obj_count++;
     }
 
     // validate names, ids, pins
@@ -309,31 +476,30 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
         }
     }
 
-    // links
-    cJSON *links = cJSON_GetObjectItem(root, "links"), *jl = NULL;
-    if (links && cJSON_IsArray(links)) cJSON_ArrayForEach(jl, links) {
-        if (np->link_count >= MAX_LINKS) { emsg = "too many links"; goto fail; }
-        cJSON *js = cJSON_GetObjectItem(jl, "src"), *jd = cJSON_GetObjectItem(jl, "dst");
-        const char *ss = cJSON_GetStringValue(cJSON_GetObjectItem(jl, "srcSlot"));
-        const char *ds = cJSON_GetStringValue(cJSON_GetObjectItem(jl, "dstSlot"));
-        if (!cJSON_IsNumber(js) || !cJSON_IsNumber(jd) || !ss || !ds) { emsg = "malformed link"; goto fail; }
-        obj_inst_t *src = find_obj(np, (uint16_t)js->valuedouble);
-        obj_inst_t *dst = find_obj(np, (uint16_t)jd->valuedouble);
-        if (!src || !dst) { emsg = "link references missing object"; goto fail; }
-        const obj_type_t *ts = obj_type(src->type), *td = obj_type(dst->type);
-        int si = slot_index(ts, ss), di = slot_index(td, ds);
-        if (si < 0 || di < 0) { emsg = "link references missing slot"; goto fail; }
-        if (ts->slots[si].dir != DIR_OUT) { emsg = "link source must be an OUT slot"; goto fail; }
-        if (td->slots[di].dir != DIR_IN)  { emsg = "link dest must be an IN slot"; goto fail; }
-        if (ts->slots[si].type != td->slots[di].type) { emsg = "link type mismatch"; goto fail; }
-        for (uint16_t k = 0; k < np->link_count; k++)
-            if (np->links[k].dst_obj == dst->id && np->links[k].dst_slot == di) { emsg = "input slot already linked"; goto fail; }
-        link_t *lk = &np->links[np->link_count++];
-        lk->src_obj = src->id; lk->src_slot = (uint8_t)si;
-        lk->dst_obj = dst->id; lk->dst_slot = (uint8_t)di;
+    // links: same element-at-a-time strategy
+    const char *links = top_value(json, end, "links");
+    if (links) {
+        if (*links != '[') { emsg = "invalid JSON"; goto fail; }
+        const char *p = links + 1;
+        while (1) {
+            p = sk_ws(p, end);
+            if (p >= end) { emsg = "invalid JSON"; goto fail; }
+            if (*p == ']') break;
+            if (*p != '{') { emsg = "invalid JSON"; goto fail; }
+            const char *ee = sk_span(p, end);
+            if (!ee) { emsg = "invalid JSON"; goto fail; }
+            if (np->link_count >= MAX_LINKS) { emsg = "too many links"; goto fail; }
+            cJSON *jl = cJSON_ParseWithLength(p, (size_t)(ee - p));
+            if (!jl) { emsg = "invalid JSON"; goto fail; }
+            const char *e2 = parse_link(np, jl);
+            cJSON_Delete(jl);
+            if (e2) { emsg = e2; goto fail; }
+            np->link_count++;
+            p = sk_ws(ee, end);
+            if (p < end && *p == ',') p++;
+        }
     }
 
-    cJSON_Delete(root);
     compute_exec(np);
 
     // hot-swap under lock
@@ -354,7 +520,6 @@ fail:
     if (err) snprintf(err, errlen, "%s", emsg);
     ESP_LOGW(TAG, "apply rejected: %s", emsg);
     free(np);
-    cJSON_Delete(root);
     return ESP_FAIL;
 }
 
