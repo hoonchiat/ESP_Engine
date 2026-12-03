@@ -22,6 +22,9 @@
   button.act{font:600 15px/1 inherit;padding:12px 18px;border-radius:9px;border:0;cursor:pointer;background:var(--acc);color:#04213f}
   button.act:disabled{opacity:.4;cursor:not-allowed}
   button.sec{background:#26324a;color:var(--fg)}
+  select{font:inherit;background:#26324a;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer}
+  select:disabled{opacity:.5;cursor:not-allowed}
+  label.lbl{color:var(--mut);font-size:13px;font-weight:600}
   .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
   .status{margin-top:12px;font-size:14px;min-height:20px}
   .ok{color:var(--on)} .err{color:var(--bad)} .warnc{color:var(--warn)}
@@ -47,6 +50,10 @@
 
   <div class="card">
     <div class="step">1 · Choose firmware</div>
+    <div class="row" style="margin-bottom:14px">
+      <label class="lbl" for="verSel">Firmware version</label>
+      <select id="verSel"></select>
+    </div>
     <div class="fw" id="fwsel"></div>
   </div>
 
@@ -83,15 +90,42 @@
   const supported = 'serial' in navigator;
   if(!supported) $('#unsupported').classList.remove('hide');
 
-  const FW = window.FW || {};
-  let chosen = Object.keys(FW)[0] || 'c6';
+  // FW = { versions:["1.0.0",...newest first], builds:{ "1.0.0":{ c6:{chip,label,desc,parts}, esp32:{...}, s3:{...} } } }
+  const FW = window.FW || { versions:[], builds:{} };
+  const VERSIONS = (FW.versions && FW.versions.length) ? FW.versions : Object.keys(FW.builds || {});
+  const buildsFor = v => (FW.builds && FW.builds[v]) || {};
+  let ver = VERSIONS[0] || null;
+  let chosen = Object.keys(buildsFor(ver))[0] || null;
+  const cur = () => buildsFor(ver)[chosen] || null;
   let transport = null, esploader = null, detected = null, busy = false;
 
   // ---------- firmware selector ----------
   const b64bytes = b64 => Math.floor(b64.length * 3 / 4);
   const fwSize = f => (f.parts.reduce((a,p)=>a+b64bytes(p.b64),0)/1048576).toFixed(2) + ' MB';
+  // When a chip is detected, prefer the build for that chip in the chosen version.
+  function autoPickForDetected(){
+    if(!detected) return;
+    const b = buildsFor(ver);
+    const k = Object.keys(b).find(key => b[key].chip === detected);
+    if(k) chosen = k;
+  }
+  function renderVersions(){
+    const sel = $('#verSel');
+    sel.innerHTML = VERSIONS.map(v=>`<option value="${v}">v${v}</option>`).join('');
+    if(ver) sel.value = ver;
+    sel.disabled = busy || VERSIONS.length === 0;
+    sel.onchange = () => {
+      if(busy){ sel.value = ver; return; }
+      ver = sel.value;
+      const keys = Object.keys(buildsFor(ver));
+      if(!keys.includes(chosen)) chosen = keys[0] || null;
+      autoPickForDetected();
+      renderFw(); revalidate();
+    };
+  }
   function renderFw(){
-    $('#fwsel').innerHTML = Object.entries(FW).map(([k,f])=>`
+    const vs = $('#verSel'); if(vs) vs.disabled = busy || VERSIONS.length === 0;
+    $('#fwsel').innerHTML = Object.entries(buildsFor(ver)).map(([k,f])=>`
       <button class="fwb ${k===chosen?'sel':''}" data-k="${k}" ${busy?'disabled':''}>
         <b>${f.label}</b>
         <div class="d">${f.desc||''}</div>
@@ -109,13 +143,13 @@
   function progress(pct){ $('#barWrap').classList.remove('hide'); $('#bar').style.width = Math.max(0,Math.min(100,pct)) + '%'; }
 
   function revalidate(){
-    if(!esploader){ $('#flashBtn').disabled = true; return; }
-    if(!detected){ $('#flashBtn').disabled = true; return; }
-    const want = FW[chosen].chip;
+    const f = cur();
+    if(!esploader || !detected || !f){ $('#flashBtn').disabled = true; return; }
+    const want = f.chip;
     if(detected === want){
-      setConn(`Connected · chip <b>${detected}</b> — matches ${FW[chosen].label} <span class="ok">&#10003;</span>`, 'ok');
+      setConn(`Connected · chip <b>${detected}</b> — matches ${f.label} <span class="ok">&#10003;</span>`, 'ok');
     } else {
-      setConn(`Connected · chip <b>${detected}</b>, but you chose <b>${FW[chosen].label}</b> (needs ${want}). <span class="warnc">&#9888; Flashing anyway may make the board unbootable.</span>`, 'warnc');
+      setConn(`Connected · chip <b>${detected}</b>, but you chose <b>${f.label}</b> (needs ${want}). <span class="warnc">&#9888; Flashing anyway may make the board unbootable.</span>`, 'warnc');
     }
     $('#flashBtn').disabled = false;
   }
@@ -135,6 +169,7 @@
       await esploader.main();
       detected = esploader.chip.CHIP_NAME;
       log('Detected chip: ' + detected);
+      autoPickForDetected(); renderFw();   // jump to the matching chip's build in the chosen version
       $('#connectBtn').classList.add('hide');
       $('#disconnectBtn').classList.remove('hide');
       revalidate();
@@ -157,8 +192,8 @@
 
   // ---------- flash ----------
   $('#flashBtn').onclick = async () => {
-    if(!esploader || busy) return;
-    const f = FW[chosen];
+    const f = cur();
+    if(!esploader || busy || !f) return;
     if(detected && detected !== f.chip){
       if(!confirm(`The connected chip is ${detected}, but the selected firmware targets ${f.chip}.\n\nFlashing mismatched firmware can make the board unbootable.\n\nProceed anyway?`)) return;
     }
@@ -195,6 +230,7 @@
     }
   };
 
+  renderVersions();
   renderFw();
 })();
 </script>
