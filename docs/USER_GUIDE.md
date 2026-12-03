@@ -96,11 +96,18 @@ mode, and PHY — useful for confirming your SSID's band and security before
 
 ## 4. Open the wiresheet
 
-Point a browser on the same network at the device's IP:
+Point a browser on the same network at the device's IP, or at its mDNS name:
 
 ```
 http://<device-ip>/
+http://esp32.local/            # mDNS (default hostname)
 ```
+
+The controller advertises itself over mDNS as **`esp32.local`** (an `_http._tcp`
+service), so on most networks you can reach it by name without knowing the IP.
+Change the hostname with the console `config` command; it persists in NVS.
+mDNS needs multicast to work — some corporate/guest Wi-Fi blocks it, and a few
+Windows setups resolve `.local` only intermittently; fall back to the IP there.
 
 You get the full editor. The page also works offline from the device — all
 assets are embedded in flash.

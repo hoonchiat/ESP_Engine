@@ -10,11 +10,13 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "nvs.h"
+#include "mdns.h"
 
 static const char *TAG = "wifi_mgr";
 static const char *NVS_NS = "wifi_cfg";
 static const char *KEY_SSID = "ssid";
 static const char *KEY_PASS = "pass";
+static const char *KEY_HOST = "host";
 
 #define WIFI_MAX_RETRY 5
 
@@ -23,6 +25,7 @@ static bool s_connected = false;        // got an IP
 static bool s_want_connect = false;     // user asked to stay connected
 static int  s_retry = 0;
 static char s_ip[16] = "0.0.0.0";
+static bool s_mdns_up = false;
 
 // ---------------------------------------------------------------------------
 // Event handling
@@ -55,6 +58,67 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 }
 
 // ---------------------------------------------------------------------------
+// Hostname (mDNS + DHCP)
+// ---------------------------------------------------------------------------
+esp_err_t wifi_manager_get_hostname(char *host, size_t host_len)
+{
+    if (!host || host_len == 0) return ESP_ERR_INVALID_ARG;
+    strlcpy(host, WIFI_HOST_DEFAULT, host_len);          // default unless NVS overrides
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return ESP_OK;
+    char tmp[WIFI_HOST_MAXLEN + 1];
+    size_t tlen = sizeof tmp;
+    if (nvs_get_str(h, KEY_HOST, tmp, &tlen) == ESP_OK && tmp[0] != '\0')
+        strlcpy(host, tmp, host_len);
+    nvs_close(h);
+    return ESP_OK;
+}
+
+static bool host_valid(const char *s)
+{
+    if (s == NULL || s[0] == '\0') return false;
+    size_t n = strlen(s);
+    if (n > WIFI_HOST_MAXLEN) return false;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '-';
+        if (!ok) return false;
+    }
+    return s[0] != '-' && s[n - 1] != '-';               // no leading/trailing hyphen
+}
+
+esp_err_t wifi_manager_set_hostname(const char *host)
+{
+    if (!host_valid(host)) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(h, KEY_HOST, host);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+    if (s_sta_netif) esp_netif_set_hostname(s_sta_netif, host);   // DHCP (next renew)
+    if (s_mdns_up)   mdns_hostname_set(host);                     // mDNS (immediate)
+    ESP_LOGI(TAG, "hostname set to %s.local", host);
+    return ESP_OK;
+}
+
+static void start_mdns(void)
+{
+    char host[WIFI_HOST_MAXLEN + 1];
+    wifi_manager_get_hostname(host, sizeof host);
+    if (s_sta_netif) esp_netif_set_hostname(s_sta_netif, host);
+    esp_err_t e = mdns_init();
+    if (e != ESP_OK) { ESP_LOGW(TAG, "mdns_init failed: %s", esp_err_to_name(e)); return; }
+    s_mdns_up = true;
+    mdns_hostname_set(host);
+    mdns_instance_name_set("ESP_Engine");
+    mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);        // advertise the web UI
+    ESP_LOGI(TAG, "mDNS up: http://%s.local", host);
+}
+
+// ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 void wifi_manager_init(void)
@@ -82,6 +146,11 @@ void wifi_manager_init(void)
     // /ws live stream stutter and the web UI feel frozen. NONE keeps latency low
     // (also steadier for BACnet/IP UDP).
     esp_wifi_set_ps(WIFI_PS_NONE);
+
+    // mDNS responder so the controller is reachable at <hostname>.local
+    // (default esp32.local). The hostname persists in NVS and can be changed
+    // with the console `config` command.
+    start_mdns();
 }
 
 // ---------------------------------------------------------------------------

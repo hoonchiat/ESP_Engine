@@ -25,4 +25,5 @@ idf_component_register(
         json
         bacnet
         lwip
+        mdns
 )
