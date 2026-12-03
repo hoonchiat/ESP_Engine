@@ -233,10 +233,11 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 
 | Command | Description |
 | --- | --- |
-| `wifi_set <ssid> [password]` | Store Wi-Fi credentials in NVS |
+| `config` | Interactive setup: prompts for SSID, password and hostname, showing each present value (password shown only as `(set)`/`(none)`); press Enter to keep a value, or `-` to clear the password |
+| `wifi_set <ssid> [password]` | Store Wi-Fi credentials in NVS (one-liner form) |
 | `wifi_connect` | Connect now using stored credentials |
 | `wifi_disconnect` | Disconnect from the network |
-| `wifi_status` | Stored SSID, security, link state, IP |
+| `wifi_status` | Stored SSID, security, hostname, link state, IP |
 | `wifi_scan` | Scan nearby APs (SSID / ch / RSSI / auth / PHY) |
 | `wifi_erase` | Erase stored credentials |
 | `prog_show` | Dump the current program as JSON |

@@ -11,6 +11,7 @@
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "argtable3/argtable3.h"
+#include "linenoise/linenoise.h"
 
 #include "wifi_manager.h"
 #include "engine.h"
@@ -41,6 +42,67 @@ static int cmd_wifi_set(int argc, char **argv)
     } else {
         printf("Error saving credentials: %s\n", esp_err_to_name(err));
     }
+    return 0;
+}
+
+// ---- config (interactive ssid / password / hostname) ----------------------
+// Prompts for each field showing the present value; a blank entry keeps it.
+// The stored password is never echoed back — only "(set)"/"(none)".
+static int cmd_config(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    char ssid[WIFI_SSID_MAXLEN + 1], pass[WIFI_PASS_MAXLEN + 1], host[WIFI_HOST_MAXLEN + 1];
+    wifi_manager_get_credentials(ssid, sizeof(ssid), pass, sizeof(pass));
+    wifi_manager_get_hostname(host, sizeof(host));
+
+    printf("Interactive config - press Enter to keep the current value.\n");
+    char prompt[96], *l;
+
+    // SSID
+    snprintf(prompt, sizeof(prompt), "SSID [%s]: ", ssid[0] ? ssid : "(none)");
+    l = linenoise(prompt);
+    char nssid[WIFI_SSID_MAXLEN + 1];
+    strlcpy(nssid, (l && l[0]) ? l : ssid, sizeof(nssid));
+    linenoiseFree(l);
+
+    // Password (masked present value; '-' clears it)
+    snprintf(prompt, sizeof(prompt), "Password [%s] (Enter=keep, '-'=clear): ",
+             pass[0] ? "(set)" : "(none)");
+    l = linenoise(prompt);
+    char npass[WIFI_PASS_MAXLEN + 1];
+    if (l && l[0] == '-' && l[1] == '\0') npass[0] = '\0';
+    else strlcpy(npass, (l && l[0]) ? l : pass, sizeof(npass));
+    linenoiseFree(l);
+
+    // Hostname
+    snprintf(prompt, sizeof(prompt), "Hostname [%s]: ", host[0] ? host : WIFI_HOST_DEFAULT);
+    l = linenoise(prompt);
+    char nhost[WIFI_HOST_MAXLEN + 1];
+    strlcpy(nhost, (l && l[0]) ? l : host, sizeof(nhost));
+    linenoiseFree(l);
+
+    // Apply Wi-Fi credentials (only when changed)
+    bool wifi_changed = strcmp(nssid, ssid) != 0 || strcmp(npass, pass) != 0;
+    if (wifi_changed) {
+        esp_err_t e = wifi_manager_set_credentials(nssid, npass);
+        if (e == ESP_OK)
+            printf("Wi-Fi  : saved SSID '%s' (%s)\n", nssid, npass[0] ? "secured" : "open");
+        else
+            printf("Wi-Fi  : error %s\n", esp_err_to_name(e));
+    } else {
+        printf("Wi-Fi  : unchanged\n");
+    }
+
+    // Apply hostname (only when changed)
+    if (strcmp(nhost, host) != 0) {
+        esp_err_t e = wifi_manager_set_hostname(nhost);
+        if (e == ESP_OK) printf("Host   : %s.local\n", nhost);
+        else             printf("Host   : error %s (unchanged)\n", esp_err_to_name(e));
+    } else {
+        printf("Host   : unchanged (%s.local)\n", host);
+    }
+
+    if (wifi_changed) printf("Run 'wifi_connect' to apply the new Wi-Fi now.\n");
     return 0;
 }
 
@@ -77,9 +139,12 @@ static int cmd_wifi_status(int argc, char **argv)
 
     char ip[16];
     wifi_manager_get_ip(ip, sizeof(ip));
+    char host[WIFI_HOST_MAXLEN + 1];
+    wifi_manager_get_hostname(host, sizeof(host));
 
     printf("Stored SSID : %s\n", ssid[0] ? ssid : "(none)");
     printf("Security    : %s\n", pass[0] ? "password set" : "open / none");
+    printf("Hostname    : %s.local\n", host);
     printf("Connected   : %s\n", wifi_manager_is_connected() ? "yes" : "no");
     printf("IP address  : %s\n", ip);
     return 0;
@@ -250,6 +315,8 @@ void console_register_commands(void)
     };
     ESP_ERROR_CHECK(esp_console_cmd_register(&set_cmd));
 
+    register_simple("config", "Interactive setup: ssid / password / hostname (blank keeps current)",
+                    &cmd_config);
     register_simple("wifi_connect", "Connect using stored credentials",
                     &cmd_wifi_connect);
     register_simple("wifi_disconnect", "Disconnect from the network",
