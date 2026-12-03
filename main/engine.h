@@ -15,6 +15,8 @@
 extern "C" {
 #endif
 
+#define ESP_ENGINE_VERSION "1.0.0"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
 #define MAX_SLOTS    34   // CurveFit needs 33 (in,out,nPts + 15 x/y pairs); keep IN slots at index <16 for in_driven

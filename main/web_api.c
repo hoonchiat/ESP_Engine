@@ -24,6 +24,7 @@ static void cors(httpd_req_t *req) {
 static esp_err_t meta_get(httpd_req_t *req) {
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "chip", CONFIG_IDF_TARGET);   // "esp32c6" | "esp32" ...
+    cJSON_AddStringToObject(root, "version", ESP_ENGINE_VERSION);
     cJSON *types = cJSON_AddArrayToObject(root, "types");
     for (int i = 0; i < obj_type_count(); i++) {
         const obj_type_t *t = obj_type(i);

@@ -3,7 +3,6 @@
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const NODE_W = 172, HEAD_H = 24, ROW_H = 20, PORT_R = 6, SNAP_R = 26;
-const NODE_MAX_ROWS = 12;   // cap config rows drawn on a node (ports are always in the first rows); rest edit in the panel
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("canvas"), layerNodes = $("layerNodes"), layerLinks = $("layerLinks");
@@ -23,7 +22,10 @@ let programmed = new Set();     // node ids that exist in the RUNNING engine (sa
 // ---------- meta helpers ----------
 const typeDef = (name) => META.types.find(t => t.name === name);
 const slotDef = (type, slot) => typeDef(type).slots.find(s => s.name === slot);
-const leftSlots  = (t) => typeDef(t).slots.filter(s => s.dir !== "out");
+// Only linkable slots appear on a node: IN ports on the left, OUT ports on the
+// right. CONFIG slots can't be linked, so they're hidden from the wiresheet and
+// edited in the property panel instead.
+const inSlots    = (t) => typeDef(t).slots.filter(s => s.dir === "in");
 const outSlots   = (t) => typeDef(t).slots.filter(s => s.dir === "out");
 const nodeById   = (id) => nodes.find(n => n.id === id);
 const inLinked = (id, slot) => links.some(l => l.dst === id && l.dstSlot === slot);
@@ -41,19 +43,16 @@ function fmt(v, type) {
 
 // ---------- geometry ----------
 function nodeHeight(n) {
-  const L = leftSlots(n.type).length;
-  const leftRows = L > NODE_MAX_ROWS ? NODE_MAX_ROWS + 1 : L;   // +1 for the "N more" line
-  const rows = Math.max(leftRows, outSlots(n.type).length, 1);
+  const rows = Math.max(inSlots(n.type).length, outSlots(n.type).length, 1);
   return HEAD_H + rows * ROW_H + 6;
 }
 function portPos(n, slot) {
-  const t = typeDef(n.type);
   const sd = slotDef(n.type, slot);
   if (sd.dir === "out") {
     const oidx = outSlots(n.type).findIndex(s => s.name === slot);
     return { x: n.x + NODE_W, y: n.y + HEAD_H + oidx * ROW_H + ROW_H / 2 };
   }
-  const idx = leftSlots(n.type).findIndex(s => s.name === slot);
+  const idx = inSlots(n.type).findIndex(s => s.name === slot);
   return { x: n.x, y: n.y + HEAD_H + idx * ROW_H + ROW_H / 2 };
 }
 function toLocal(evt) {
@@ -65,8 +64,8 @@ function toLocal(evt) {
 function nearestInPort(loc, srcType) {
   let best = null, bestD = SNAP_R;
   for (const n of nodes) {
-    for (const s of leftSlots(n.type)) {
-      if (s.dir !== "in" || s.type !== srcType) continue;
+    for (const s of inSlots(n.type)) {
+      if (s.type !== srcType) continue;
       if (inLinked(n.id, s.name)) continue;
       const pp = portPos(n, s.name);
       const d = Math.hypot(pp.x - loc.x, pp.y - loc.y);
@@ -125,27 +124,17 @@ function draw() {
     const title = mk("text", { class: "title", x: 8, y: 16 }, g);
     title.textContent = n.name;
 
-    // left slots (config + in); cap rows so a big object (e.g. CurveFit) stays compact
-    const L = leftSlots(n.type);
-    const cap = L.length > NODE_MAX_ROWS ? NODE_MAX_ROWS : L.length;
-    for (let i = 0; i < cap; i++) {
-      const s = L[i];
+    // input slots (left side, linkable). Config slots are hidden here — edit them in the panel.
+    inSlots(n.type).forEach((s, i) => {
       const y = HEAD_H + i * ROW_H + ROW_H / 2;
-      if (s.dir === "in") {
-        const c = mk("circle", { class: "port pin " + s.type + (inLinked(n.id, s.name) ? " linked" : ""),
-                                 cx: 0, cy: y, r: PORT_R }, g);
-        c.dataset.node = n.id; c.dataset.slot = s.name;
-      }
+      const c = mk("circle", { class: "port pin " + s.type + (inLinked(n.id, s.name) ? " linked" : ""),
+                               cx: 0, cy: y, r: PORT_R }, g);
+      c.dataset.node = n.id; c.dataset.slot = s.name;
       const txt = mk("text", { class: "slot", x: 11, y: y + 4 }, g);
-      if (s.dir === "in") txt.dataset.live = n.id + "/" + s.name;
+      txt.dataset.live = n.id + "/" + s.name;
       txt.dataset.name = s.name;
       txt.textContent = s.name + "=" + fmt(n.vals[s.name], s.type);
-    }
-    if (L.length > NODE_MAX_ROWS) {
-      const y = HEAD_H + NODE_MAX_ROWS * ROW_H + ROW_H / 2;
-      const more = mk("text", { class: "slot more", x: 11, y: y + 4 }, g);
-      more.textContent = "+" + (L.length - NODE_MAX_ROWS) + " more — edit in panel";
-    }
+    });
     // out slots (right side), one row each
     outSlots(n.type).forEach((os, i) => {
       const y = HEAD_H + i * ROW_H + ROW_H / 2;
@@ -508,7 +497,7 @@ $("scanMs").addEventListener("change", () => {
 // ---------- backup / restore ----------
 function doBackup() {
   const data = serialize();
-  data.meta = { chip: (META && META.chip) || "?", savedAt: new Date().toISOString() };
+  data.meta = { chip: (META && META.chip) || "?", version: (META && META.version) || "", savedAt: new Date().toISOString() };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -528,7 +517,9 @@ function restoreFrom(text) {
     }
   }
   const src = (p.meta && p.meta.chip) || "?";
-  let msg = "Restore this logic (saved from " + src + ") onto this " + META.chip + "?";
+  const srcVer = (p.meta && p.meta.version) ? " v" + p.meta.version : "";
+  let msg = "Restore this logic (saved from " + src + srcVer + ") onto this " +
+    META.chip + " v" + (META.version || "?") + "?";
   if (issues.length) msg += "\n\nNot supported here:\n- " + issues.slice(0, 12).join("\n- ") +
     (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (fix before Program)?";
   if (!confirm(msg)) return;
@@ -573,6 +564,7 @@ async function fetchJSON(url, tries) {
   return null;
 }
 async function finishInit() {
+  const ver = $("ver"); if (ver) ver.textContent = META.version ? "v" + META.version : "";
   renderLibrary();
   const p = await fetchJSON("/api/program", 3);
   if (p) loadProgram(p); else redraw();

@@ -17,6 +17,7 @@ body{
 #topbar{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--panel);
   border-bottom:1px solid var(--line);flex:0 0 auto}
 #topbar .brand{font-weight:700;letter-spacing:.3px}
+#topbar .ver{color:var(--accent);font-weight:600;font-size:12px;font-variant-numeric:tabular-nums}
 #topbar .sub{color:var(--mut)}
 #topbar .spacer{flex:1}
 #topbar .scan{color:var(--mut)}
@@ -65,7 +66,6 @@ body{
 .port.bool{fill:var(--bool)} .port.float{fill:var(--float)}
 .port.linked{stroke:var(--ink)}
 .port.snap{stroke:var(--good);stroke-width:3;r:9}
-.slot.more{fill:var(--mut);font-style:italic}
 #canvas.linking{cursor:crosshair}
 #canvas.linking.link-ok{cursor:copy}
 .link{fill:none;stroke:#6e7681;stroke-width:2}

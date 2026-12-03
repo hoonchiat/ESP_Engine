@@ -118,7 +118,8 @@ assets are embedded in flash.
 
 The window has a **library** (left), a **canvas** (centre), and a **property
 panel** (right, appears when something is selected). The toolbar across the top
-has the scan controls and the **Program / Clear / Backup / Restore** buttons.
+shows the firmware **version** next to the `ESP_Engine` name, and has the scan
+controls and the **Program / Clear / Backup / Restore** buttons.
 
 ### Add objects
 - **Drag** a type from the library onto the canvas, **or**
@@ -128,6 +129,10 @@ The library is grouped **Inputs · Control · Outputs · BACnet**. Which types
 appear depends on the board (e.g. `AnalogOutput` only on WROOM).
 
 ### Wire slots
+- A node shows only its **linkable** slots — `in` ports down the left, `out`
+  ports down the right. Config values can't be wired, so they don't appear on
+  the node; edit them in the property panel. This keeps even large objects
+  (e.g. `CurveFit`, which has 30 config points) compact on the sheet.
 - Drag from a **right-side (output) port** to a **left-side (input) port**.
 - You don't need to be precise: as you drag near a **compatible** input it
   **snaps** to the nearest one — the target port turns **green** and the cursor
@@ -183,14 +188,16 @@ link drops (a 4 s watchdog bounds any stall), so you can leave it open.
 
 ### Backup / Restore
 - **Backup** downloads the current sheet as `esp_engine_logic_<timestamp>.json`,
-  tagged with the chip it came from.
+  tagged in its `meta` with the **chip** and **firmware version** it came from.
 - **Restore** loads a `.json` file back into the editor. It's **checked against
   this board** first: every object type must exist on this chip and every pin
-  must be valid for it; any mismatches are listed and you confirm before it
-  loads. Restore is a structural change — review it, then press **Program**.
+  must be valid for it; any mismatches are listed, and the confirm prompt shows
+  the source chip/version vs. this board's, so you can see before loading.
+  Restore is a structural change — review it, then press **Program**.
 
 This makes logic portable (e.g. C6 ↔ S3) with a clear "will this run here?"
-report before you commit it.
+report before you commit it. Older backups without a version tag still restore
+normally.
 
 ---
 
