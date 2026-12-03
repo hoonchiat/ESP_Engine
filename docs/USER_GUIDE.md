@@ -199,18 +199,20 @@ Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
 | --- | --- | --- |
 | **AI** Analog Input | `AnalogInput.aiInst` | engine → BMS (read-only) |
 | **BI** Binary Input | `BinaryInput.biInst` | engine → BMS (read-only) |
-| **BO** Binary Output | `BinaryOutput.boInst` | engine → BMS (read-only status) |
-| **AO** Analog Output | `AnalogOutput.aoInst` (WROOM) | engine → BMS |
-| **AV** Analog Value | `BACnetAV` object | both — BMS can write it back |
-| **BV** Binary Value | `BACnetBV` object | both — BMS can write it back |
+| **BO** Binary Output | `BinaryOutput.boInst` | commandable (16-level priority) |
+| **AO** Analog Output | `AnalogOutput.aoInst` (WROOM) | commandable (16-level priority) |
+| **AV** Analog Value | `BACnetAV` object | commandable (16-level priority) |
+| **BV** Binary Value | `BACnetBV` object | commandable (16-level priority) |
 
 - The **`BACnetServer`** object sets the **device instance, UDP port** (default
   47808), and vendor id; these apply when you **Program**.
 - To publish an engine value, set the matching `*Inst` config slot on an
   input/output object (`-1` = don't publish).
-- **`BACnetAV` / `BACnetBV`** are two-way: link their `in` to publish an engine
-  value to the BMS, and read their `out` to receive a value the BMS **writes**
-  (good for setpoints and commands coming *from* the building controller).
+- **`BACnetAV` / `BACnetBV` / `BinaryOutput` / `AnalogOutput`** are **commandable**:
+  each has a 16-level BACnet priority array. Wire **`in1`/`in5`/`in16`** to command
+  priorities 1/5/16 from the engine (an unwired input relinquishes that level, so a
+  BMS write at e.g. priority 8 takes over). `out` is the arbitrated effective value
+  and `prio` shows which priority is driving it (0 = relinquished to `relinqDef`).
 
 Check status over serial with **`bacnet_status`** (running state, device id,
 ip:port, object count) or over HTTP at `GET /api/bacnet`. See
@@ -290,8 +292,9 @@ The **program JSON** shape (also what Backup saves):
   internally. Input is 12-bit (0–4095) at 12 dB attenuation.
 
 **Analog output (WROOM only)**
-- `AnalogOutput.pin` must be **25 or 26** (the two DAC channels). `in` is a
-  **0–255** DAC code.
+- `AnalogOutput.pin` must be **25 or 26** (the two DAC channels). The priority
+  inputs (`in1`/`in5`/`in16`) carry a **0–255** DAC code; the effective value is
+  applied to the DAC.
 
 **Flashing offsets** (for the flasher / manual `esptool`): bootloader at **0x0**
 on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at

@@ -116,7 +116,8 @@ static bool is_binary(uint16_t t)
 static bool is_multistate(uint16_t t)
 { return t == BACNET_OBJ_MULTISTATE_INPUT || t == BACNET_OBJ_MULTISTATE_OUTPUT || t == BACNET_OBJ_MULTISTATE_VALUE; }
 static bool is_commandable(uint16_t t)
-{ return t == BACNET_OBJ_ANALOG_OUTPUT || t == BACNET_OBJ_BINARY_OUTPUT || t == BACNET_OBJ_MULTISTATE_OUTPUT; }
+{ return t == BACNET_OBJ_ANALOG_OUTPUT || t == BACNET_OBJ_BINARY_OUTPUT || t == BACNET_OBJ_MULTISTATE_OUTPUT
+      || t == BACNET_OBJ_ANALOG_VALUE  || t == BACNET_OBJ_BINARY_VALUE; }
 /* Polarity is a property of Binary Input / Binary Output only — NOT Binary Value. */
 static bool has_polarity(uint16_t t)
 { return t == BACNET_OBJ_BINARY_INPUT || t == BACNET_OBJ_BINARY_OUTPUT; }

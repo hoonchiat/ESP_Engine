@@ -5,9 +5,10 @@
  * Pure C, host-testable. Holds 4 each of AI, AO, AV, BI, BO, BV, MSI, MSO, MSV
  * (36 application objects; the Device object is synthesised by bacnet_apdu from
  * the device-info struct + this store's object list). Present_Value is carried
- * as a float across classes; outputs (AO/BO/MSO) are commandable (16-level
- * priority array + Relinquish_Default), values (AV/BV/MSV) are plain-writable,
- * inputs (AI/BI/MSI) are read-only unless Out_Of_Service is set.
+ * as a float across classes; outputs (AO/BO/MSO) and the Analog/Binary Value
+ * objects (AV/BV) are commandable (16-level priority array + Relinquish_Default),
+ * MSV is plain-writable, and inputs (AI/BI/MSI) are read-only unless
+ * Out_Of_Service is set.
  *
  * Backing is an in-RAM simulated point store (default build): writes to outputs
  * and values are reflected on read, and inputs can be driven with
@@ -35,9 +36,18 @@ const bacnet_object_io_t *bacnet_objects_io(void);
  * unknown object. */
 void bacnet_objects_sim_set(uint16_t type, uint32_t instance, float value);
 
-/* Read the effective Present_Value (after priority resolution for outputs).
+/* Read the effective Present_Value (after priority resolution for commandables).
  * Returns false for an unknown object. */
 bool bacnet_objects_effective(uint16_t type, uint32_t instance, float *out);
+
+/* Command a commandable object's priority slot (prio 1..16); relinquish=true
+ * nulls the slot. Returns 0 ok, 1 out-of-range, 2 not-commandable/unknown. */
+int bacnet_objects_command(uint16_t type, uint32_t instance, uint8_t prio, float value, bool relinquish);
+
+/* Active priority: the lowest-numbered (highest) non-null slot (1..16) currently
+ * driving the effective value, or 0 when relinquished to the default. Writes
+ * *prio and returns false only for an unknown object. */
+bool bacnet_objects_active_priority(uint16_t type, uint32_t instance, int *prio);
 
 /* Output-change observer: invoked whenever an output object (AO/BO/MSO) is
  * commanded and its effective Present_Value is refreshed, so firmware can drive

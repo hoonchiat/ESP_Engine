@@ -221,6 +221,37 @@ void bacnet_pub_ao(int i, float v) { if (i >= 0 && i <= 1) bacnet_objects_sim_se
 bool bacnet_read_av(int i, float *v) { return (i >= 0 && i <= 7) && bacnet_objects_effective(BACNET_OBJ_ANALOG_VALUE, (uint32_t)i, v); }
 bool bacnet_read_bv(int i, float *v) { return (i >= 0 && i <= 7) && bacnet_objects_effective(BACNET_OBJ_BINARY_VALUE, (uint32_t)i, v); }
 
+// ---- commandable-point bridge (priority array) ----------------------------
+static bool pt_map(bac_pt_t pt, uint16_t *type, int inst) {
+    int maxinst;
+    switch (pt) {
+    case BAC_PT_AV: *type = BACNET_OBJ_ANALOG_VALUE;  maxinst = 7; break;
+    case BAC_PT_BV: *type = BACNET_OBJ_BINARY_VALUE;  maxinst = 7; break;
+    case BAC_PT_BO: *type = BACNET_OBJ_BINARY_OUTPUT; maxinst = 7; break;
+    case BAC_PT_AO: *type = BACNET_OBJ_ANALOG_OUTPUT; maxinst = 1; break;
+    default: return false;
+    }
+    return inst >= 0 && inst <= maxinst;
+}
+void bacnet_cmd(bac_pt_t pt, int inst, int prio, float value, bool relinquish) {
+    uint16_t t;
+    if (!pt_map(pt, &t, inst) || prio < 1 || prio > 16) return;
+    bacnet_objects_command(t, (uint32_t)inst, (uint8_t)prio, value, relinquish);
+}
+void bacnet_relinquish_default(bac_pt_t pt, int inst, float value) {
+    uint16_t t;
+    if (pt_map(pt, &t, inst)) bacnet_objects_sim_set(t, (uint32_t)inst, value);
+}
+bool bacnet_effective_pt(bac_pt_t pt, int inst, float *v) {
+    uint16_t t;
+    return pt_map(pt, &t, inst) && bacnet_objects_effective(t, (uint32_t)inst, v);
+}
+int bacnet_active_priority(bac_pt_t pt, int inst) {
+    uint16_t t; int p = 0;
+    if (pt_map(pt, &t, inst)) bacnet_objects_active_priority(t, (uint32_t)inst, &p);
+    return p;
+}
+
 bool bacnet_bridge_running(void) { return s_started; }
 
 void bacnet_bridge_status(char *ip, size_t iplen, uint16_t *port,

@@ -35,8 +35,8 @@ See the **[Object Guide](docs/OBJECT_GUIDE.md)** for every slot and default.
 | --- | --- |
 | **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095) |
 | **Control** | `Add2`, `Sub2`; `CEq`/`CLg`/`CLe`/`CLgE`/`CLeE` (compare → bool); `And2`/`Or2`/`Xor2`/`Not`; `PID`; `Multivibrator` (square-wave); `Ramp` (sawtooth/triangle); `RateLimiter` (slew) |
-| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (float → DAC, **WROOM only**) |
-| **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (two-way analog/binary values) |
+| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (float → DAC, **WROOM only**) — outputs are **commandable** (16-level BACnet priority array) |
+| **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
 
 All analog values are 32-bit float. The object library and pin dropdowns are
 **data-driven** from `/api/meta`, so they match whichever target you flashed:

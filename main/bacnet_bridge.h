@@ -38,6 +38,23 @@ void bacnet_pub_ao(int inst, float v);   // AO: inst 0-1 (two DAC channels)
 bool bacnet_read_av(int inst, float *v);
 bool bacnet_read_bv(int inst, float *v);
 
+// Commandable points the control engine can drive through the 16-level priority
+// array. AV/BV/BO take inst 0..7; AO takes inst 0..1 (two DAC channels).
+typedef enum { BAC_PT_AV = 0, BAC_PT_BV, BAC_PT_BO, BAC_PT_AO } bac_pt_t;
+
+// Command a priority slot (prio 1..16); relinquish=true nulls it. No-op on a bad
+// point/instance/priority.
+void bacnet_cmd(bac_pt_t pt, int inst, int prio, float value, bool relinquish);
+
+// Set the point's Relinquish_Default (the fallback when all slots are null).
+void bacnet_relinquish_default(bac_pt_t pt, int inst, float value);
+
+// Effective value after priority arbitration; false on a bad point/instance.
+bool bacnet_effective_pt(bac_pt_t pt, int inst, float *v);
+
+// Active priority (1..16) currently driving the point, or 0 if relinquished.
+int  bacnet_active_priority(bac_pt_t pt, int inst);
+
 bool bacnet_bridge_running(void);
 
 // Fill status for the UI/console. Any out pointer may be NULL.

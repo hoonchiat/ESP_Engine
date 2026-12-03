@@ -27,8 +27,12 @@ Output, plus the Device object** — readable/writable from standard BACnet clie
 tools (e.g. YABE, VTS). The points are bridged to the control engine: an
 `AnalogInput` object publishes to an AI, a `BinaryInput` to a BI, a
 `BinaryOutput` to a BO, an `AnalogOutput` (DAC, ESP32-WROOM only) to an AO; the
-`BACnetAV`/`BACnetBV` objects publish engine values to AV/BV and read back
-values a client writes.
+`BACnetAV`/`BACnetBV` objects drive AV/BV. The **Analog/Binary Output and
+Analog/Binary Value objects are all commandable** — each has a 16-level
+Priority_Array and a Relinquish_Default. The engine commands priorities 1, 5 and
+16 (the `in1`/`in5`/`in16` inputs of the corresponding wiresheet object) and a
+BACnet client may command the other levels; Present_Value is the arbitrated
+effective value.
 
 ## 2. BACnet Standardized Device Profile (Annex L)
 
@@ -93,20 +97,21 @@ Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
 | Device            | 1 | per `BACnetServer` | No | (none) |
 | Analog Input      | 8 | 0–7 | No | Present_Value¹, Out_Of_Service |
 | Analog Output     | 2 | 0–1 | No | Present_Value² (commandable), Out_Of_Service |
-| Analog Value      | 8 | 0–7 | No | Present_Value, Out_Of_Service |
+| Analog Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
 | Binary Input      | 8 | 0–7 | No | Present_Value¹, Out_Of_Service |
 | Binary Output     | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
-| Binary Value      | 8 | 0–7 | No | Present_Value, Out_Of_Service |
+| Binary Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
 
 **Analog Output is limited to 2 instances** to match the ESP32's two DAC
 channels (GPIO25/26); AO points exist on all targets but are engine-driven only
 where a DAC is present.
 
 ¹ Input Present_Value is writable only while `Out_Of_Service` is TRUE.
-² Output Present_Value is commandable: writes go to a 16-level priority array
-(a write of NULL relinquishes); the effective value is the highest non-NULL
-priority, else `Relinquish_Default`. `Priority_Array` / `Relinquish_Default`
-are readable.
+² Commandable Present_Value (Analog/Binary **Output** and Analog/Binary
+**Value**): writes go to a 16-level priority array (a write of NULL
+relinquishes); the effective value is the highest non-NULL priority, else
+`Relinquish_Default`. `Priority_Array` / `Relinquish_Default` are readable. The
+control engine commands priorities 1, 5 and 16; a client may command the rest.
 
 Present_Value datatype by class: REAL (analog), ENUMERATED/BinaryPV (binary,
 0/1). All objects report `Object_Name`, `Object_Type`, `Present_Value`,
@@ -151,9 +156,12 @@ Points are bound to the control engine (see the wiresheet):
 
 - **Analog Input n** ← `AnalogInput` object with `aiInst = n` (raw ADC value).
 - **Binary Input n** ← `BinaryInput` object with `biInst = n` (pin state).
-- **Binary Output n** ← `BinaryOutput` object with `boInst = n` (commanded state).
+- **Binary Output n** ← `BinaryOutput` object with `boInst = n`: the object
+  commands the point's priorities 1/5/16 from `in1`/`in5`/`in16` and drives the
+  GPIO from the effective value.
 - **Analog Output 0/1** ← `AnalogOutput` object with `aoInst = 0/1` (DAC value,
-  ESP32-WROOM only).
+  ESP32-WROOM only), commanded the same way.
 - **Analog/Binary Value n** ↔ `BACnetAV`/`BACnetBV` object with `inst = n`: the
-  engine publishes its `in` to the point and reads the point's Present_Value
-  (which a BACnet client may write) back onto its `out`.
+  object commands priorities 1/5/16 (`in1`/`in5`/`in16`); a BACnet client may
+  command other priorities. The arbitrated effective value and the active
+  priority appear on the object's `out` and `prio` slots.

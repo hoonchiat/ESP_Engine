@@ -52,6 +52,11 @@ static bool cls_input(uint16_t t)
 { return t == BACNET_OBJ_ANALOG_INPUT || t == BACNET_OBJ_BINARY_INPUT || t == BACNET_OBJ_MULTISTATE_INPUT; }
 static bool cls_value(uint16_t t)
 { return t == BACNET_OBJ_ANALOG_VALUE || t == BACNET_OBJ_BINARY_VALUE || t == BACNET_OBJ_MULTISTATE_VALUE; }
+/* Commandable = carries a 16-level priority array + Relinquish_Default. ESP_Engine
+ * makes the outputs AND the Analog/Binary Value objects commandable so the control
+ * engine can drive them at fixed priorities while a BMS writes at others. */
+static bool cls_commandable(uint16_t t)
+{ return cls_output(t) || t == BACNET_OBJ_ANALOG_VALUE || t == BACNET_OBJ_BINARY_VALUE; }
 
 /* Notify the firmware layer that an output's effective value was refreshed.
  * o->pv holds the resolved effective value for outputs (see effective()). */
@@ -92,7 +97,7 @@ static obj_t *find(uint16_t type, uint32_t inst)
 /* effective present value of an object */
 static float effective(const obj_t *o)
 {
-    if (cls_output(o->type)) {
+    if (cls_commandable(o->type)) {
         for (int s = 0; s < 16; ++s)
             if (!o->prio_null[s]) return o->prio_val[s];
         return o->relinquish_default;
@@ -172,7 +177,7 @@ static int io_set(uint16_t type, uint32_t inst, float value)
 {
     obj_t *o = find(type, inst);
     if (!o) return 2;
-    if (cls_output(type)) return 2;                 /* outputs go via set_priority */
+    if (cls_commandable(type)) return 2;            /* commandables go via set_priority */
     if (cls_input(type) && !o->out_of_service) return 2;   /* read-only unless overridden */
     if (check_range(type, o->num_states, value)) return 1;
     o->pv = value;
@@ -196,7 +201,7 @@ static int io_set_oos(uint16_t type, uint32_t inst, bool oos)
 static bool io_get_priority(uint16_t type, uint32_t inst, uint8_t slot, float *val)
 {
     obj_t *o = find(type, inst);
-    if (!o || !cls_output(type) || slot < 1 || slot > 16) return false;
+    if (!o || !cls_commandable(type) || slot < 1 || slot > 16) return false;
     if (o->prio_null[slot - 1]) return false;
     *val = o->prio_val[slot - 1];
     return true;
@@ -205,7 +210,7 @@ static bool io_get_priority(uint16_t type, uint32_t inst, uint8_t slot, float *v
 static bool io_get_relinquish_default(uint16_t type, uint32_t inst, float *val)
 {
     obj_t *o = find(type, inst);
-    if (!o || !cls_output(type)) return false;
+    if (!o || !cls_commandable(type)) return false;
     *val = o->relinquish_default;
     return true;
 }
@@ -213,7 +218,7 @@ static bool io_get_relinquish_default(uint16_t type, uint32_t inst, float *val)
 static int io_set_priority(uint16_t type, uint32_t inst, float val, uint8_t prio, bool relinquish)
 {
     obj_t *o = find(type, inst);
-    if (!o || !cls_output(type)) return 2;
+    if (!o || !cls_commandable(type)) return 2;
     if (prio < 1 || prio > 16) return 1;
     if (relinquish) {
         o->prio_null[prio - 1] = true;
@@ -243,8 +248,8 @@ void bacnet_objects_sim_set(uint16_t type, uint32_t inst, float value)
 {
     obj_t *o = find(type, inst);
     if (!o) return;
-    if (cls_output(type)) { o->relinquish_default = value; o->pv = effective(o); notify_output(o); }
-    else                  { o->pv = value; }
+    if (cls_commandable(type)) { o->relinquish_default = value; o->pv = effective(o); notify_output(o); }
+    else                       { o->pv = value; }
     o->valid = true;
 }
 
@@ -253,5 +258,21 @@ bool bacnet_objects_effective(uint16_t type, uint32_t inst, float *out)
     obj_t *o = find(type, inst);
     if (!o) return false;
     if (out) *out = effective(o);
+    return true;
+}
+
+int bacnet_objects_command(uint16_t type, uint32_t inst, uint8_t prio, float value, bool relinquish)
+{
+    return io_set_priority(type, inst, value, prio, relinquish);
+}
+
+bool bacnet_objects_active_priority(uint16_t type, uint32_t inst, int *prio)
+{
+    obj_t *o = find(type, inst);
+    if (!o) return false;
+    int p = 0;
+    if (cls_commandable(type))
+        for (int s = 0; s < 16; ++s) if (!o->prio_null[s]) { p = s + 1; break; }
+    if (prio) *prio = p;      /* 1..16 driving slot, or 0 = relinquished to default */
     return true;
 }
