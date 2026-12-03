@@ -10,14 +10,23 @@
   <header id="topbar">
     <span class="brand">ESP_Engine</span>
     <span class="ver" id="ver"></span>
-    <span class="sub">wiresheet</span>
+    <div id="viewSwitch" class="seg-group" role="tablist">
+      <button class="seg" data-v="wiresheet">Wiresheet</button>
+      <button class="seg" data-v="dashboard">Dashboard</button>
+    </div>
     <span class="spacer"></span>
-    <label class="scan">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
-    <span id="scanActual" class="scanact" title="actual time to run one scan cycle"></span>
-    <button id="btnProgram" class="primary" disabled>Program</button>
-    <button id="btnClear">Clear</button>
-    <button id="btnBackup" title="Download the wiresheet logic as a .json file">Backup</button>
-    <button id="btnRestore" title="Load logic from a .json file (checked against this ESP)">Restore</button>
+
+    <label class="scan" data-only="wiresheet">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
+    <span id="scanActual" class="scanact" data-only="wiresheet" title="actual time to run one scan cycle"></span>
+    <button id="btnProgram" class="primary" data-only="wiresheet" disabled>Program</button>
+    <button id="btnClear" data-only="wiresheet">Clear</button>
+
+    <button id="btnDesign" data-only="dashboard" title="Toggle dashboard design mode">Design</button>
+    <button id="btnTheme" data-only="dashboard" title="Toggle dashboard light/dark">&#9681;</button>
+    <button id="btnDashSave" class="primary" data-only="dashboard" disabled>Save</button>
+
+    <button id="btnBackup" title="Download wiresheet + dashboard as a .json file">Backup</button>
+    <button id="btnRestore" title="Load a .json file (checked against this ESP)">Restore</button>
     <input id="restoreFile" type="file" accept=".json,application/json" hidden>
     <span id="status" class="status"></span>
   </header>
@@ -44,6 +53,16 @@
     <aside id="props" class="hidden" aria-label="Properties"></aside>
   </div>
 
+  <div id="dashStage" class="hidden" data-theme="dark">
+    <aside id="dashPalette" class="hidden" aria-label="Widget palette"></aside>
+    <main id="dashScroll">
+      <div id="dashGrid"></div>
+      <div id="dashEmpty" class="dash-empty hidden"></div>
+    </main>
+    <aside id="dashProps" class="hidden" aria-label="Widget properties"></aside>
+  </div>
+
 <script src="/app.js"></script>
+<script src="/dashboard.js"></script>
 </body>
 </html>

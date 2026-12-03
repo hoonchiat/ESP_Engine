@@ -17,9 +17,10 @@ static const char *TAG = "web";
 static httpd_handle_t s_server = NULL;
 
 // Embedded UI assets (EMBED_TXTFILES in main/CMakeLists.txt).
-extern const char index_html_start[] asm("_binary_index_html_start");
-extern const char app_js_start[]     asm("_binary_app_js_start");
-extern const char style_css_start[]  asm("_binary_style_css_start");
+extern const char index_html_start[]   asm("_binary_index_html_start");
+extern const char app_js_start[]        asm("_binary_app_js_start");
+extern const char dashboard_js_start[]  asm("_binary_dashboard_js_start");
+extern const char style_css_start[]     asm("_binary_style_css_start");
 
 // Escape a string into a JSON-safe buffer (handles " and \ and control chars).
 static void json_escape(const char *in, char *out, size_t out_len)
@@ -51,6 +52,11 @@ static esp_err_t app_js_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/javascript");
     return httpd_resp_send(req, app_js_start, HTTPD_RESP_USE_STRLEN);
+}
+static esp_err_t dashboard_js_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/javascript");
+    return httpd_resp_send(req, dashboard_js_start, HTTPD_RESP_USE_STRLEN);
 }
 static esp_err_t style_css_handler(httpd_req_t *req)
 {
@@ -120,12 +126,15 @@ esp_err_t web_server_start(void)
         .uri = "/api/status", .method = HTTP_GET, .handler = status_handler };
     static const httpd_uri_t appjs = {
         .uri = "/app.js", .method = HTTP_GET, .handler = app_js_handler };
+    static const httpd_uri_t dashjs = {
+        .uri = "/dashboard.js", .method = HTTP_GET, .handler = dashboard_js_handler };
     static const httpd_uri_t css = {
         .uri = "/style.css", .method = HTTP_GET, .handler = style_css_handler };
 
     httpd_register_uri_handler(s_server, &root);
     httpd_register_uri_handler(s_server, &status);
     httpd_register_uri_handler(s_server, &appjs);
+    httpd_register_uri_handler(s_server, &dashjs);
     httpd_register_uri_handler(s_server, &css);
     web_api_register(s_server);
 

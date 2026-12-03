@@ -18,6 +18,9 @@ let clipboard = null;           // {nodes:[...], links:[...]}
 let statusTimer = 0;
 let dirty = false;              // unsaved structural changes -> Program enabled
 let programmed = new Set();     // node ids that exist in the RUNNING engine (safe to live-edit)
+let currentView = "wiresheet";  // "wiresheet" | "dashboard"
+const liveSubs = new Set();     // dashboard callbacks fed each /ws live frame
+const readySubs = new Set();    // callbacks fired once META is loaded
 
 // ---------- meta helpers ----------
 const typeDef = (name) => META.types.find(t => t.name === name);
@@ -164,6 +167,8 @@ function applyLive(list) {
     const type = slotDef(n.type, it.slot).type;
     el.textContent = el.dataset.name + "=" + fmt(it.v, type);
   }
+  // fan the same frame out to the dashboard (dashboard.js), if any
+  for (const cb of liveSubs) { try { cb(list); } catch (e) {} }
 }
 
 // ---------- library ----------
@@ -497,6 +502,7 @@ $("scanMs").addEventListener("change", () => {
 // ---------- backup / restore ----------
 function doBackup() {
   const data = serialize();
+  if (window.DASH && window.DASH.serialize) data.dashboard = window.DASH.serialize();
   data.meta = { chip: (META && META.chip) || "?", version: (META && META.version) || "", savedAt: new Date().toISOString() };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -524,6 +530,7 @@ function restoreFrom(text) {
     (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (fix before Program)?";
   if (!confirm(msg)) return;
   loadProgram(p, true);
+  if (p.dashboard && window.DASH && window.DASH.load) window.DASH.load(p.dashboard);
   setStatus(issues.length ? ("restored, " + issues.length + " issue(s)") : "restored ✓", issues.length ? "err" : "ok", 5000);
 }
 $("btnBackup").addEventListener("click", doBackup);
@@ -556,6 +563,48 @@ function loadProgram(p, markDirty) {
   sel.clear(); setDirty(!!markDirty); renderProps(); redraw();
 }
 
+// ---------- view switch (wiresheet <-> dashboard) ----------
+function setView(v) {
+  if (v !== "wiresheet" && v !== "dashboard") return;
+  currentView = v;
+  const app = $("app"), dash = $("dashStage");
+  if (app)  app.classList.toggle("hidden",  v !== "wiresheet");
+  if (dash) dash.classList.toggle("hidden", v !== "dashboard");
+  document.querySelectorAll("[data-only]").forEach(e =>
+    e.classList.toggle("hidden", e.dataset.only !== v));
+  document.querySelectorAll("#viewSwitch .seg").forEach(b =>
+    b.classList.toggle("on", b.dataset.v === v));
+  try { localStorage.setItem("eng_view", v); } catch (e) {}
+  if (v === "dashboard" && window.DASH) window.DASH.activate();
+  if (v === "wiresheet") redraw();
+}
+function initViewSwitch() {
+  document.querySelectorAll("#viewSwitch .seg").forEach(b =>
+    b.addEventListener("click", () => setView(b.dataset.v)));
+  let last = "wiresheet";
+  try { last = localStorage.getItem("eng_view") || "wiresheet"; } catch (e) {}
+  setView(last);
+}
+
+// ---------- bridge consumed by the dashboard (dashboard.js) ----------
+window.ENG = {
+  meta:        () => META,
+  ready:       () => !!META,
+  types:       () => (META ? META.types : []),
+  typeDef:     (t) => (META ? META.types.find(x => x.name === t) : null),
+  slotDef:     (t, s) => { const td = META && META.types.find(x => x.name === t);
+                           return td ? td.slots.find(x => x.name === s) : null; },
+  nodes:       () => nodes.map(n => ({ id: n.id, name: n.name, type: n.type })),
+  nodeById:    (id) => nodeById(id),
+  isProgrammed:(id) => programmed.has(id),
+  slotWrite:   (id, slot, value) => liveSet(id, slot, value),
+  onLive:      (cb) => liveSubs.add(cb),
+  offLive:     (cb) => liveSubs.delete(cb),
+  onReady:     (cb) => { if (META) { try { cb(); } catch (e) {} } else readySubs.add(cb); },
+  setView:     (v) => setView(v),
+  getView:     () => currentView,
+};
+
 async function fetchJSON(url, tries) {
   for (let i = 0; i < tries; i++) {
     try { const r = await fetch(url); if (r.ok) return await r.json(); } catch (e) {}
@@ -569,6 +618,9 @@ async function finishInit() {
   const p = await fetchJSON("/api/program", 3);
   if (p) loadProgram(p); else redraw();
   openLive();
+  for (const cb of readySubs) { try { cb(); } catch (e) {} }
+  readySubs.clear();
+  initViewSwitch();
 }
 async function init() {
   // Meta drives the whole UI; a transient failure (e.g. a fetch that races a

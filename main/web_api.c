@@ -12,6 +12,7 @@
 #include "engine.h"
 #include "objects.h"
 #include "bacnet_bridge.h"
+#include "dash_store.h"
 
 static const char *TAG = "web_api";
 #define MAX_BODY 65536   // a full 128-obj / 300-link program JSON is ~45 KB
@@ -130,6 +131,48 @@ static esp_err_t bacnet_get(httpd_req_t *req) {
     esp_err_t e = httpd_resp_sendstr(req, s ? s : "{}");
     free(s);
     return e;
+}
+
+// GET /api/dashboard -> stored dashboard layout blob (opaque to the firmware)
+static esp_err_t dashboard_get(httpd_req_t *req) {
+    httpd_resp_set_type(req, "application/json");
+    cors(req);
+    char *blob = NULL; size_t len = 0;
+    if (dash_load(&blob, &len) == ESP_OK && blob) {
+        esp_err_t e = httpd_resp_sendstr(req, blob);
+        free(blob);
+        return e;
+    }
+    return httpd_resp_sendstr(req, "{\"widgets\":[]}");
+}
+
+// POST /api/dashboard -> persist the dashboard layout blob
+static esp_err_t dashboard_post(httpd_req_t *req) {
+    httpd_resp_set_type(req, "application/json");
+    cors(req);
+    int total = req->content_len;
+    if (total <= 0 || total > MAX_BODY) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body size\"}");
+    }
+    char *buf = malloc(total + 1);
+    if (!buf) {
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
+    }
+    int got = 0;
+    while (got < total) {
+        int r = httpd_req_recv(req, buf + got, total - got);
+        if (r <= 0) { free(buf); httpd_resp_set_status(req, "400 Bad Request");
+                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"receive failed\"}"); }
+        got += r;
+    }
+    buf[total] = '\0';
+    esp_err_t e = dash_save(buf, total);
+    free(buf);
+    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_set_status(req, "500 Internal Server Error");
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"save failed\"}");
 }
 
 // POST /api/slot {id, slot, value} -> live-edit one slot (no reprogram)
@@ -256,12 +299,16 @@ void web_api_register(httpd_handle_t server) {
     static const httpd_uri_t ppost = { .uri = "/api/program", .method = HTTP_POST, .handler = program_post };
     static const httpd_uri_t bac   = { .uri = "/api/bacnet",  .method = HTTP_GET,  .handler = bacnet_get };
     static const httpd_uri_t slot  = { .uri = "/api/slot",    .method = HTTP_POST, .handler = slot_post };
+    static const httpd_uri_t dget  = { .uri = "/api/dashboard", .method = HTTP_GET,  .handler = dashboard_get };
+    static const httpd_uri_t dpost = { .uri = "/api/dashboard", .method = HTTP_POST, .handler = dashboard_post };
     static const httpd_uri_t ws    = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true };
     httpd_register_uri_handler(server, &meta);
     httpd_register_uri_handler(server, &pget);
     httpd_register_uri_handler(server, &ppost);
     httpd_register_uri_handler(server, &bac);
     httpd_register_uri_handler(server, &slot);
+    httpd_register_uri_handler(server, &dget);
+    httpd_register_uri_handler(server, &dpost);
     httpd_register_uri_handler(server, &ws);
     xTaskCreate(ws_push_task, "ws_push", 4096, NULL, 4, NULL);
     ESP_LOGI(TAG, "control-engine API + /ws registered");

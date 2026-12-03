@@ -5,7 +5,8 @@ from a browser **wiresheet**. You drag function-block *objects* onto a sheet,
 wire their slots together, press **Program**, and the device runs that logic on a
 fixed scan — standalone, straight from flash, with no PC or browser attached
 afterward. It also exposes its points over **BACnet/IP** so a building-management
-system can read and command them.
+system can read and command them, and a built-in **dashboard** gives operators a
+configurable screen to watch and control those points from any phone, tablet or PC.
 
 This guide covers installing, setting up, and operating the device. For the
 details of every function block, see the companion **[Object Guide](OBJECT_GUIDE.md)**.
@@ -29,7 +30,7 @@ and pin dropdowns automatically match whichever board you flashed.
   object appears **only** in the WROOM build.
 - On many **YD-ESP32-S3** boards the onboard WS2812 data line is wired through an
   **open solder jumper labelled "RGB"** — you must bridge that pad for the LED to
-  light. See [§10 Board-specific notes](#10-board-specific-notes).
+  light. See [§11 Board-specific notes](#11-board-specific-notes).
 
 ---
 
@@ -201,7 +202,82 @@ normally.
 
 ---
 
-## 6. How the engine runs
+## 6. The dashboard
+
+The wiresheet is the *engineering* view. The **dashboard** is the *operating*
+view — a configurable screen that shows and controls your point values without
+exposing the logic behind them. Switch between the two with the **Wiresheet |
+Dashboard** toggle at the top left; the choice is remembered per browser.
+
+A dashboard is built from **widgets**, each **bound to one object's slot** and
+driven live from the same device. One dashboard is stored **on the device**, so
+every phone, tablet and PC that opens the controller sees the same screen.
+
+### Design vs. run
+
+The dashboard toolbar has **Design**, a **theme** toggle (dark/light), and
+**Save**.
+
+- **Design** turns on a **widget palette** (left) and a **properties panel**
+  (right). Click a palette item to add that widget; click a widget to select and
+  configure it; **drag** one card onto another to reorder; **✕** removes it.
+- Leave Design for **run mode** — widgets are live and interactive, with no
+  editing.
+
+### Bind a widget
+
+Select a widget in Design mode and set, in the properties panel:
+- **Title** — the card's label.
+- **Bind to object . slot** — two dropdowns: pick the **object**, then one of its
+  **slots**. The slot list is filtered to the widget's value type (a slider or
+  gauge lists `float` slots; a toggle lists `bool` slots).
+- **Width** (1–12 columns) and **Height** (px), plus **type-specific options**
+  (gauge style and thresholds, slider min/max/step, chart series, dropdown
+  choices, label font, …).
+
+A widget bound to a **config** or **in** slot can **change** it; a widget bound to
+an **out** slot is **display-only** (outputs are computed by the engine).
+
+### The widgets
+
+| Widget | Shows / does |
+| --- | --- |
+| **Text Label** | Static text — font size, weight, colour, italic, alignment. |
+| **Slider** | An analog value with a filled track; drag to **write** it (min/max/step). |
+| **Gauge** | An analog value as a **radial** arc, **half**-circle, or linear **bar**, with units and warn/bad threshold colours. |
+| **Chart** | A live trend of up to **4** slots. The trace is buffered **in the browser** (no device historian), so history resets on reload. |
+| **Toggle** | A boolean as an iOS-style **switch**, an **LED**, or a **button**; tap to **write**. |
+| **Editable Value** | A numeric (or bool) readout; **click to edit** and write a new value. |
+| **Dropdown** | Writes a slot from a fixed set — your own **value → label** choices, **True/False**, or **GPIO pins** (auto-filled with the valid pins for your chip when bound to a `pin` slot). |
+
+### Live, writes and persistence
+
+- **Live:** values stream over the same `/ws` as the wiresheet overlay. Widgets
+  bound to **in/out** slots update continuously. A widget bound to a **config**
+  slot (min, max, mode, pin, step) shows its current value when the dashboard
+  opens and whenever you change it here.
+- **Writes** go straight to the running engine (`POST /api/slot`) — exactly like a
+  live slot edit on the wiresheet, effective on the next scan.
+- **Save** writes the whole layout to **NVS** (`POST /api/dashboard`); it survives
+  reboot and is shared by every client. Like **Program**, the **Save** button
+  greys out when the stored dashboard matches what's on screen.
+
+### Responsive
+
+The layout is a 12-column grid: it keeps your design on desktop and tablet, and
+**stacks every widget full-width on phones**. One dashboard works on all screen
+sizes — no separate mobile layout to maintain.
+
+### Backup / Restore
+
+**Backup** now saves the dashboard alongside the wiresheet in the same `.json`
+file, and **Restore** brings both back — press **Program** to apply the wiresheet
+and **Save** to persist the dashboard. Older backups with no dashboard section
+restore normally and leave the current dashboard untouched.
+
+---
+
+## 7. How the engine runs
 
 - A FreeRTOS **scan task** runs **every object once per cycle** (default 50 ms)
   in the order **inputs → control → outputs**.
@@ -214,7 +290,7 @@ normally.
 
 ---
 
-## 7. BACnet/IP
+## 8. BACnet/IP
 
 ESP_Engine includes a **BACnet/IP server** (ported pure-C stack) running on the
 same Wi-Fi station. It is **off until you add a `BACnetServer` object** and press
@@ -247,7 +323,7 @@ ip:port, object count) or over HTTP at `GET /api/bacnet`. See
 
 ---
 
-## 8. Serial console reference
+## 9. Serial console reference
 
 Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 
@@ -272,7 +348,7 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 
 ---
 
-## 9. HTTP / WebSocket API
+## 10. HTTP / WebSocket API
 
 The wiresheet is built entirely on these endpoints; you can drive the device from
 your own tools the same way. All JSON responses send `Access-Control-Allow-Origin: *`.
@@ -283,6 +359,8 @@ your own tools the same way. All JSON responses send `Access-Control-Allow-Origi
 | `GET /api/program` | Current program as JSON (objects, links, scan) |
 | `POST /api/program` | Validate → persist → hot-swap a program (body ≤ 32 KB) |
 | `POST /api/slot` | Live-edit one slot `{id, slot, value}` without reprogramming |
+| `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
+| `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |
 | `GET /api/bacnet` | BACnet server status (running, ip, port, instance, objects) |
 | `GET /ws` | WebSocket stream of live slot values (~4 Hz) |
 
@@ -305,7 +383,7 @@ The **program JSON** shape (also what Backup saves):
 
 ---
 
-## 10. Board-specific notes
+## 11. Board-specific notes
 
 **Onboard RGB LED (`RgbLed` default pin)**
 - **C6:** GPIO8. **S3:** GPIO48. **WROOM:** none — set `RgbLed.pin` to whatever
@@ -330,13 +408,13 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Likely cause / fix |
 | --- | --- |
 | Device never gets an IP | Wrong band/security — run `wifi_scan` and confirm the SSID is 2.4 GHz and the auth mode you expect. If the SSID is visible but auth keeps failing, check the **router isn't MAC-filtering** the board. |
 | `wifi_status` shows connected but page won't load | You're on a different subnet/VLAN than the device, or a client-isolation ("AP isolation") setting is blocking peer traffic. |
-| Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §10). Confirm `RgbLed.pin` = 48. |
+| Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` missing from the library | Expected on C6/S3 — only the WROOM has a DAC. |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | Program rejected | The status line / `POST /api/program` error names the reason (bad pin for this chip, duplicate name, too many objects/links, duplicate BACnet instance). |

@@ -1,0 +1,545 @@
+// dashboard.js - ESP_Engine operator dashboard (modern IoT control panel).
+// A second browser view over the same device: widgets bind to wiresheet object
+// slots, read live over /ws (via window.ENG), and write via /api/slot. The layout
+// persists on the device (/api/dashboard). Dependency-free: inline SVG + CSS only.
+"use strict";
+(function () {
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const $ = (id) => document.getElementById(id);
+  const mk = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; };
+  const sv = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const num = (v, d) => { const n = Number(v); return isFinite(n) ? n : (d || 0); };
+  const fmt = (v, dp) => { const n = Number(v); if (!isFinite(n)) return "0"; const f = dp == null ? 2 : dp; const m = Math.pow(10, f); return (Math.round(n * m) / m).toString(); };
+
+  // ---------- state ----------
+  let model = { theme: "dark", widgets: [] };
+  let loaded = false, design = false, selId = null, dirty = false, nextId = 1;
+  const liveCache = {};                 // "obj/slot" -> latest value
+  const grid = () => $("dashGrid");
+
+  const key = (b) => b ? (b.obj + "/" + b.slot) : "";
+  const nodeType = (id) => { const n = ENG.nodeById(id); return n ? n.type : null; };
+  const slotType = (id, slot) => { const t = nodeType(id); const sd = t && ENG.slotDef(t, slot); return sd ? sd.type : null; };
+  const slotDir  = (id, slot) => { const t = nodeType(id); const sd = t && ENG.slotDef(t, slot); return sd ? sd.dir : null; };
+  const canWrite = (b) => b && slotDir(b.obj, b.slot) !== "out";
+  const liveVal  = (b) => (b && liveCache[key(b)] !== undefined) ? liveCache[key(b)] : undefined;
+
+  // ---------- tiny inline-SVG icon set ----------
+  function icon(type, cls) {
+    const p = {
+      label:    "M4 5h12M10 5v10",
+      slider:   "M3 10h14M10 10m-3 0a3 3 0 106 0 3 3 0 10-6 0",
+      gauge:    "M4 15a7 7 0 1112 0M10 15l4-4",
+      chart:    "M3 15l4-5 3 3 4-7 3 4",
+      toggle:   "M6 7h8a3 3 0 010 6H6a3 3 0 010-6zm8 3m-2 0a2 2 0 104 0 2 2 0 10-4 0",
+      editlabel:"M4 13l9-9 3 3-9 9H4zM4 16h12",
+      dropdown: "M5 8l5 5 5-5",
+    }[type] || "M4 10h12";
+    const s = sv("svg", { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    if (cls) s.setAttribute("class", cls);
+    sv("path", { d: p }, s);
+    return s;
+  }
+
+  // ====================================================================
+  // widget type registry
+  // Each type: { label, accept(["float"]/["bool"]/null), multi, defaults(),
+  //   make(body, w) -> fn update(v) | null, config(panel, w, refresh) }
+  // ====================================================================
+  const TYPES = {};
+
+  // ---- Text Label (static, no binding) ----
+  TYPES.label = {
+    label: "Text Label", accept: null,
+    defaults: () => ({ title: "", span: 3, style: { text: "Label", size: 22, color: "", weight: "700", italic: false, align: "left" } }),
+    make(body, w) {
+      const d = mk("div", "", body); const s = w.style;
+      d.textContent = s.text || "Label";
+      d.style.fontSize = (s.size || 22) + "px";
+      d.style.fontWeight = s.weight || "700";
+      d.style.fontStyle = s.italic ? "italic" : "normal";
+      d.style.textAlign = s.align || "left";
+      if (s.color) d.style.color = s.color;
+      return null;
+    },
+    config(p, w, refresh) {
+      const s = w.style;
+      addField(p, "text", "Text", () => { const t = mk("textarea", "", p); t.rows = 2; t.value = s.text || ""; t.oninput = () => { s.text = t.value; refresh(); }; return t; });
+      numField(p, "Font size (px)", s.size, 8, 120, v => { s.size = v; refresh(); });
+      const r = mk("div", "row", p);
+      selField(r, "Weight", ["400", "600", "700"], s.weight, v => { s.weight = v; refresh(); });
+      selField(r, "Align", ["left", "center", "right"], s.align, v => { s.align = v; refresh(); });
+      colorField(p, "Color", s.color, v => { s.color = v; refresh(); });
+      chkField(p, "Italic", s.italic, v => { s.italic = v; refresh(); });
+    }
+  };
+
+  // ---- Slider (analog, writable) ----
+  TYPES.slider = {
+    label: "Slider", accept: ["float"],
+    defaults: () => ({ title: "Slider", span: 4, bind: null, cfg: { min: 0, max: 100, step: 1 } }),
+    make(body, w) {
+      const c = w.cfg, wr = canWrite(w.bind);
+      const val = mk("div", "", body); val.innerHTML = `<span class="dw-val">0</span>`;
+      const valEl = val.querySelector(".dw-val");
+      const s = mk("input", "dw-slider", body); s.type = "range";
+      s.min = c.min; s.max = c.max; s.step = c.step || "any"; s.disabled = !wr || !w.bind;
+      let dragging = false;
+      const paint = (v) => {
+        const f = clamp((v - c.min) / ((c.max - c.min) || 1), 0, 1);
+        s.style.setProperty("--pct", (f * 100).toFixed(1) + "%");
+        valEl.textContent = fmt(v);
+      };
+      s.oninput = () => { dragging = true; paint(num(s.value)); };
+      s.onchange = () => { dragging = false; if (w.bind && wr) ENG.slotWrite(w.bind.obj, w.bind.slot, num(s.value)); };
+      paint(num(s.value) || c.min);
+      return (v) => { if (dragging) return; s.value = v; paint(num(v)); };
+    },
+    config(p, w, refresh) {
+      const c = w.cfg; const r = mk("div", "row", p);
+      numField(r, "Min", c.min, null, null, v => { c.min = v; refresh(); });
+      numField(r, "Max", c.max, null, null, v => { c.max = v; refresh(); });
+      numField(p, "Step", c.step, 0, null, v => { c.step = v; refresh(); });
+    }
+  };
+
+  // ---- Gauge (analog, display) ----
+  TYPES.gauge = {
+    label: "Gauge", accept: ["float"],
+    defaults: () => ({ title: "Gauge", span: 3, h: 160, bind: null, cfg: { min: 0, max: 100, unit: "", style: "radial", t1: 60, t2: 85 } }),
+    make(body, w) {
+      const c = w.cfg;
+      const svg = sv("svg", { class: "dw-gauge", viewBox: "0 0 200 140", width: "100%", preserveAspectRatio: "xMidYMid meet" }, body);
+      const col = (f) => { const v = c.min + f * (c.max - c.min); return v >= c.t2 ? "var(--d-bad)" : v >= c.t1 ? "var(--d-warn)" : "var(--d-good)"; };
+      const polar = (cx, cy, r, deg) => { const a = (deg - 90) * Math.PI / 180; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; };
+      const arc = (cx, cy, r, a0, a1) => { const [x0, y0] = polar(cx, cy, r, a0), [x1, y1] = polar(cx, cy, r, a1); const lg = (a1 - a0) > 180 ? 1 : 0; return `M ${x0} ${y0} A ${r} ${r} 0 ${lg} 1 ${x1} ${y1}`; };
+      const draw = (v) => {
+        svg.textContent = "";
+        const f = clamp((v - c.min) / ((c.max - c.min) || 1), 0, 1);
+        if (c.style === "linear") {
+          sv("rect", { x: 20, y: 60, width: 160, height: 18, rx: 9, fill: "var(--d-card2)" }, svg);
+          sv("rect", { x: 20, y: 60, width: Math.max(0.1, 160 * f), height: 18, rx: 9, fill: col(f) }, svg);
+        } else {
+          const a0 = c.style === "half" ? 180 : 135, sweep = c.style === "half" ? 180 : 270;
+          sv("path", { d: arc(100, 100, 70, a0, a0 + sweep), fill: "none", stroke: "var(--d-card2)", "stroke-width": 14, "stroke-linecap": "round" }, svg);
+          sv("path", { d: arc(100, 100, 70, a0, a0 + sweep * f), fill: "none", stroke: col(f), "stroke-width": 14, "stroke-linecap": "round" }, svg);
+        }
+        const t = sv("text", { class: "v", x: 100, y: c.style === "linear" ? 45 : 100, "text-anchor": "middle", "font-size": 30, "font-weight": 700 }, svg);
+        t.textContent = fmt(v);
+        if (c.unit) { const u = sv("text", { class: "u", x: 100, y: c.style === "linear" ? 45 : 122, "text-anchor": "middle", "font-size": 13 }, svg); u.textContent = c.unit; }
+      };
+      draw(num(liveVal(w.bind)) || c.min);
+      return (v) => draw(num(v));
+    },
+    config(p, w, refresh) {
+      const c = w.cfg; const r = mk("div", "row", p);
+      numField(r, "Min", c.min, null, null, v => { c.min = v; refresh(); });
+      numField(r, "Max", c.max, null, null, v => { c.max = v; refresh(); });
+      textField(p, "Unit", c.unit, v => { c.unit = v; refresh(); });
+      selField(p, "Style", ["radial", "half", "linear"], c.style, v => { c.style = v; refresh(); });
+      const r2 = mk("div", "row", p);
+      numField(r2, "Warn ≥", c.t1, null, null, v => { c.t1 = v; refresh(); });
+      numField(r2, "Bad ≥", c.t2, null, null, v => { c.t2 = v; refresh(); });
+    }
+  };
+
+  // ---- Chart (up to 4 series, live browser ring buffer) ----
+  const CH_COLORS = ["#4ea1ff", "#36d67a", "#ffc24b", "#ff5d6c"];
+  TYPES.chart = {
+    label: "Chart", accept: ["float"], multi: true,
+    defaults: () => ({ title: "Chart", span: 6, h: 210, series: [], cfg: { window: 120, ymin: null, ymax: null } }),
+    make(body, w) {
+      const c = w.cfg;
+      if (!w._buf) w._buf = [];
+      const svg = sv("svg", { class: "dw-chart", viewBox: "0 0 300 150", width: "100%", preserveAspectRatio: "none", style: "min-height:120px" }, body);
+      const leg = mk("div", "dw-legend", body);
+      (w.series || []).forEach((s, i) => { const sp = mk("span", "", leg); sp.innerHTML = `<i style="background:${CH_COLORS[i]}"></i>`; sp.appendChild(document.createTextNode(seriesLabel(s))); });
+      const redraw = () => {
+        svg.textContent = "";
+        const series = w.series || [];
+        let lo = c.ymin, hi = c.ymax;
+        if (lo == null || hi == null) {
+          let mn = Infinity, mx = -Infinity;
+          for (const buf of w._buf) for (const v of buf) { if (v < mn) mn = v; if (v > mx) mx = v; }
+          if (!isFinite(mn)) { mn = 0; mx = 1; }
+          if (mn === mx) { mn -= 1; mx += 1; }
+          if (lo == null) lo = mn; if (hi == null) hi = mx;
+        }
+        const W = 300, H = 150, pad = 6;
+        for (let g = 0; g <= 2; g++) { const y = pad + (H - 2 * pad) * g / 2; sv("line", { x1: 0, y1: y, x2: W, y2: y, stroke: "var(--d-line)", "stroke-width": 0.6 }, svg); }
+        series.forEach((s, i) => {
+          const buf = w._buf[i] || []; if (buf.length < 2) return;
+          const n = c.window || 120;
+          const pts = buf.map((v, j) => { const x = W * (j / (n - 1)); const f = clamp((v - lo) / ((hi - lo) || 1), 0, 1); return x.toFixed(1) + "," + (pad + (H - 2 * pad) * (1 - f)).toFixed(1); }).join(" ");
+          sv("polyline", { points: pts, fill: "none", stroke: CH_COLORS[i], "stroke-width": 1.8, "stroke-linejoin": "round" }, svg);
+        });
+      };
+      w._tick = () => {
+        const n = c.window || 120;
+        (w.series || []).forEach((s, i) => {
+          if (!w._buf[i]) w._buf[i] = [];
+          const v = liveCache[s.obj + "/" + s.slot];
+          if (v !== undefined) { w._buf[i].push(num(v)); while (w._buf[i].length > n) w._buf[i].shift(); }
+        });
+        redraw();
+      };
+      redraw();
+      return null;
+    },
+    config(p, w, refresh) {
+      const c = w.cfg;
+      mk("label", "", p).textContent = "Series (up to 4)";
+      (w.series || []).forEach((s, i) => {
+        const row = mk("div", "row", p);
+        objSlotSelect(row, s, () => { w._buf = []; refresh(); });
+        const del = mk("button", "", row); del.textContent = "✕"; del.style.flex = "0 0 32px";
+        del.onclick = () => { w.series.splice(i, 1); w._buf = []; refresh(); };
+      });
+      if ((w.series || []).length < 4) {
+        const add = mk("button", "", p); add.textContent = "+ add series"; add.style.width = "100%"; add.style.marginTop = "6px";
+        add.onclick = () => { (w.series = w.series || []).push({ obj: null, slot: null }); refresh(); };
+      }
+      const r = mk("div", "row", p);
+      numField(r, "Window (samples)", c.window, 10, 1000, v => { c.window = v; w._buf = []; refresh(); });
+      const r2 = mk("div", "row", p);
+      numField(r2, "Y min (blank=auto)", c.ymin, null, null, v => { c.ymin = (v === "" || v == null || isNaN(v)) ? null : v; refresh(); }, true);
+      numField(r2, "Y max (blank=auto)", c.ymax, null, null, v => { c.ymax = (v === "" || v == null || isNaN(v)) ? null : v; refresh(); }, true);
+    }
+  };
+
+  // ---- Toggle (bool, writable) ----
+  TYPES.toggle = {
+    label: "Toggle", accept: ["bool"],
+    defaults: () => ({ title: "Toggle", span: 2, bind: null, style: { kind: "switch" } }),
+    make(body, w) {
+      const wr = canWrite(w.bind) && !!w.bind;
+      const row = mk("div", "dw-row", body);
+      let el, kind = (w.style && w.style.kind) || "switch";
+      const set = (on) => {
+        if (kind === "button") { el.classList.toggle("on", on); el.textContent = on ? "ON" : "OFF"; }
+        else el.classList.toggle("on", on);
+      };
+      if (kind === "button") { el = mk("button", "dw-btn", row); el.textContent = "OFF"; }
+      else if (kind === "led") { el = mk("div", "dw-led", row); }
+      else { el = mk("div", "dw-sw off", row); }
+      const txt = mk("span", "dw-val", row); txt.style.fontSize = "16px";
+      const reflect = (on) => { set(on); txt.textContent = on ? "ON" : "OFF"; };
+      el.onclick = () => { if (!wr) return; const cur = !!liveCache[key(w.bind)]; ENG.slotWrite(w.bind.obj, w.bind.slot, !cur); reflect(!cur); };
+      if (!wr) el.style.cursor = "default";
+      reflect(!!liveVal(w.bind));
+      return (v) => reflect(v === true || v === 1 || v === "true");
+    },
+    config(p, w) {
+      selField(p, "Style", ["switch", "led", "button"], (w.style || {}).kind, v => { (w.style = w.style || {}).kind = v; });
+    }
+  };
+
+  // ---- Editable label (numeric/bool, writable) ----
+  TYPES.editlabel = {
+    label: "Editable Value", accept: ["float", "bool"],
+    defaults: () => ({ title: "Value", span: 3, bind: null, cfg: { unit: "", dp: 2 } }),
+    make(body, w) {
+      const c = w.cfg, wr = canWrite(w.bind) && !!w.bind;
+      const row = mk("div", "dw-row", body);
+      const d = mk("div", "dw-edit", row); d.textContent = "0";
+      if (c.unit) { const u = mk("span", "dw-unit", row); u.textContent = c.unit; }
+      let cur = 0;
+      const show = (v) => { cur = v; d.textContent = (slotType(w.bind && w.bind.obj, w.bind && w.bind.slot) === "bool") ? (v ? "ON" : "OFF") : fmt(v, c.dp); };
+      if (wr) d.onclick = () => {
+        if (design) return;
+        const inp = mk("input", "dw-editin"); inp.value = (typeof cur === "boolean") ? (cur ? 1 : 0) : fmt(cur, c.dp);
+        d.replaceWith(inp); inp.focus(); inp.select();
+        const commit = () => { const v = num(inp.value, cur); ENG.slotWrite(w.bind.obj, w.bind.slot, v); inp.replaceWith(d); show(v); };
+        inp.onblur = commit; inp.onkeydown = (e) => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { inp.replaceWith(d); } };
+      };
+      show(liveVal(w.bind) !== undefined ? liveVal(w.bind) : 0);
+      return (v) => show(v);
+    },
+    config(p, w, refresh) {
+      const c = w.cfg; textField(p, "Unit", c.unit, v => { c.unit = v; refresh(); });
+      numField(p, "Decimals", c.dp, 0, 6, v => { c.dp = v; refresh(); });
+    }
+  };
+
+  // ---- Dropdown (bool/numeric choices or pins, writable) ----
+  TYPES.dropdown = {
+    label: "Dropdown", accept: ["bool", "float"],
+    defaults: () => ({ title: "Select", span: 3, bind: null, cfg: { mode: "choices", choices: [{ v: 0, label: "Off" }, { v: 1, label: "On" }] } }),
+    make(body, w) {
+      const c = w.cfg, wr = canWrite(w.bind) && !!w.bind;
+      const sel = mk("select", "dw-select", body); sel.disabled = !wr;
+      const opts = choiceList(w);
+      opts.forEach(o => { const op = mk("option", "", sel); op.value = o.v; op.textContent = o.label; });
+      sel.onchange = () => { if (wr) ENG.slotWrite(w.bind.obj, w.bind.slot, num(sel.value)); };
+      const show = (v) => { sel.value = String(num(v)); };
+      show(liveVal(w.bind) !== undefined ? liveVal(w.bind) : (opts[0] ? opts[0].v : 0));
+      return (v) => show(v === true ? 1 : v === false ? 0 : v);
+    },
+    config(p, w, refresh) {
+      const c = w.cfg;
+      selField(p, "Choices from", ["choices", "bool", "pins"], c.mode, v => { c.mode = v; refresh(); });
+      if (c.mode === "pins") { mk("div", "seghint", p).textContent = "Uses this chip's valid GPIOs (bind to a pin slot)."; return; }
+      if (c.mode === "bool") { mk("div", "seghint", p).textContent = "Fixed True / False."; return; }
+      mk("label", "", p).textContent = "Choices (value → label)";
+      (c.choices || []).forEach((ch, i) => {
+        const row = mk("div", "row", p);
+        const nv = mk("input", "", row); nv.type = "number"; nv.value = ch.v; nv.style.flex = "0 0 80px"; nv.oninput = () => { ch.v = num(nv.value); };
+        const nl = mk("input", "", row); nl.value = ch.label; nl.oninput = () => { ch.label = nl.value; };
+        const del = mk("button", "", row); del.textContent = "✕"; del.style.flex = "0 0 32px"; del.onclick = () => { c.choices.splice(i, 1); refresh(); };
+      });
+      const add = mk("button", "", p); add.textContent = "+ add choice"; add.style.width = "100%"; add.style.marginTop = "6px";
+      add.onclick = () => { (c.choices = c.choices || []).push({ v: 0, label: "Item" }); refresh(); };
+    }
+  };
+
+  function choiceList(w) {
+    const c = w.cfg;
+    if (c.mode === "bool") return [{ v: 0, label: "False" }, { v: 1, label: "True" }];
+    if (c.mode === "pins") {
+      const m = ENG.meta() || {}; const t = w.bind && nodeType(w.bind.obj);
+      const pins = (t === "AnalogInput" ? m.adcPins : m.dioPins) || [];
+      return [{ v: -1, label: "(none)" }].concat(pins.map(p => ({ v: p, label: "GPIO" + p })));
+    }
+    return (c.choices || []).map(ch => ({ v: ch.v, label: ch.label }));
+  }
+  function seriesLabel(s) { if (!s || s.obj == null) return "(unbound)"; const n = ENG.nodeById(s.obj); return (n ? n.name : "?") + "." + (s.slot || "?"); }
+
+  // ====================================================================
+  // config-panel field helpers
+  // ====================================================================
+  function addField(p, id, label, build) { mk("label", "", p).textContent = label; build(); }
+  function textField(p, label, val, on) { mk("label", "", p).textContent = label; const i = mk("input", "", p); i.value = val || ""; i.oninput = () => on(i.value); return i; }
+  function numField(parent, label, val, min, max, on, allowBlank) {
+    const wrap = mk("div", "", parent); mk("label", "", wrap).textContent = label;
+    const i = mk("input", "", wrap); i.type = "number"; i.step = "any";
+    if (min != null) i.min = min; if (max != null) i.max = max;
+    i.value = (val == null ? "" : val);
+    i.oninput = () => on(allowBlank ? i.value : num(i.value));
+    return i;
+  }
+  function selField(parent, label, opts, val, on) {
+    const wrap = mk("div", "", parent); mk("label", "", wrap).textContent = label;
+    const s = mk("select", "", wrap); opts.forEach(o => { const op = mk("option", "", s); op.value = o; op.textContent = o; });
+    s.value = val != null ? val : opts[0]; s.onchange = () => on(s.value); return s;
+  }
+  function colorField(p, label, val, on) { mk("label", "", p).textContent = label; const i = mk("input", "", p); i.type = "color"; i.value = val || "#eaf0fb"; i.oninput = () => on(i.value); return i; }
+  function chkField(p, label, val, on) { const w = mk("label", "", p); w.style.display = "flex"; w.style.gap = "6px"; w.style.alignItems = "center"; const c = mk("input", "", w); c.type = "checkbox"; c.checked = !!val; c.onchange = () => on(c.checked); w.appendChild(document.createTextNode(label)); return c; }
+
+  // object+slot picker (for a binding object {obj,slot}); accept filters slot types
+  function objSlotSelect(parent, bind, on, accept) {
+    const nodes = ENG.nodes();
+    const os = mk("select", "", parent);
+    { const op = mk("option", "", os); op.value = ""; op.textContent = nodes.length ? "object…" : "(no objects)"; }
+    nodes.forEach(n => { const op = mk("option", "", os); op.value = n.id; op.textContent = n.name; });
+    os.value = bind.obj != null ? bind.obj : "";
+    const ss = mk("select", "", parent);
+    const fillSlots = () => {
+      ss.textContent = ""; const id = os.value ? num(os.value) : null;
+      const t = id != null ? nodeType(id) : null; const td = t ? ENG.typeDef(t) : null;
+      const slots = (td ? td.slots : []).filter(s => !accept || accept.indexOf(s.type) >= 0);
+      { const op = mk("option", "", ss); op.value = ""; op.textContent = "slot…"; }
+      slots.forEach(s => { const op = mk("option", "", ss); op.value = s.name; op.textContent = s.name + " (" + s.dir + ")"; });
+      ss.value = bind.slot || "";
+    };
+    fillSlots();
+    os.onchange = () => { bind.obj = os.value ? num(os.value) : null; bind.slot = null; fillSlots(); on(); };
+    ss.onchange = () => { bind.slot = ss.value || null; on(); };
+  }
+
+  // ====================================================================
+  // rendering
+  // ====================================================================
+  function render() {
+    const g = grid(); if (!g) return;
+    g.textContent = "";
+    const empty = $("dashEmpty");
+    if (!model.widgets.length) {
+      empty.classList.remove("hidden");
+      empty.innerHTML = design ? "Pick a widget from the left to add it." : "No widgets yet.<br>Click <b>Design</b> to build your dashboard.";
+    } else empty.classList.add("hidden");
+
+    for (const w of model.widgets) {
+      const card = mk("div", "dwidget" + (w.id === selId ? " sel" : "") + (needsBind(w) && !isBound(w) ? " unbound" : ""), g);
+      card.style.setProperty("--span", clamp(w.span || 3, 1, 12));
+      if (w.h) card.style.minHeight = w.h + "px";
+      card.dataset.id = w.id;
+      if (w.title || design) { const t = mk("div", "dw-title", card); t.appendChild(icon(w.type)); t.appendChild(document.createTextNode(w.title || TYPES[w.type].label)); }
+      const body = mk("div", "dw-body", card);
+      try { w._update = TYPES[w.type].make(body, w) || null; } catch (e) { body.textContent = "widget error"; }
+      const del = mk("button", "dw-del", card); del.textContent = "✕"; del.title = "Delete widget";
+      del.onclick = (e) => { e.stopPropagation(); removeWidget(w.id); };
+
+      if (design) {
+        card.draggable = true;
+        card.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/wid", w.id); });
+        card.addEventListener("dragover", (e) => { e.preventDefault(); card.classList.add("dragover"); });
+        card.addEventListener("dragleave", () => card.classList.remove("dragover"));
+        card.addEventListener("drop", (e) => { e.preventDefault(); card.classList.remove("dragover"); reorder(num(e.dataTransfer.getData("text/wid")), w.id); });
+        card.addEventListener("click", (e) => { if (e.target.closest(".dw-del")) return; select(w.id); });
+      }
+    }
+    // push current values into fresh widgets
+    for (const w of model.widgets) {
+      if (w.type === "chart") { w._tick && w._tick(); }
+      else if (w.bind && w._update) { const v = liveVal(w.bind); if (v !== undefined) w._update(v); }
+    }
+  }
+
+  const needsBind = (w) => TYPES[w.type].accept != null && !TYPES[w.type].multi;
+  const isBound = (w) => w.bind && w.bind.obj != null && w.bind.slot;
+
+  function renderProps() {
+    const p = $("dashProps");
+    const w = model.widgets.find(x => x.id === selId);
+    if (!design || !w) { p.classList.add("hidden"); p.textContent = ""; return; }
+    p.classList.remove("hidden"); p.textContent = "";
+    mk("h3", "", p).textContent = TYPES[w.type].label;
+    textField(p, "Title", w.title, v => { w.title = v; markDirty(); render(); });
+
+    if (needsBind(w)) {
+      mk("label", "", p).textContent = "Bind to object . slot";
+      const row = mk("div", "row", p);
+      w.bind = w.bind || { obj: null, slot: null };
+      objSlotSelect(row, w.bind, () => { markDirty(); render(); renderProps(); }, TYPES[w.type].accept);
+      if (isBound(w) && !canWrite(w.bind) && w.type !== "gauge") mk("div", "seghint", p).textContent = "Bound to an OUT slot — display-only (writes go to config/in slots).";
+    }
+
+    const r = mk("div", "row", p);
+    numField(r, "Width (cols)", w.span, 1, 12, v => { w.span = clamp(num(v), 1, 12); markDirty(); render(); });
+    numField(r, "Height (px)", w.h, 0, 600, v => { w.h = num(v) || null; markDirty(); render(); });
+
+    const before = p.children.length;
+    try { TYPES[w.type].config && TYPES[w.type].config(p, w, () => { markDirty(); render(); renderProps(); }); } catch (e) {}
+
+    const del = mk("button", "del", p); del.textContent = "Delete widget"; del.onclick = () => removeWidget(w.id);
+  }
+
+  // ====================================================================
+  // model ops
+  // ====================================================================
+  function addWidget(type) {
+    const w = Object.assign({ id: nextId++, type }, TYPES[type].defaults());
+    model.widgets.push(w); markDirty(); select(w.id); render();
+  }
+  function removeWidget(id) { model.widgets = model.widgets.filter(w => w.id !== id); if (selId === id) selId = null; markDirty(); render(); renderProps(); }
+  function select(id) { selId = id; render(); renderProps(); }
+  function reorder(fromId, toId) {
+    if (fromId === toId) return;
+    const from = model.widgets.findIndex(w => w.id === fromId);
+    if (from < 0) return;
+    const [m] = model.widgets.splice(from, 1);        // pull it out
+    const to = model.widgets.findIndex(w => w.id === toId);
+    model.widgets.splice(to < 0 ? model.widgets.length : to, 0, m);  // insert before the drop target
+    markDirty(); render();
+  }
+  function markDirty() { dirty = true; const b = $("btnDashSave"); if (b) b.disabled = false; }
+
+  // ====================================================================
+  // persistence
+  // ====================================================================
+  function serialize() {
+    return { theme: model.theme, widgets: model.widgets.map(w => {
+      const o = { id: w.id, type: w.type, title: w.title || "", span: w.span || 3 };
+      if (w.h) o.h = w.h;
+      if (w.bind) o.bind = { obj: w.bind.obj, slot: w.bind.slot };
+      if (w.series) o.series = w.series.map(s => ({ obj: s.obj, slot: s.slot }));
+      if (w.style) o.style = w.style;
+      if (w.cfg) o.cfg = w.cfg;
+      return o;
+    }) };
+  }
+  function loadModel(obj) {
+    model = { theme: (obj && obj.theme) || "dark", widgets: [] };
+    if (obj && Array.isArray(obj.widgets)) {
+      for (const o of obj.widgets) {
+        if (!TYPES[o.type]) continue;
+        const w = Object.assign(TYPES[o.type].defaults(), o);
+        w.id = o.id || nextId; nextId = Math.max(nextId, (w.id || 0) + 1);
+        model.widgets.push(w);
+      }
+    }
+    applyTheme();
+    if (ENG.getView && ENG.getView() === "dashboard") render();
+  }
+  let loadPromise = null;
+  function loadFromDevice() {
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+      try { const r = await fetch("/api/dashboard"); loadModel(r.ok ? await r.json() : null); }
+      catch (e) { loadModel(null); }
+      loaded = true;
+    })();
+    return loadPromise;
+  }
+  // Seed liveCache from the stored program so widgets bound to config-only slots
+  // (min/max/mode/pin/step — which the /ws live stream omits, as it carries only
+  // in/out slots) show their real value immediately instead of a default. /ws
+  // keeps in/out slots live from here on. Re-run on each activate so values
+  // (incl. anything changed from the wiresheet) stay current.
+  async function seedCache() {
+    try {
+      const p = await fetch("/api/program").then(r => r.ok ? r.json() : null);
+      if (p && Array.isArray(p.objects))
+        for (const o of p.objects) if (o.slots) for (const k in o.slots) liveCache[o.id + "/" + k] = o.slots[k];
+    } catch (e) {}
+  }
+  async function save() {
+    const b = $("btnDashSave");
+    try {
+      const r = await fetch("/api/dashboard", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(serialize()) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) { dirty = false; if (b) b.disabled = true; flash("dashboard saved ✓", "ok"); }
+      else flash("save rejected: " + (j.error || r.status), "err");
+    } catch (e) { flash("save failed", "err"); }
+  }
+  function flash(msg, cls) { const s = $("status"); if (!s) return; s.textContent = msg; s.className = "status " + (cls || ""); setTimeout(() => { if (s.textContent === msg) { s.textContent = ""; s.className = "status"; } }, 2500); }
+
+  function applyTheme() { const d = $("dashStage"); if (d) d.dataset.theme = model.theme || "dark"; }
+
+  // ====================================================================
+  // design mode + theme toggles, activation
+  // ====================================================================
+  function setDesign(on) {
+    design = on;
+    $("dashStage").classList.toggle("design", on);
+    $("dashPalette").classList.toggle("hidden", !on);
+    $("btnDesign").classList.toggle("primary", on);
+    if (!on) { selId = null; }
+    render(); renderProps();
+  }
+  function buildPalette() {
+    const pal = $("dashPalette"); pal.textContent = "";
+    mk("div", "ph", pal).textContent = "Add widget";
+    for (const t in TYPES) {
+      const b = mk("button", "palitem", pal); b.appendChild(icon(t)); b.appendChild(document.createTextNode(TYPES[t].label));
+      b.onclick = () => addWidget(t);
+    }
+  }
+
+  // live frame fan-out from app.js
+  ENG.onLive((list) => {
+    for (const it of list) { if (it.id === -1) continue; liveCache[it.id + "/" + it.slot] = it.v; }
+    if (ENG.getView() !== "dashboard") return;
+    for (const w of model.widgets) {
+      if (w.type === "chart") { w._tick && w._tick(); }
+      else if (w.bind && w._update) { const v = liveCache[key(w.bind)]; if (v !== undefined) w._update(v); }
+    }
+  });
+
+  // DASH API consumed by app.js / backup
+  window.DASH = {
+    activate() { const go = () => seedCache().then(render); if (!loaded) { loadFromDevice().then(go); } else go(); },
+    serialize,
+    load(obj) { loadModel(obj); markDirty(); },      // restore from backup -> needs Save to persist
+  };
+
+  // wire toolbar + load once META is ready
+  ENG.onReady(() => {
+    buildPalette();
+    const bd = $("btnDesign"); if (bd) bd.onclick = () => setDesign(!design);
+    const bt = $("btnTheme"); if (bt) bt.onclick = () => { model.theme = (model.theme === "dark" ? "light" : "dark"); applyTheme(); markDirty(); };
+    const bs = $("btnDashSave"); if (bs) bs.onclick = save;
+    loadFromDevice().then(() => { if (ENG.getView() === "dashboard") render(); });
+  });
+})();
