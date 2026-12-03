@@ -64,6 +64,9 @@ body{
 .port{stroke:#0e1116;stroke-width:1.5;cursor:crosshair}
 .port.bool{fill:var(--bool)} .port.float{fill:var(--float)}
 .port.linked{stroke:var(--ink)}
+.port.snap{stroke:var(--good);stroke-width:3;r:9}
+#canvas.linking{cursor:crosshair}
+#canvas.linking.link-ok{cursor:copy}
 .link{fill:none;stroke:#6e7681;stroke-width:2}
 .link:hover{stroke:var(--accent)}
 .link.bool{stroke:#6f54a8} .link.float{stroke:#3a6ea5}

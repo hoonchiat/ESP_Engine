@@ -129,9 +129,16 @@ appear depends on the board (e.g. `AnalogOutput` only on WROOM).
 
 ### Wire slots
 - Drag from a **right-side (output) port** to a **left-side (input) port**.
+- You don't need to be precise: as you drag near a **compatible** input it
+  **snaps** to the nearest one — the target port turns **green** and the cursor
+  becomes a **copy** cursor, so just release nearby to connect.
 - Links are **type-checked**: bool→bool and float→float only.
 - A link **copies** the source's `out` value into the destination's `in` each
   scan. **Right-click a link to delete it.**
+
+> **Numeric safety:** divide-by-zero yields `0`, range maps (Reset,
+> SequenceLinear) clamp out-of-range inputs, and any non-finite result
+> (overflow, `0/0`) is forced to `0` before it reaches a link, the UI or BACnet.
 
 ### Edit properties — and the key distinction
 

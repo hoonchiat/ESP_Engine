@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -74,6 +75,12 @@ static void run_scan(program_t *p, float dt) {
         }
         const obj_type_t *t = obj_type(o->type);
         if (t && t->eval) t->eval(o, dt);
+        // safety net: never let a NaN/Inf (overflow, 0/0, a bad external write)
+        // propagate out of an object into links, the UI or BACnet
+        if (t) for (uint8_t i = 0; i < t->slot_count; i++)
+            if (t->slots[i].dir == DIR_OUT && t->slots[i].type == VT_FLOAT &&
+                !isfinite(o->slots[i].v.f))
+                o->slots[i].v.f = 0.0f;
     }
 }
 

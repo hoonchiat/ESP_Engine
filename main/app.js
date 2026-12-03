@@ -2,7 +2,7 @@
 "use strict";
 
 const SVGNS = "http://www.w3.org/2000/svg";
-const NODE_W = 172, HEAD_H = 24, ROW_H = 20, PORT_R = 5;
+const NODE_W = 172, HEAD_H = 24, ROW_H = 20, PORT_R = 6, SNAP_R = 26;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("canvas"), layerNodes = $("layerNodes"), layerLinks = $("layerLinks");
@@ -56,6 +56,30 @@ function portPos(n, slot) {
 function toLocal(evt) {
   const p = canvas.createSVGPoint(); p.x = evt.clientX; p.y = evt.clientY;
   return p.matrixTransform(canvas.getScreenCTM().inverse());
+}
+// Nearest VALID input port (matching type, not already linked) within SNAP_R of loc,
+// so dropping a link doesn't require pixel precision. Returns {node,slot,x,y} or null.
+function nearestInPort(loc, srcType) {
+  let best = null, bestD = SNAP_R;
+  for (const n of nodes) {
+    for (const s of leftSlots(n.type)) {
+      if (s.dir !== "in" || s.type !== srcType) continue;
+      if (inLinked(n.id, s.name)) continue;
+      const pp = portPos(n, s.name);
+      const d = Math.hypot(pp.x - loc.x, pp.y - loc.y);
+      if (d < bestD) { bestD = d; best = { node: n.id, slot: s.name, x: pp.x, y: pp.y }; }
+    }
+  }
+  return best;
+}
+// highlight the currently-snapped target port (and clear the previous one)
+function setSnap(snap) {
+  if (drag && drag.snapEl) drag.snapEl.classList.remove("snap");
+  if (drag) { drag.snap = snap || null; drag.snapEl = null; }
+  if (snap) {
+    const el = layerNodes.querySelector(`circle.pin[data-node="${snap.node}"][data-slot="${snap.slot}"]`);
+    if (el) { el.classList.add("snap"); if (drag) drag.snapEl = el; }
+  }
 }
 
 // ---------- rendering ----------
@@ -302,6 +326,7 @@ canvas.addEventListener("pointerdown", (e) => {
     const pp = portPos(nodeById(drag.src), drag.srcSlot);
     tempLink.classList.remove("hidden");
     tempLink.setAttribute("d", `M ${pp.x} ${pp.y} L ${loc.x} ${loc.y}`);
+    canvas.classList.add("linking");
     canvas.setPointerCapture(e.pointerId); e.preventDefault(); return;
   }
   if (nodeG) {                                             // select / move node(s)
@@ -329,8 +354,13 @@ canvas.addEventListener("pointermove", (e) => {
     drag.moved = true; redraw();
   } else if (drag.mode === "link") {
     const pp = portPos(nodeById(drag.src), drag.srcSlot);
-    const dx = Math.max(30, Math.abs(loc.x - pp.x) / 2);
-    tempLink.setAttribute("d", `M ${pp.x} ${pp.y} C ${pp.x + dx} ${pp.y}, ${loc.x - dx} ${loc.y}, ${loc.x} ${loc.y}`);
+    const srcType = slotDef(nodeById(drag.src).type, drag.srcSlot).type;
+    const snap = nearestInPort(loc, srcType);     // snap to a valid target port when close
+    setSnap(snap);
+    canvas.classList.toggle("link-ok", !!snap);
+    const end = snap ? { x: snap.x, y: snap.y } : loc;
+    const dx = Math.max(30, Math.abs(end.x - pp.x) / 2);
+    tempLink.setAttribute("d", `M ${pp.x} ${pp.y} C ${pp.x + dx} ${pp.y}, ${end.x - dx} ${end.y}, ${end.x} ${end.y}`);
   } else if (drag.mode === "rubber") {
     const x = Math.min(drag.x0, loc.x), y = Math.min(drag.y0, loc.y);
     const w = Math.abs(loc.x - drag.x0), h = Math.abs(loc.y - drag.y0);
@@ -344,10 +374,16 @@ canvas.addEventListener("pointerup", (e) => {
   if (!drag) return;
   if (drag.mode === "link") {
     tempLink.classList.add("hidden");
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (el && el.classList.contains("pin")) {
-      const err = addLink(drag.src, drag.srcSlot, +el.dataset.node, el.dataset.slot);
-      setStatus(err ? ("link rejected: " + err) : "", err ? "err" : "");
+    canvas.classList.remove("linking", "link-ok");
+    if (drag.snapEl) drag.snapEl.classList.remove("snap");
+    let tgt = drag.snap;                                  // snapped target (forgiving)
+    if (!tgt) {                                           // fallback: exact release on a port
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (el && el.classList.contains("pin")) tgt = { node: +el.dataset.node, slot: el.dataset.slot };
+    }
+    if (tgt) {
+      const err = addLink(drag.src, drag.srcSlot, tgt.node, tgt.slot);
+      setStatus(err ? ("link rejected: " + err) : "linked ✓", err ? "err" : "ok", 2000);
     }
   } else if (drag.mode === "rubber") {
     rubber.classList.add("hidden");
