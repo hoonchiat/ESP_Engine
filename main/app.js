@@ -396,6 +396,20 @@ function liveSet(id, slot, value) {
     .catch(() => setStatus("set failed", "err", 4000));
 }
 
+// A dashboard widget just wrote a slot live (via ENG.slotWrite). Mirror the new
+// value into the wiresheet's in-memory model, exactly as the property panel does
+// on its own edits (n.vals, coerced to the slot's type). Without this the two
+// views disagree -- the dashboard shows the new value but the wiresheet keeps the
+// old one -- and a later Program from the wiresheet would clobber the device with
+// the stale value. The slot may belong to an object not yet Programmed; n.vals is
+// still the right place for it (it ships on the next Program, like a panel edit).
+function syncVal(id, slot, value) {
+  const n = nodeById(id); if (!n) return;
+  const td = typeDef(n.type), sd = td && td.slots.find(x => x.name === slot);
+  if (!sd || sd.dir === "out") return;          // out slots aren't held in n.vals
+  n.vals[slot] = (sd.type === "bool") ? !!value : Number(value);
+}
+
 // actual scan-cycle time readout (vs the configured period)
 function updateScanTime(us) {
   const el = $("scanActual"); if (!el) return;
@@ -960,7 +974,9 @@ function setView(v) {
     if (ok && window.DASH) window.DASH.activate();
     else { const e = $("dashEmpty"); if (e) { e.classList.remove("hidden"); e.textContent = "Couldn't load the dashboard — check the connection and open it again."; } }
   });
-  if (v === "wiresheet") redraw();
+  // redraw the canvas and refresh the property panel so any slot a dashboard
+  // widget changed while we were away shows its current value on return.
+  if (v === "wiresheet") { redraw(); renderProps(); }
   applyMinimap();                         // hide on dashboard, restore on wiresheet
 }
 function initViewSwitch() {
@@ -982,7 +998,7 @@ window.ENG = {
   nodes:       () => nodes.map(n => ({ id: n.id, name: n.name, type: n.type })),
   nodeById:    (id) => nodeById(id),
   isProgrammed:(id) => programmed.has(id),
-  slotWrite:   (id, slot, value) => liveSet(id, slot, value),
+  slotWrite:   (id, slot, value) => { syncVal(id, slot, value); liveSet(id, slot, value); },
   onLive:      (cb) => liveSubs.add(cb),
   offLive:     (cb) => liveSubs.delete(cb),
   onReady:     (cb) => { if (META) { try { cb(); } catch (e) {} } else readySubs.add(cb); },
