@@ -12,6 +12,7 @@
 
 #include "wifi_manager.h"
 #include "web_api.h"
+#include "app_cores.h"   // CORE_NET task affinity (no-op on single-core)
 
 static const char *TAG = "web";
 static httpd_handle_t s_server = NULL;
@@ -125,6 +126,10 @@ esp_err_t web_server_start(void)
     // slots filled, a second browser never got a live-stream slot (live values
     // loaded but never updated). The hook closes the socket itself.
     config.close_fn = web_api_on_sock_close;
+    // Keep the httpd task with the rest of the network stack (PRO_CPU / core 0 on
+    // a dual-core part, where Wi-Fi + lwIP already live), leaving the real-time
+    // scan a core to itself. Resolves to tskNO_AFFINITY on the single-core C6.
+    config.core_id = CORE_NET;
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {

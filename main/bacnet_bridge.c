@@ -16,6 +16,7 @@
 #include "bacnet_npdu.h"
 #include "bacnet_bvlc.h"
 #include "bacnet_objects.h"
+#include "app_cores.h"   // CORE_NET task affinity (no-op on single-core)
 
 static const char *TAG = "bacnet";
 #define RX_BUF 1500
@@ -140,7 +141,7 @@ static void start_transport(void) {
         close(s_sock); s_sock = -1; return;
     }
     s_rx_stop = false;
-    if (xTaskCreate(rx_task, "bacnet_rx", 4096, NULL, 6, NULL) != pdPASS) {
+    if (xTaskCreatePinnedToCore(rx_task, "bacnet_rx", 4096, NULL, 6, NULL, CORE_NET) != pdPASS) {
         close(s_sock); s_sock = -1; return;
     }
     s_started = true;
@@ -188,7 +189,8 @@ void bacnet_bridge_init(void) {
     }
     s_rt.dm_password = s_dm_pw;
 
-    xTaskCreate(mgr_task, "bacnet_mgr", 4096, NULL, 5, NULL);
+    // BACnet rx + mgr belong to the network stack -> network core (no-op on C6).
+    xTaskCreatePinnedToCore(mgr_task, "bacnet_mgr", 4096, NULL, 5, NULL, CORE_NET);
 }
 
 esp_err_t bacnet_bridge_set_dm_password(const char *pw) {

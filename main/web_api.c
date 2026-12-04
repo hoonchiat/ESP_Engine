@@ -14,6 +14,7 @@
 #include "objects.h"
 #include "bacnet_bridge.h"
 #include "dash_store.h"
+#include "app_cores.h"   // CORE_NET task affinity (no-op on single-core)
 
 static const char *TAG = "web_api";
 #define MAX_BODY 65536   // a full 128-obj / 300-link program JSON is ~45 KB
@@ -356,6 +357,8 @@ void web_api_register(httpd_handle_t server) {
     httpd_register_uri_handler(server, &dget);
     httpd_register_uri_handler(server, &dpost);
     httpd_register_uri_handler(server, &ws);
-    xTaskCreate(ws_push_task, "ws_push", 4096, NULL, 4, NULL);
+    // Pin the live-value broadcaster to the network core so its periodic JSON
+    // build + async sends never land on the engine core (no-op on C6).
+    xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, CORE_NET);
     ESP_LOGI(TAG, "control-engine API + /ws registered");
 }

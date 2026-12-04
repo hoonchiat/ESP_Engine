@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "objects.h"
 #include "bacnet_bridge.h"
+#include "app_cores.h"   // CORE_ENGINE / CORE_NET task affinity (no-op on single-core)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,6 +87,7 @@ static void run_scan(program_t *p, float dt) {
 
 static void scan_task(void *arg) {
     (void)arg;
+    ESP_LOGI(TAG, "scan task on core %d", (int)xPortGetCoreID());
     TickType_t last = xTaskGetTickCount();
     for (;;) {
         uint32_t ms = 50;
@@ -247,29 +249,48 @@ char *engine_program_json(void) {
     return s.ok ? s.b : NULL;   // caller frees
 }
 
+// Built every 250 ms by the /ws push task. The costly part is the per-slot float
+// formatting (snprintf) plus the buffer growth -- doing it under s_lock made the
+// 50 ms scan wait on the push task. So we hold the lock only long enough to
+// SNAPSHOT the live values (a flat memcpy), then format the JSON outside it. Slot
+// names/types/dirs come from the static type table, which never changes, so the
+// formatter needs only the snapshot + obj_type(). This is what lets the scan and
+// the web stack actually run in parallel once pinned to separate cores instead of
+// taking turns on the lock.
 char *engine_live_json(void) {
+    typedef struct { uint16_t id; uint8_t type; slot_val_t slots[MAX_SLOTS]; } snap_t;
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    uint16_t n = s_prog ? s_prog->obj_count : 0;
+    uint32_t scan_us = s_scan_us;
+    snap_t *snap = n ? malloc((size_t)n * sizeof(snap_t)) : NULL;
+    if (n && !snap) { xSemaphoreGive(s_lock); return NULL; }   // OOM: skip this frame
+    for (uint16_t i = 0; i < n; i++) {
+        snap[i].id   = s_prog->objs[i].id;
+        snap[i].type = s_prog->objs[i].type;
+        memcpy(snap[i].slots, s_prog->objs[i].slots, sizeof(snap[i].slots));
+    }
+    xSemaphoreGive(s_lock);
+
     sbuf_t s;
-    sb_init(&s, 64 + (s_prog ? (size_t)s_prog->obj_count * 96 : 0));
+    sb_init(&s, 64 + (size_t)n * 96);
     sb_cstr(&s, "[{\"id\":-1,\"slot\":\"scan_us\",\"v\":");  // meta: actual scan-cycle time
-    sb_int(&s, (long long)s_scan_us);
+    sb_int(&s, (long long)scan_us);
     sb_raw(&s, "}", 1);
-    if (s_prog) for (uint16_t i = 0; i < s_prog->obj_count; i++) {
-        obj_inst_t *o = &s_prog->objs[i];
-        const obj_type_t *t = obj_type(o->type);
+    for (uint16_t i = 0; i < n; i++) {
+        const obj_type_t *t = obj_type(snap[i].type);
         if (!t) continue;
         for (int sidx = 0; sidx < t->slot_count; sidx++) {
             if (t->slots[sidx].dir == DIR_CONFIG) continue;  // config is static; skip
-            sb_cstr(&s, ",{\"id\":");  sb_int(&s, o->id);
+            sb_cstr(&s, ",{\"id\":");  sb_int(&s, snap[i].id);
             sb_cstr(&s, ",\"slot\":"); sb_qstr(&s, t->slots[sidx].name);
             sb_cstr(&s, ",\"v\":");
-            if (t->slots[sidx].type == VT_BOOL) sb_cstr(&s, o->slots[sidx].v.b ? "true" : "false");
-            else                                sb_float(&s, o->slots[sidx].v.f);
+            if (t->slots[sidx].type == VT_BOOL) sb_cstr(&s, snap[i].slots[sidx].v.b ? "true" : "false");
+            else                                sb_float(&s, snap[i].slots[sidx].v.f);
             sb_raw(&s, "}", 1);
         }
     }
     sb_cstr(&s, "]");
-    xSemaphoreGive(s_lock);
+    free(snap);
     return s.ok ? s.b : NULL;
 }
 
@@ -577,9 +598,14 @@ esp_err_t engine_set_slot(uint16_t id, const char *slot, double value, char *err
     else                              o->slots[si].v.f = (float)value;
     if (t->unbind) t->unbind(o);           // a config change may need a HW re-bind
     if (t->bind)   t->bind(o);
+    // Re-apply BACnet config (in case a BACnetServer slot changed) WHILE still
+    // holding the lock, so a concurrent apply/clear can't swap out and free
+    // s_prog under us -- a real use-after-free once the engine and the API run on
+    // separate cores. bacnet_bridge_apply_* only reads the program and never calls
+    // back into the engine, so it can't deadlock on s_lock.
+    bacnet_bridge_apply_from_program(s_prog);
     xSemaphoreGive(s_lock);
 
-    bacnet_bridge_apply_from_program(s_prog);   // in case a BACnetServer config slot changed
     persist_current();
     return ESP_OK;
 }
@@ -616,7 +642,9 @@ void engine_init(void) {
     s_prog = calloc(1, sizeof(program_t));
     if (s_prog) { s_prog->scan_ms = 50; compute_exec(s_prog); }
 
-    xTaskCreate(scan_task, "engine_scan", 4096, NULL, 5, NULL);
+    // Pin the scan to its own core on dual-core parts (no-op on the single-core
+    // C6); keeps the control loop off the core running Wi-Fi / lwIP / httpd.
+    xTaskCreatePinnedToCore(scan_task, "engine_scan", 4096, NULL, 5, NULL, CORE_ENGINE);
 
     char *json = NULL; size_t sz = 0;
     if (load_blob(&json, &sz) == ESP_OK && json) {
