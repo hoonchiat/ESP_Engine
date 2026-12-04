@@ -114,6 +114,24 @@ body{
 .menu .mi:hover{background:var(--accent2)}
 .menu .mh{color:var(--mut);font-size:10px;text-transform:uppercase;padding:5px 9px 2px}
 
+/* floating wiresheet mini-map — absolutely placed inside the (scrolling) stage,
+   repositioned on scroll so it stays pinned to the visible bottom-right corner.
+   The svg's viewBox is the full canvas, so everything draws in canvas coords and
+   the viewport rectangle maps 1:1. Non-scaling strokes keep it crisp at any zoom. */
+.mm{position:absolute;width:212px;background:var(--panel);border:1px solid var(--line);
+  border-radius:10px;box-shadow:0 8px 26px rgba(0,0,0,.5);z-index:15;overflow:hidden;user-select:none}
+.mm-head{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;
+  background:var(--panel2);border-bottom:1px solid var(--line)}
+.mm-title{font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:var(--mut)}
+.mm-x{color:var(--mut);cursor:pointer;font-size:11px;padding:0 3px;line-height:1}
+.mm-x:hover{color:var(--bad)}
+#mmsvg{display:block;width:212px;height:142px;background:var(--bg);cursor:pointer;touch-action:none}
+.mm-node{vector-effect:non-scaling-stroke;stroke:#0e1116;stroke-width:1}
+.mm-node.cat-input{fill:var(--in)} .mm-node.cat-control{fill:var(--float)}
+.mm-node.cat-output{fill:var(--out)} .mm-node.cat-bacnet{fill:#36c5f0}
+.mm-link{vector-effect:non-scaling-stroke;stroke:#6e7681;stroke-width:1.2}
+.mm-view{vector-effect:non-scaling-stroke;fill:rgba(47,129,247,.10);stroke:var(--accent);stroke-width:1.4}
+
 /* property panel */
 #props h3{margin:0 0 4px;font-size:14px}
 #props .ptype{color:var(--mut);font-size:12px;margin-bottom:10px}

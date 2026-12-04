@@ -24,28 +24,36 @@
   const slotDir  = (id, slot) => { const t = nodeType(id); const sd = t && ENG.slotDef(t, slot); return sd ? sd.dir : null; };
   const canWrite = (b) => b && slotDir(b.obj, b.slot) !== "out";
   const liveVal  = (b) => (b && liveCache[key(b)] !== undefined) ? liveCache[key(b)] : undefined;
+  // Write a slot AND optimistically reflect it in liveCache. The /ws live stream
+  // only carries in/out slots, so config slots (pin, setpoints, enable…) never
+  // echo back — without this the per-frame live fan-out would immediately bounce
+  // the widget back to the stale cached value. For in slots the real echo then
+  // confirms (or corrects) it a frame later.
+  const writeSlot = (b, v) => { if (!b) return; ENG.slotWrite(b.obj, b.slot, v); liveCache[key(b)] = v; };
 
-  // ---------- tiny inline-SVG icon set ----------
+  // ---------- inline-SVG icon set ----------
+  // Same 24-grid / 2px-stroke / round style as the wiresheet toolbar icons so
+  // the whole app (wiresheet + dashboard + design) reads as one icon family.
   function icon(type, cls) {
-    const p = {
-      label:    "M4 5h12M10 5v10",
-      slider:   "M3 10h14M10 10m-3 0a3 3 0 106 0 3 3 0 10-6 0",
-      gauge:    "M4 15a7 7 0 1112 0M10 15l4-4",
-      chart:    "M3 15l4-5 3 3 4-7 3 4",
-      toggle:   "M6 7h8a3 3 0 010 6H6a3 3 0 010-6zm8 3m-2 0a2 2 0 104 0 2 2 0 10-4 0",
-      editlabel:"M4 13l9-9 3 3-9 9H4zM4 16h12",
-      dropdown: "M5 8l5 5 5-5",
-    }[type] || "M4 10h12";
-    const s = sv("svg", { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const paths = {
+      label:     ["M6 7h12", "M12 7v10"],
+      slider:    ["M4 14h16", "M9 14a3 3 0 1 0 6 0 3 3 0 1 0 -6 0"],
+      gauge:     ["M4 16a8 8 0 0 1 16 0", "M12 16l5-4"],
+      chart:     ["M3 17l5-6 4 3 5-8 4 5"],
+      toggle:    ["M7 9h10a3 3 0 0 1 0 6H7a3 3 0 0 1 0 -6z", "M17 10a2 2 0 1 0 0 4 2 2 0 1 0 0 -4z"],
+      editlabel: ["M5 15l8-8 3 3-8 8H5z", "M5 18h6"],
+      dropdown:  ["M6 10l6 6 6-6"],
+    }[type] || ["M4 12h16"];
+    const s = sv("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" });
     if (cls) s.setAttribute("class", cls);
-    sv("path", { d: p }, s);
+    paths.forEach(d => sv("path", { d }, s));
     return s;
   }
 
   // ====================================================================
   // widget type registry
   // Each type: { label, accept(["float"]/["bool"]/null), multi, defaults(),
-  //   make(body, w) -> fn update(v) | null, config(panel, w, refresh) }
+  //   make(body, w) -> fn update(v) | null, config(panel, w, repaint, rebuild) }
   // ====================================================================
   const TYPES = {};
 
@@ -63,15 +71,15 @@
       if (s.color) d.style.color = s.color;
       return null;
     },
-    config(p, w, refresh) {
+    config(p, w, repaint) {
       const s = w.style;
-      addField(p, "text", "Text", () => { const t = mk("textarea", "", p); t.rows = 2; t.value = s.text || ""; t.oninput = () => { s.text = t.value; refresh(); }; return t; });
-      numField(p, "Font size (px)", s.size, 8, 120, v => { s.size = v; refresh(); });
+      addField(p, "text", "Text", () => { const t = mk("textarea", "", p); t.rows = 2; t.value = s.text || ""; t.oninput = () => { s.text = t.value; repaint(); }; return t; });
+      numField(p, "Font size (px)", s.size, 8, 120, v => { s.size = v; repaint(); });
       const r = mk("div", "row", p);
-      selField(r, "Weight", ["400", "600", "700"], s.weight, v => { s.weight = v; refresh(); });
-      selField(r, "Align", ["left", "center", "right"], s.align, v => { s.align = v; refresh(); });
-      colorField(p, "Color", s.color, v => { s.color = v; refresh(); });
-      chkField(p, "Italic", s.italic, v => { s.italic = v; refresh(); });
+      selField(r, "Weight", ["400", "600", "700"], s.weight, v => { s.weight = v; repaint(); });
+      selField(r, "Align", ["left", "center", "right"], s.align, v => { s.align = v; repaint(); });
+      colorField(p, "Color", s.color, v => { s.color = v; repaint(); });
+      chkField(p, "Italic", s.italic, v => { s.italic = v; repaint(); });
     }
   };
 
@@ -92,15 +100,15 @@
         valEl.textContent = fmt(v);
       };
       s.oninput = () => { dragging = true; paint(num(s.value)); };
-      s.onchange = () => { dragging = false; if (w.bind && wr) ENG.slotWrite(w.bind.obj, w.bind.slot, num(s.value)); };
+      s.onchange = () => { dragging = false; if (w.bind && wr) writeSlot(w.bind, num(s.value)); };
       paint(num(s.value) || c.min);
       return (v) => { if (dragging) return; s.value = v; paint(num(v)); };
     },
-    config(p, w, refresh) {
+    config(p, w, repaint) {
       const c = w.cfg; const r = mk("div", "row", p);
-      numField(r, "Min", c.min, null, null, v => { c.min = v; refresh(); });
-      numField(r, "Max", c.max, null, null, v => { c.max = v; refresh(); });
-      numField(p, "Step", c.step, 0, null, v => { c.step = v; refresh(); });
+      numField(r, "Min", c.min, null, null, v => { c.min = v; repaint(); });
+      numField(r, "Max", c.max, null, null, v => { c.max = v; repaint(); });
+      numField(p, "Step", c.step, 0, null, v => { c.step = v; repaint(); });
     }
   };
 
@@ -132,15 +140,15 @@
       draw(num(liveVal(w.bind)) || c.min);
       return (v) => draw(num(v));
     },
-    config(p, w, refresh) {
+    config(p, w, repaint) {
       const c = w.cfg; const r = mk("div", "row", p);
-      numField(r, "Min", c.min, null, null, v => { c.min = v; refresh(); });
-      numField(r, "Max", c.max, null, null, v => { c.max = v; refresh(); });
-      textField(p, "Unit", c.unit, v => { c.unit = v; refresh(); });
-      selField(p, "Style", ["radial", "half", "linear"], c.style, v => { c.style = v; refresh(); });
+      numField(r, "Min", c.min, null, null, v => { c.min = v; repaint(); });
+      numField(r, "Max", c.max, null, null, v => { c.max = v; repaint(); });
+      textField(p, "Unit", c.unit, v => { c.unit = v; repaint(); });
+      selField(p, "Style", ["radial", "half", "linear"], c.style, v => { c.style = v; repaint(); });
       const r2 = mk("div", "row", p);
-      numField(r2, "Warn ≥", c.t1, null, null, v => { c.t1 = v; refresh(); });
-      numField(r2, "Bad ≥", c.t2, null, null, v => { c.t2 = v; refresh(); });
+      numField(r2, "Warn ≥", c.t1, null, null, v => { c.t1 = v; repaint(); });
+      numField(r2, "Bad ≥", c.t2, null, null, v => { c.t2 = v; repaint(); });
     }
   };
 
@@ -187,24 +195,24 @@
       redraw();
       return null;
     },
-    config(p, w, refresh) {
+    config(p, w, repaint, rebuild) {
       const c = w.cfg;
       mk("label", "", p).textContent = "Series (up to 4)";
       (w.series || []).forEach((s, i) => {
         const row = mk("div", "row", p);
-        objSlotSelect(row, s, () => { w._buf = []; refresh(); });
+        objSlotSelect(row, s, () => { w._buf = []; repaint(); });
         const del = mk("button", "", row); del.textContent = "✕"; del.style.flex = "0 0 32px";
-        del.onclick = () => { w.series.splice(i, 1); w._buf = []; refresh(); };
+        del.onclick = () => { w.series.splice(i, 1); w._buf = []; rebuild(); };
       });
       if ((w.series || []).length < 4) {
         const add = mk("button", "", p); add.textContent = "+ add series"; add.style.width = "100%"; add.style.marginTop = "6px";
-        add.onclick = () => { (w.series = w.series || []).push({ obj: null, slot: null }); refresh(); };
+        add.onclick = () => { (w.series = w.series || []).push({ obj: null, slot: null }); rebuild(); };
       }
       const r = mk("div", "row", p);
-      numField(r, "Window (samples)", c.window, 10, 1000, v => { c.window = v; w._buf = []; refresh(); });
+      numField(r, "Window (samples)", c.window, 10, 1000, v => { c.window = v; w._buf = []; repaint(); });
       const r2 = mk("div", "row", p);
-      numField(r2, "Y min (blank=auto)", c.ymin, null, null, v => { c.ymin = (v === "" || v == null || isNaN(v)) ? null : v; refresh(); }, true);
-      numField(r2, "Y max (blank=auto)", c.ymax, null, null, v => { c.ymax = (v === "" || v == null || isNaN(v)) ? null : v; refresh(); }, true);
+      numField(r2, "Y min (blank=auto)", c.ymin, null, null, v => { c.ymin = (v === "" || v == null || isNaN(v)) ? null : v; repaint(); }, true);
+      numField(r2, "Y max (blank=auto)", c.ymax, null, null, v => { c.ymax = (v === "" || v == null || isNaN(v)) ? null : v; repaint(); }, true);
     }
   };
 
@@ -225,13 +233,13 @@
       else { el = mk("div", "dw-sw off", row); }
       const txt = mk("span", "dw-val", row); txt.style.fontSize = "16px";
       const reflect = (on) => { set(on); txt.textContent = on ? "ON" : "OFF"; };
-      el.onclick = () => { if (!wr) return; const cur = !!liveCache[key(w.bind)]; ENG.slotWrite(w.bind.obj, w.bind.slot, !cur); reflect(!cur); };
+      el.onclick = () => { if (!wr) return; const cur = !!liveCache[key(w.bind)]; writeSlot(w.bind, !cur); reflect(!cur); };
       if (!wr) el.style.cursor = "default";
       reflect(!!liveVal(w.bind));
       return (v) => reflect(v === true || v === 1 || v === "true");
     },
-    config(p, w) {
-      selField(p, "Style", ["switch", "led", "button"], (w.style || {}).kind, v => { (w.style = w.style || {}).kind = v; });
+    config(p, w, repaint) {
+      selField(p, "Style", ["switch", "led", "button"], (w.style || {}).kind, v => { (w.style = w.style || {}).kind = v; repaint(); });
     }
   };
 
@@ -250,53 +258,73 @@
         if (design) return;
         const inp = mk("input", "dw-editin"); inp.value = (typeof cur === "boolean") ? (cur ? 1 : 0) : fmt(cur, c.dp);
         d.replaceWith(inp); inp.focus(); inp.select();
-        const commit = () => { const v = num(inp.value, cur); ENG.slotWrite(w.bind.obj, w.bind.slot, v); inp.replaceWith(d); show(v); };
+        const commit = () => { const v = num(inp.value, cur); writeSlot(w.bind, v); inp.replaceWith(d); show(v); };
         inp.onblur = commit; inp.onkeydown = (e) => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { inp.replaceWith(d); } };
       };
       show(liveVal(w.bind) !== undefined ? liveVal(w.bind) : 0);
       return (v) => show(v);
     },
-    config(p, w, refresh) {
-      const c = w.cfg; textField(p, "Unit", c.unit, v => { c.unit = v; refresh(); });
-      numField(p, "Decimals", c.dp, 0, 6, v => { c.dp = v; refresh(); });
+    config(p, w, repaint) {
+      const c = w.cfg; textField(p, "Unit", c.unit, v => { c.unit = v; repaint(); });
+      numField(p, "Decimals", c.dp, 0, 6, v => { c.dp = v; repaint(); });
     }
   };
 
   // ---- Dropdown (bool/numeric choices or pins, writable) ----
   TYPES.dropdown = {
     label: "Dropdown", accept: ["bool", "float"],
-    defaults: () => ({ title: "Select", span: 3, bind: null, cfg: { mode: "choices", choices: [{ v: 0, label: "Off" }, { v: 1, label: "On" }] } }),
+    defaults: () => ({ title: "Select", span: 3, bind: null, cfg: { mode: "auto", choices: [{ v: 0, label: "Off" }, { v: 1, label: "On" }] } }),
     make(body, w) {
       const c = w.cfg, wr = canWrite(w.bind) && !!w.bind;
       const sel = mk("select", "dw-select", body); sel.disabled = !wr;
       const opts = choiceList(w);
       opts.forEach(o => { const op = mk("option", "", sel); op.value = o.v; op.textContent = o.label; });
-      sel.onchange = () => { if (wr) ENG.slotWrite(w.bind.obj, w.bind.slot, num(sel.value)); };
+      sel.onchange = () => { if (wr) writeSlot(w.bind, num(sel.value)); };
       const show = (v) => { sel.value = String(num(v)); };
       show(liveVal(w.bind) !== undefined ? liveVal(w.bind) : (opts[0] ? opts[0].v : 0));
       return (v) => show(v === true ? 1 : v === false ? 0 : v);
     },
-    config(p, w, refresh) {
+    config(p, w, repaint, rebuild) {
       const c = w.cfg;
-      selField(p, "Choices from", ["choices", "bool", "pins"], c.mode, v => { c.mode = v; refresh(); });
-      if (c.mode === "pins") { mk("div", "seghint", p).textContent = "Uses this chip's valid GPIOs (bind to a pin slot)."; return; }
-      if (c.mode === "bool") { mk("div", "seghint", p).textContent = "Fixed True / False."; return; }
+      selField(p, "Choices from", ["auto", "choices", "bool", "pins"], c.mode || "auto", v => { c.mode = v; rebuild(); });
+      const resolved = resolveMode(w);
+      if ((c.mode || "auto") === "auto") {
+        const slot = w.bind && w.bind.slot;
+        const det = !slot ? "bind a slot to detect its choices"
+          : resolved === "pins" ? "this chip's GPIO pins (from the bound pin slot)"
+          : resolved === "bool" ? "Off / On (boolean slot)"
+          : "the manual choices below";
+        mk("div", "seghint", p).textContent = "Auto — " + det + ".";
+        if (resolved !== "choices") return;     // pins/bool need no manual list
+      } else if (c.mode === "pins") { mk("div", "seghint", p).textContent = "Uses this chip's valid GPIOs (bind to a pin slot)."; return; }
+      else if (c.mode === "bool") { mk("div", "seghint", p).textContent = "Fixed Off / On."; return; }
       mk("label", "", p).textContent = "Choices (value → label)";
       (c.choices || []).forEach((ch, i) => {
         const row = mk("div", "row", p);
-        const nv = mk("input", "", row); nv.type = "number"; nv.value = ch.v; nv.style.flex = "0 0 80px"; nv.oninput = () => { ch.v = num(nv.value); };
-        const nl = mk("input", "", row); nl.value = ch.label; nl.oninput = () => { ch.label = nl.value; };
-        const del = mk("button", "", row); del.textContent = "✕"; del.style.flex = "0 0 32px"; del.onclick = () => { c.choices.splice(i, 1); refresh(); };
+        const nv = mk("input", "", row); nv.type = "number"; nv.value = ch.v; nv.style.flex = "0 0 80px"; nv.oninput = () => { ch.v = num(nv.value); repaint(); };
+        const nl = mk("input", "", row); nl.value = ch.label; nl.oninput = () => { ch.label = nl.value; repaint(); };
+        const del = mk("button", "", row); del.textContent = "✕"; del.style.flex = "0 0 32px"; del.onclick = () => { c.choices.splice(i, 1); rebuild(); };
       });
       const add = mk("button", "", p); add.textContent = "+ add choice"; add.style.width = "100%"; add.style.marginTop = "6px";
-      add.onclick = () => { (c.choices = c.choices || []).push({ v: 0, label: "Item" }); refresh(); };
+      add.onclick = () => { (c.choices = c.choices || []).push({ v: 0, label: "Item" }); rebuild(); };
     }
   };
 
+  // "auto" resolves the choice source from the bound slot: a pin slot -> this
+  // chip's GPIO list, a boolean slot -> Off/On, otherwise the manual choices.
+  function resolveMode(w) {
+    const mode = (w.cfg && w.cfg.mode) || "auto";
+    if (mode !== "auto") return mode;
+    const slot = w.bind && w.bind.slot;
+    if (slot === "pin") return "pins";
+    if (slotType(w.bind && w.bind.obj, slot) === "bool") return "bool";
+    return "choices";
+  }
   function choiceList(w) {
     const c = w.cfg;
-    if (c.mode === "bool") return [{ v: 0, label: "False" }, { v: 1, label: "True" }];
-    if (c.mode === "pins") {
+    const resolved = resolveMode(w);
+    if (resolved === "bool") return [{ v: 0, label: "Off" }, { v: 1, label: "On" }];
+    if (resolved === "pins") {
       const m = ENG.meta() || {}; const t = w.bind && nodeType(w.bind.obj);
       const pins = (t === "AnalogInput" ? m.adcPins : m.dioPins) || [];
       return [{ v: -1, label: "(none)" }].concat(pins.map(p => ({ v: p, label: "GPIO" + p })));
@@ -409,8 +437,12 @@
     numField(r, "Width (cols)", w.span, 1, 12, v => { w.span = clamp(num(v), 1, 12); markDirty(); render(); });
     numField(r, "Height (px)", w.h, 0, 600, v => { w.h = num(v) || null; markDirty(); render(); });
 
-    const before = p.children.length;
-    try { TYPES[w.type].config && TYPES[w.type].config(p, w, () => { markDirty(); render(); renderProps(); }); } catch (e) {}
+    // repaint = re-render the grid only (keeps this panel + the focused input
+    // alive, so typing in a field doesn't lose focus every keystroke); rebuild =
+    // also re-render this panel, for structural changes (add/remove rows, mode).
+    const repaint = () => { markDirty(); render(); };
+    const rebuild = () => { markDirty(); render(); renderProps(); };
+    try { TYPES[w.type].config && TYPES[w.type].config(p, w, repaint, rebuild); } catch (e) {}
 
     const del = mk("button", "del", p); del.textContent = "Delete widget"; del.onclick = () => removeWidget(w.id);
   }

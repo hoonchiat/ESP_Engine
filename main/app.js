@@ -159,6 +159,7 @@ function draw() {
   canvas.setAttribute("width", w); canvas.setAttribute("height", h);
   const bg = $("bg"); if (bg) { bg.setAttribute("width", w); bg.setAttribute("height", h); }
   updateCounts();
+  renderMinimap();
 }
 
 // live value overlay (phase 3 feeds this)
@@ -173,6 +174,83 @@ function applyLive(list) {
   }
   // fan the same frame out to the dashboard (dashboard.js), if any
   for (const cb of liveSubs) { try { cb(list); } catch (e) {} }
+}
+
+// ---------- floating mini-map ----------
+// A scaled overview of the whole sheet (every node + link) plus a rectangle for
+// the visible viewport; click/drag it to pan. The svg's viewBox is the full
+// canvas, so nodes/links draw in canvas coordinates and SVG scaling does the
+// rest. Visibility is user-toggled and persisted; it only shows on the wiresheet.
+let minimapOn = true;
+try { const v = localStorage.getItem("eng_minimap"); if (v !== null) minimapOn = v === "1"; } catch (e) {}
+function renderMinimap() {
+  const box = $("minimap"), svg = $("mmsvg");
+  if (!box || !svg || box.classList.contains("hidden")) return;
+  const cw = Number(canvas.getAttribute("width")) || 1, ch = Number(canvas.getAttribute("height")) || 1;
+  svg.setAttribute("viewBox", "0 0 " + cw + " " + ch);
+  svg.textContent = "";
+  for (const l of links) {
+    const a = nodeById(l.src), b = nodeById(l.dst); if (!a || !b) continue;
+    const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
+    mk("line", { class: "mm-link", x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }, svg);
+  }
+  for (const n of nodes)
+    mk("rect", { class: "mm-node cat-" + groupOf(typeDef(n.type)), x: n.x, y: n.y, width: NODE_W, height: nodeHeight(n), rx: 6 }, svg);
+  const stage = canvas.parentElement;
+  mk("rect", { class: "mm-view", x: stage.scrollLeft, y: stage.scrollTop, width: stage.clientWidth, height: stage.clientHeight }, svg);
+  positionMinimap();
+}
+// cheap per-scroll updates: move the viewport rect and re-pin the panel
+function updateMinimapView() {
+  const box = $("minimap"); if (!box || box.classList.contains("hidden")) return;
+  const r = $("mmsvg") && $("mmsvg").querySelector(".mm-view");
+  if (r) { const s = canvas.parentElement;
+    r.setAttribute("x", s.scrollLeft); r.setAttribute("y", s.scrollTop);
+    r.setAttribute("width", s.clientWidth); r.setAttribute("height", s.clientHeight); }
+  positionMinimap();
+}
+function positionMinimap() {
+  const box = $("minimap"); if (!box || box.classList.contains("hidden")) return;
+  const s = canvas.parentElement, mw = box.offsetWidth || 212, mh = box.offsetHeight || 160;
+  box.style.left = Math.max(0, s.scrollLeft + s.clientWidth - mw - 16) + "px";
+  box.style.top  = Math.max(0, s.scrollTop + s.clientHeight - mh - 16) + "px";
+}
+function applyMinimap() {
+  const box = $("minimap"), btn = $("btnMinimap"); if (!box) return;
+  const show = minimapOn && currentView === "wiresheet";
+  box.classList.toggle("hidden", !show);
+  if (btn) btn.classList.toggle("primary", minimapOn);
+  if (show) renderMinimap();
+}
+function setMinimap(on) {
+  minimapOn = on;
+  try { localStorage.setItem("eng_minimap", on ? "1" : "0"); } catch (e) {}
+  applyMinimap();
+}
+function initMinimap() {
+  const box = $("minimap"), svg = $("mmsvg"), btn = $("btnMinimap");
+  if (btn) btn.addEventListener("click", () => setMinimap(!minimapOn));
+  const x = box && box.querySelector(".mm-x");
+  if (x) x.addEventListener("click", () => setMinimap(false));
+  const stage = canvas.parentElement;
+  stage.addEventListener("scroll", updateMinimapView, { passive: true });
+  if (svg) {
+    let panning = false;
+    const pan = (e) => {
+      const m = svg.getScreenCTM(); if (!m) return;
+      const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+      const loc = pt.matrixTransform(m.inverse());          // -> canvas coords
+      stage.scrollLeft = loc.x - stage.clientWidth / 2;
+      stage.scrollTop  = loc.y - stage.clientHeight / 2;
+      updateMinimapView(); e.preventDefault();
+    };
+    svg.addEventListener("pointerdown", (e) => { panning = true; try { svg.setPointerCapture(e.pointerId); } catch (err) {} pan(e); });
+    svg.addEventListener("pointermove", (e) => { if (panning) pan(e); });
+    const stop = () => { panning = false; };
+    svg.addEventListener("pointerup", stop);
+    svg.addEventListener("pointercancel", stop);
+  }
+  applyMinimap();
 }
 
 // ---------- library ----------
@@ -863,6 +941,7 @@ function setView(v) {
   try { localStorage.setItem("eng_view", v); } catch (e) {}
   if (v === "dashboard" && window.DASH) window.DASH.activate();
   if (v === "wiresheet") redraw();
+  applyMinimap();                         // hide on dashboard, restore on wiresheet
 }
 function initViewSwitch() {
   document.querySelectorAll("#viewSwitch .seg").forEach(b =>
@@ -902,6 +981,7 @@ async function finishInit() {
   const ver = $("ver"); if (ver) ver.textContent = META.version ? "v" + META.version : "";
   renderLibrary();
   initLibSplit();
+  initMinimap();
   const p = await fetchJSON("/api/program", 3);
   if (p) loadProgram(p); else redraw();
   openLive();
