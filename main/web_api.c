@@ -102,7 +102,7 @@ static esp_err_t program_post(httpd_req_t *req) {
     }
     buf[total] = '\0';
 
-    char err[80] = {0};
+    char err[128] = {0};   // room for the reason + object/slot/value detail
     esp_err_t e = engine_apply_json(buf, total, err, sizeof(err));
     free(buf);
 

@@ -418,6 +418,14 @@ static const char *parse_link(program_t *np, cJSON *jl) {
 
 esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen) {
     const char *emsg = "error";
+    // Optional detail appended to the error so a rejection names the offending
+    // object (and slot/value) instead of just the reason. Each failing check
+    // sets these inline right before `goto fail`; left unset = no detail.
+    const char *edet_name = NULL;  // object name, or NULL for no detail
+    int         edet_id   = 0;     // object id
+    const char *edet_slot = NULL;  // slot name, or NULL to omit the slot
+    long long   edet_val  = 0;     // offending numeric value for that slot
+    int         edet_hasval = 0;   // 1 if edet_val is meaningful
     const char *end = json + len;
     const char *root = sk_ws(json, end);
     if (root >= end || *root != '{') { if (err) snprintf(err, errlen, "invalid JSON"); return ESP_FAIL; }
@@ -458,20 +466,20 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
         obj_inst_t *o = &np->objs[i];
         const obj_type_t *t = obj_type(o->type);
         for (uint16_t j = 0; j < i; j++) {
-            if (strcmp(np->objs[j].name, o->name) == 0) { emsg = "duplicate object name"; goto fail; }
-            if (np->objs[j].id == o->id)                { emsg = "duplicate object id";   goto fail; }
+            if (strcmp(np->objs[j].name, o->name) == 0) { emsg = "duplicate object name"; edet_name = o->name; edet_id = o->id; goto fail; }
+            if (np->objs[j].id == o->id)                { emsg = "duplicate object id";   edet_name = o->name; edet_id = o->id; goto fail; }
         }
         int ps = slot_index(t, "pin");
         if (ps >= 0) {
             int pin = (int)o->slots[ps].v.f;
-            if      (strcmp(t->name, "AnalogInput") == 0)  { if (!pin_is_adc(pin)) { emsg = "AnalogInput pin must be GPIO0-6"; goto fail; } }
+            if      (strcmp(t->name, "AnalogInput") == 0)  { if (!pin_is_adc(pin)) { emsg = "pin is not an ADC-capable GPIO on this chip"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; } }
             else if (strcmp(t->name, "AnalogOutput") == 0) {
                 // AnalogOutput's pin is a DAC channel (WROOM) or inert (C6/S3), not a generic GPIO.
 #if SOC_DAC_SUPPORTED
-                if (pin != 25 && pin != 26) { emsg = "AnalogOutput pin must be GPIO25 or 26 (DAC)"; goto fail; }
+                if (pin != 25 && pin != 26) { emsg = "AnalogOutput pin must be GPIO25 or 26 (DAC)"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; }
 #endif
             }
-            else                                           { if (!pin_is_dio(pin)) { emsg = "invalid digital pin"; goto fail; } }
+            else                                           { if (!pin_is_dio(pin)) { emsg = "pin is not a valid digital GPIO on this chip"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; } }
         }
     }
     // duplicate pin across objects
@@ -488,7 +496,7 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
 #if !SOC_DAC_SUPPORTED
             if (strcmp(tj->name, "AnalogOutput") == 0) continue;
 #endif
-            if ((int)np->objs[j].slots[pj].v.f == a) { emsg = "two objects share a pin"; goto fail; }
+            if ((int)np->objs[j].slots[pj].v.f == a) { emsg = "two objects share a pin"; edet_name = np->objs[j].name; edet_id = np->objs[j].id; edet_slot = "pin"; edet_val = a; edet_hasval = 1; goto fail; }
         }
     }
 
@@ -511,9 +519,9 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
             int inst = (int)np->objs[i].slots[si].v.f;
             if (inst < 0) continue;                       // -1 = not mapped to BACnet
             int maxinst = (grp == 5) ? 1 : 7;             // AO limited to the 2 DAC channels
-            if (inst > maxinst) { emsg = (grp == 5) ? "AO instance must be 0-1" : "BACnet instance must be 0-7"; goto fail; }
+            if (inst > maxinst) { emsg = (grp == 5) ? "AO instance must be 0-1" : "BACnet instance must be 0-7"; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
             for (int k = 0; k < nu; k++)
-                if (used[k].grp == grp && used[k].inst == inst) { emsg = "two objects share a BACnet instance"; goto fail; }
+                if (used[k].grp == grp && used[k].inst == inst) { emsg = "two objects share a BACnet instance"; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
             used[nu].grp = grp; used[nu].inst = inst; nu++;
         }
     }
@@ -559,8 +567,19 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
     return ESP_OK;
 
 fail:
-    if (err) snprintf(err, errlen, "%s", emsg);
-    ESP_LOGW(TAG, "apply rejected: %s", emsg);
+    if (err && errlen) {
+        int k = snprintf(err, errlen, "%s", emsg);
+        if (k < 0) k = 0;
+        if (edet_name && (size_t)k < errlen) {
+            if (edet_slot && edet_hasval)
+                snprintf(err + k, errlen - k, " on \"%s\" (id %d, slot %s=%lld)", edet_name, edet_id, edet_slot, edet_val);
+            else if (edet_slot)
+                snprintf(err + k, errlen - k, " on \"%s\" (id %d, slot %s)", edet_name, edet_id, edet_slot);
+            else
+                snprintf(err + k, errlen - k, " on \"%s\" (id %d)", edet_name, edet_id);
+        }
+    }
+    ESP_LOGW(TAG, "apply rejected: %s", (err && err[0]) ? err : emsg);
     free(np);
     return ESP_FAIL;
 }
@@ -648,7 +667,7 @@ void engine_init(void) {
 
     char *json = NULL; size_t sz = 0;
     if (load_blob(&json, &sz) == ESP_OK && json) {
-        char errbuf[64];
+        char errbuf[128];
         if (engine_apply_json(json, sz, errbuf, sizeof(errbuf)) != ESP_OK)
             ESP_LOGW(TAG, "saved program rejected: %s", errbuf);
         else
