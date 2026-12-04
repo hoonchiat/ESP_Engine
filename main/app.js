@@ -18,6 +18,9 @@ let clipboard = null;           // {nodes:[...], links:[...]}
 let statusTimer = 0;
 let dirty = false;              // unsaved structural changes -> Program enabled
 let programmed = new Set();     // node ids that exist in the RUNNING engine (safe to live-edit)
+let currentView = "wiresheet";  // "wiresheet" | "dashboard"
+const liveSubs = new Set();     // dashboard callbacks fed each /ws live frame
+const readySubs = new Set();    // callbacks fired once META is loaded
 
 // ---------- meta helpers ----------
 const typeDef = (name) => META.types.find(t => t.name === name);
@@ -29,6 +32,9 @@ const inSlots    = (t) => typeDef(t).slots.filter(s => s.dir === "in");
 const outSlots   = (t) => typeDef(t).slots.filter(s => s.dir === "out");
 const nodeById   = (id) => nodes.find(n => n.id === id);
 const inLinked = (id, slot) => links.some(l => l.dst === id && l.dstSlot === slot);
+// firmware capacity (from /api/meta; fall back to the known ceilings)
+const maxObjs  = () => (META && META.maxObjs)  || 128;
+const maxLinks = () => (META && META.maxLinks) || 300;
 
 function uniqueName(base) {
   if (!nodes.some(n => n.name === base)) return base;
@@ -152,6 +158,8 @@ function draw() {
   for (const n of nodes) { w = Math.max(w, n.x + NODE_W + 120); h = Math.max(h, n.y + nodeHeight(n) + 120); }
   canvas.setAttribute("width", w); canvas.setAttribute("height", h);
   const bg = $("bg"); if (bg) { bg.setAttribute("width", w); bg.setAttribute("height", h); }
+  updateCounts();
+  renderMinimap();
 }
 
 // live value overlay (phase 3 feeds this)
@@ -164,29 +172,179 @@ function applyLive(list) {
     const type = slotDef(n.type, it.slot).type;
     el.textContent = el.dataset.name + "=" + fmt(it.v, type);
   }
+  // fan the same frame out to the dashboard (dashboard.js), if any
+  for (const cb of liveSubs) { try { cb(list); } catch (e) {} }
+}
+
+// ---------- floating mini-map ----------
+// A scaled overview of the whole sheet (every node + link) plus a rectangle for
+// the visible viewport; click/drag it to pan. The svg's viewBox is the full
+// canvas, so nodes/links draw in canvas coordinates and SVG scaling does the
+// rest. Visibility is user-toggled and persisted; it only shows on the wiresheet.
+let minimapOn = true;
+try { const v = localStorage.getItem("eng_minimap"); if (v !== null) minimapOn = v === "1"; } catch (e) {}
+function renderMinimap() {
+  const box = $("minimap"), svg = $("mmsvg");
+  if (!box || !svg || box.classList.contains("hidden")) return;
+  const cw = Number(canvas.getAttribute("width")) || 1, ch = Number(canvas.getAttribute("height")) || 1;
+  svg.setAttribute("viewBox", "0 0 " + cw + " " + ch);
+  svg.textContent = "";
+  for (const l of links) {
+    const a = nodeById(l.src), b = nodeById(l.dst); if (!a || !b) continue;
+    const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
+    mk("line", { class: "mm-link", x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }, svg);
+  }
+  for (const n of nodes)
+    mk("rect", { class: "mm-node cat-" + groupOf(typeDef(n.type)), x: n.x, y: n.y, width: NODE_W, height: nodeHeight(n), rx: 6 }, svg);
+  const stage = canvas.parentElement;
+  mk("rect", { class: "mm-view", x: stage.scrollLeft, y: stage.scrollTop, width: stage.clientWidth, height: stage.clientHeight }, svg);
+  positionMinimap();
+}
+// cheap per-scroll updates: move the viewport rect and re-pin the panel
+function updateMinimapView() {
+  const box = $("minimap"); if (!box || box.classList.contains("hidden")) return;
+  const r = $("mmsvg") && $("mmsvg").querySelector(".mm-view");
+  if (r) { const s = canvas.parentElement;
+    r.setAttribute("x", s.scrollLeft); r.setAttribute("y", s.scrollTop);
+    r.setAttribute("width", s.clientWidth); r.setAttribute("height", s.clientHeight); }
+  positionMinimap();
+}
+function positionMinimap() {
+  const box = $("minimap"); if (!box || box.classList.contains("hidden")) return;
+  const s = canvas.parentElement, mw = box.offsetWidth || 212, mh = box.offsetHeight || 160;
+  box.style.left = Math.max(0, s.scrollLeft + s.clientWidth - mw - 16) + "px";
+  box.style.top  = Math.max(0, s.scrollTop + s.clientHeight - mh - 16) + "px";
+}
+function applyMinimap() {
+  const box = $("minimap"), btn = $("btnMinimap"); if (!box) return;
+  const show = minimapOn && currentView === "wiresheet";
+  box.classList.toggle("hidden", !show);
+  if (btn) btn.classList.toggle("primary", minimapOn);
+  if (show) renderMinimap();
+}
+function setMinimap(on) {
+  minimapOn = on;
+  try { localStorage.setItem("eng_minimap", on ? "1" : "0"); } catch (e) {}
+  applyMinimap();
+}
+function initMinimap() {
+  const box = $("minimap"), svg = $("mmsvg"), btn = $("btnMinimap");
+  if (btn) btn.addEventListener("click", () => setMinimap(!minimapOn));
+  const x = box && box.querySelector(".mm-x");
+  if (x) x.addEventListener("click", () => setMinimap(false));
+  const stage = canvas.parentElement;
+  stage.addEventListener("scroll", updateMinimapView, { passive: true });
+  if (svg) {
+    let panning = false;
+    const pan = (e) => {
+      const m = svg.getScreenCTM(); if (!m) return;
+      const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+      const loc = pt.matrixTransform(m.inverse());          // -> canvas coords
+      stage.scrollLeft = loc.x - stage.clientWidth / 2;
+      stage.scrollTop  = loc.y - stage.clientHeight / 2;
+      updateMinimapView(); e.preventDefault();
+    };
+    svg.addEventListener("pointerdown", (e) => { panning = true; try { svg.setPointerCapture(e.pointerId); } catch (err) {} pan(e); });
+    svg.addEventListener("pointermove", (e) => { if (panning) pan(e); });
+    const stop = () => { panning = false; };
+    svg.addEventListener("pointerup", stop);
+    svg.addEventListener("pointercancel", stop);
+  }
+  applyMinimap();
 }
 
 // ---------- library ----------
 const LIB_GROUPS = { input: "Inputs", control: "Control", output: "Outputs", bacnet: "BACnet" };
 const groupOf = (t) => t.name.indexOf("BACnet") === 0 ? "bacnet" : t.category;
+// collapse state for library sections, persisted per browser
+const COLLAPSE_KEY = "eng_libcollapse";
+function loadCollapse() { try { const r = localStorage.getItem(COLLAPSE_KEY); if (r) return JSON.parse(r) || {}; } catch (e) {} return {}; }
+function saveCollapse(c) { try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(c)); } catch (e) {} }
+// A collapsible section: a clickable header (caret + title + optional right-side
+// controls) over a body. Clicking the header toggles, except on the controls.
+function makeSection(key, title, headerExtra, onToggle) {
+  const col = loadCollapse();
+  const sec = document.createElement("div"); sec.className = "lib-sec" + (col[key] ? " collapsed" : "");
+  const hdr = document.createElement("div"); hdr.className = "lib-group";
+  const car = document.createElement("span"); car.className = "caret"; car.textContent = "▾";
+  const lbl = document.createElement("span"); lbl.className = "secname"; lbl.textContent = title;
+  hdr.appendChild(car); hdr.appendChild(lbl);
+  if (headerExtra) hdr.appendChild(headerExtra);
+  const body = document.createElement("div"); body.className = "lib-secbody";
+  hdr.addEventListener("click", (e) => {
+    if (e.target.closest(".ulbar")) return;             // header controls act, not toggle
+    const c = loadCollapse(); const now = !sec.classList.contains("collapsed");
+    c[key] = now; sec.classList.toggle("collapsed", now); saveCollapse(c);
+    if (onToggle) onToggle(now);
+  });
+  sec.appendChild(hdr); sec.appendChild(body);
+  return { sec, body, hdr };
+}
 function renderLibrary() {
-  const lib = $("library"); lib.textContent = "";
+  const host = $("libTypes"); if (!host) return; host.textContent = "";
   for (const g in LIB_GROUPS) {
     const types = META.types.filter(t => groupOf(t) === g);
     if (!types.length) continue;
-    const hdr = document.createElement("div"); hdr.className = "lib-group"; hdr.textContent = LIB_GROUPS[g]; lib.appendChild(hdr);
+    const { sec, body } = makeSection("type_" + g, LIB_GROUPS[g]);
     types.forEach(t => {
       const d = document.createElement("div");
       d.className = "lib-item cat-" + g; d.draggable = true;
       d.innerHTML = `<span class="dot"></span>${t.name}`;
       d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/type", t.name));
-      lib.appendChild(d);
+      body.appendChild(d);
     });
+    host.appendChild(sec);
   }
+  renderUserLib();
+}
+// Draggable divider between the object-type list and My Library: sets an explicit
+// height on #libUser (the types region flexes to fill the rest). Persisted.
+const LIBSPLIT_KEY = "eng_libsplit";
+function userMax() { const a = $("library"); return a ? Math.max(80, a.getBoundingClientRect().height * 0.62) : 9999; }
+function clampUser() {
+  const user = $("libUser"); if (!user || !user.style.height) return;
+  const h = parseInt(user.style.height, 10), m = userMax();
+  if (h > m) user.style.height = Math.round(m) + "px";
+}
+// Keep the My Library panel height sane vs its collapsed state: collapsed shrinks
+// to just the header; expanded restores the stored drag height.
+function applyUserHeight(collapsed) {
+  const user = $("libUser"); if (!user) return;
+  if (collapsed) { user.style.height = ""; return; }
+  const stored = parseInt(localStorage.getItem(LIBSPLIT_KEY) || "", 10);
+  if (stored > 0) { user.style.height = stored + "px"; clampUser(); }
+}
+function initLibSplit() {
+  const split = $("libSplit"), user = $("libUser"), aside = $("library");
+  if (!split || !user || !aside) return;
+  if (!loadCollapse().userlib) applyUserHeight(false);     // restore unless My Library is collapsed
+  let drag = null;
+  split.addEventListener("pointerdown", (e) => {
+    if (loadCollapse().userlib) return;                    // nothing to resize while collapsed
+    drag = { y: e.clientY, h: user.getBoundingClientRect().height };
+    split.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  split.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    let nh = drag.h + (drag.y - e.clientY);                // drag up grows My Library
+    nh = Math.max(60, Math.min(nh, userMax()));
+    user.style.height = nh + "px";
+  });
+  const end = () => {
+    if (!drag) return; drag = null;
+    try { localStorage.setItem(LIBSPLIT_KEY, String(Math.round(user.getBoundingClientRect().height))); } catch (err) {}
+  };
+  split.addEventListener("pointerup", end);
+  split.addEventListener("pointercancel", end);
+  window.addEventListener("resize", clampUser);
 }
 
 // ---------- node ops ----------
 function addNode(type, x, y) {
+  if (nodes.length >= maxObjs()) {
+    setStatus("object limit reached (" + maxObjs() + ") — delete some to add more", "err", 4000);
+    return null;
+  }
   const t = typeDef(type);
   const n = { id: nextId++, type, name: uniqueName(type), order: nodes.length,
               x: Math.round(x), y: Math.round(y), vals: {} };
@@ -207,6 +365,7 @@ function addLink(src, srcSlot, dst, dstSlot) {
   if (sdD.dir !== "in")  return "target must be an input";
   if (sdS.type !== sdD.type) return "type mismatch (" + sdS.type + " → " + sdD.type + ")";
   if (inLinked(dst, dstSlot)) return "input already linked";
+  if (links.length >= maxLinks()) return "link limit reached (" + maxLinks() + ")";
   links.push({ src, srcSlot, dst, dstSlot }); setDirty(true); redraw(); return null;
 }
 
@@ -237,12 +396,44 @@ function liveSet(id, slot, value) {
     .catch(() => setStatus("set failed", "err", 4000));
 }
 
+// A dashboard widget just wrote a slot live (via ENG.slotWrite). Mirror the new
+// value into the wiresheet's in-memory model, exactly as the property panel does
+// on its own edits (n.vals, coerced to the slot's type). Without this the two
+// views disagree -- the dashboard shows the new value but the wiresheet keeps the
+// old one -- and a later Program from the wiresheet would clobber the device with
+// the stale value. The slot may belong to an object not yet Programmed; n.vals is
+// still the right place for it (it ships on the next Program, like a panel edit).
+function syncVal(id, slot, value) {
+  const n = nodeById(id); if (!n) return;
+  const td = typeDef(n.type), sd = td && td.slots.find(x => x.name === slot);
+  if (!sd || sd.dir === "out") return;          // out slots aren't held in n.vals
+  n.vals[slot] = (sd.type === "bool") ? !!value : Number(value);
+}
+
 // actual scan-cycle time readout (vs the configured period)
 function updateScanTime(us) {
   const el = $("scanActual"); if (!el) return;
   const ms = us / 1000, period = Number($("scanMs").value) || 50;
   el.textContent = "actual " + ms.toFixed(ms < 10 ? 2 : 1) + " ms";
   el.className = "scanact" + (ms > period ? " over" : (ms > period * 0.8 ? " warn" : ""));
+}
+
+// objects/links in use vs the firmware capacity (beside the scan readout) so an
+// engineer can see how close a sheet is to the MAX_OBJS / MAX_LINKS ceilings.
+function updateCounts() {
+  const el = $("countReadout"); if (!el) return;
+  const oMax = maxObjs(), lMax = maxLinks();
+  const cls = (n, max) => n >= max ? "over" : (n >= max * 0.8 ? "warn" : "");
+  const part = (label, n, max) => {
+    const s = document.createElement("span");
+    s.className = "cn " + cls(n, max);
+    s.textContent = label + " " + n + "/" + max;
+    return s;
+  };
+  el.textContent = "";
+  el.appendChild(part("obj", nodes.length, oMax));
+  el.appendChild(document.createTextNode(" · "));
+  el.appendChild(part("links", links.length, lMax));
 }
 
 // ---------- property panel ----------
@@ -405,7 +596,12 @@ canvas.addEventListener("dragover", (e) => e.preventDefault());
 canvas.addEventListener("drop", (e) => {
   e.preventDefault();
   const type = e.dataTransfer.getData("text/type");
-  if (type && typeDef(type)) { const loc = toLocal(e); addNode(type, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); }
+  if (type && typeDef(type)) { const loc = toLocal(e); addNode(type, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); return; }
+  const gi = e.dataTransfer.getData("text/group");
+  if (gi !== "") {
+    const g = loadUserLib().groups[Number(gi)];
+    if (g) { const loc = toLocal(e); instantiateGroup(g, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); }
+  }
 });
 
 // ---------- context menu (add object) ----------
@@ -442,6 +638,7 @@ document.addEventListener("keydown", (e) => {
   }
   else if ((e.ctrlKey || e.metaKey) && e.key === "c") { copySel(); }
   else if ((e.ctrlKey || e.metaKey) && e.key === "v") { pasteClip(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") { e.preventDefault(); saveSelectionAsGroup(); }
 });
 function copySel() {
   if (!sel.size) return;
@@ -450,17 +647,32 @@ function copySel() {
   clipboard = JSON.parse(JSON.stringify({ nodes: ns, links: ls }));
   setStatus(ns.length + " copied", "");
 }
-function pasteClip() {
-  if (!clipboard) return;
+// Clone a cluster (nodes + the links whose both ends are in the cluster) onto the
+// sheet with fresh ids, unique names and remapped links. `place(srcNode)` returns
+// the {x,y} for each new node. All-or-nothing on the limits: if the cluster won't
+// fit, nothing is added. Shared by paste and by stamping a User Library group.
+function stampCluster(srcNodes, srcLinks, place) {
+  if (nodes.length + srcNodes.length > maxObjs()) {
+    setStatus("would exceed the object limit (" + maxObjs() + ")", "err", 4000); return false;
+  }
+  if (links.length + srcLinks.length > maxLinks()) {
+    setStatus("would exceed the link limit (" + maxLinks() + ")", "err", 4000); return false;
+  }
   const idMap = {}; sel = new Set();
-  for (const c of clipboard.nodes) {
+  for (const c of srcNodes) {
+    const pos = place(c);
     const n = { id: nextId++, type: c.type, name: uniqueName(c.name), order: nodes.length,
-                x: c.x + 24, y: c.y + 24, vals: JSON.parse(JSON.stringify(c.vals)) };
+                x: Math.round(pos.x), y: Math.round(pos.y), vals: JSON.parse(JSON.stringify(c.vals)) };
     idMap[c.id] = n.id; nodes.push(n); sel.add(n.id);
   }
-  for (const l of clipboard.links)
+  for (const l of srcLinks)
     if (idMap[l.src] && idMap[l.dst]) links.push({ src: idMap[l.src], srcSlot: l.srcSlot, dst: idMap[l.dst], dstSlot: l.dstSlot });
   setDirty(true); renderProps(); redraw();
+  return true;
+}
+function pasteClip() {
+  if (!clipboard) return;
+  stampCluster(clipboard.nodes, clipboard.links, (n) => ({ x: n.x + 24, y: n.y + 24 }));
 }
 
 // ---------- program / clear / scan ----------
@@ -497,6 +709,7 @@ $("scanMs").addEventListener("change", () => {
 // ---------- backup / restore ----------
 function doBackup() {
   const data = serialize();
+  if (window.DASH && window.DASH.serialize) data.dashboard = window.DASH.serialize();
   data.meta = { chip: (META && META.chip) || "?", version: (META && META.version) || "", savedAt: new Date().toISOString() };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -511,7 +724,7 @@ function restoreFrom(text) {
   for (const o of (p.objects || [])) {
     if (!typeDef(o.type)) { issues.push((o.name || "?") + ": type '" + o.type + "' not on this " + META.chip); continue; }
     const sl = o.slots || {};
-    if ("pin" in sl && sl.pin >= 0) {
+    if ("pin" in sl && sl.pin >= 0 && o.type !== "AnalogOutput") {  // AO pin is a DAC channel / inert, not a generic GPIO
       const ok = (o.type === "AnalogInput") ? adc.has(sl.pin) : dio.has(sl.pin);
       if (!ok) issues.push((o.name || "?") + ": GPIO" + sl.pin + " invalid on this " + META.chip);
     }
@@ -524,6 +737,7 @@ function restoreFrom(text) {
     (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (fix before Program)?";
   if (!confirm(msg)) return;
   loadProgram(p, true);
+  if (p.dashboard) ensureDashboard().then(() => { if (window.DASH && window.DASH.load) window.DASH.load(p.dashboard); });
   setStatus(issues.length ? ("restored, " + issues.length + " issue(s)") : "restored ✓", issues.length ? "err" : "ok", 5000);
 }
 $("btnBackup").addEventListener("click", doBackup);
@@ -533,6 +747,177 @@ $("restoreFile").addEventListener("change", (e) => {
   const rd = new FileReader(); rd.onload = () => restoreFrom(rd.result); rd.readAsText(f);
   e.target.value = "";
 });
+$("libImportFile").addEventListener("change", (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader(); rd.onload = () => importUserLib(rd.result); rd.readAsText(f);
+  e.target.value = "";
+});
+
+// ---------- user library (reusable object/link groups) ----------
+// A cross-controller, design-time asset owned by the browser (localStorage), not
+// by any one device. Export/Import moves it between machines. No firmware state.
+function loadUserLib() {
+  try {
+    const raw = localStorage.getItem("eng_userlib");
+    if (raw) { const o = JSON.parse(raw); if (o && Array.isArray(o.groups)) return o; }
+  } catch (e) {}
+  return { version: 1, groups: [] };
+}
+function saveUserLib(lib) {
+  try { localStorage.setItem("eng_userlib", JSON.stringify(lib)); return true; }
+  catch (e) { setStatus("could not save library (storage full?)", "err", 4000); return false; }
+}
+// major.minor.patch compare, ignoring any -dev/-rc suffix. >0 => a is newer than b.
+function cmpVer(a, b) {
+  const parse = (s) => String(s || "0").split("-")[0].split(".").map(x => parseInt(x, 10) || 0);
+  const A = parse(a), B = parse(b);
+  for (let i = 0; i < 3; i++) { const d = (A[i] || 0) - (B[i] || 0); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+// Capture the current selection as a group payload (nodes + internal links),
+// same rule as copySelection: only links whose BOTH ends are selected.
+function captureGroup() {
+  const ns = nodes.filter(n => sel.has(n.id));
+  const ls = links.filter(l => sel.has(l.src) && sel.has(l.dst));
+  return JSON.parse(JSON.stringify({
+    nodes: ns.map(n => ({ id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, vals: n.vals })),
+    links: ls.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
+  }));
+}
+function saveSelectionAsGroup() {
+  if (!sel.size) { setStatus("select objects first", "err", 3000); return; }
+  const name = (prompt("Group name:") || "").trim();
+  if (!name) return;
+  const lib = loadUserLib(), cap = captureGroup();
+  const grp = { name, savedAt: new Date().toISOString(),
+                chip: (META && META.chip) || "?", fwVersion: (META && META.version) || "",
+                nodes: cap.nodes, links: cap.links };
+  const i = lib.groups.findIndex(g => g.name === name);
+  if (i >= 0) { if (!confirm("A group named \"" + name + "\" exists. Overwrite it?")) return; lib.groups[i] = grp; }
+  else lib.groups.push(grp);
+  if (saveUserLib(lib)) { renderUserLib(); setStatus("saved \"" + name + "\" (" + cap.nodes.length + " obj / " + cap.links.length + " links)", "ok", 3000); }
+}
+// Stamp a saved group onto the sheet at (originX, originY) = the group's top-left.
+// Every check is done BEFORE anything is placed (no incomplete paste); relative
+// positions are preserved by translating the whole cluster as a rigid unit.
+function instantiateGroup(grp, originX, originY) {
+  if (!grp || !grp.nodes || !grp.nodes.length) return;
+  const links0 = Array.isArray(grp.links) ? grp.links : [];
+  // 1. limit pre-check (whole group)
+  const freeO = maxObjs() - nodes.length, freeL = maxLinks() - links.length;
+  if (grp.nodes.length > freeO || links0.length > freeL) {
+    setStatus("group needs " + grp.nodes.length + " obj / " + links0.length +
+              " links — only " + freeO + " / " + freeL + " free", "err", 5000);
+    return;
+  }
+  // 2. type pre-check — any unsupported type refuses the whole stamp
+  const missing = [...new Set(grp.nodes.map(n => n.type).filter(t => !typeDef(t)))];
+  if (missing.length) {
+    setStatus("group not loaded — type(s) not on this " + META.chip + ": " + missing.join(", "), "err", 6000);
+    return;
+  }
+  // 3. compatibility warnings -> one soft confirm (cancel = add nothing)
+  const warns = [];
+  if (cmpVer(grp.fwVersion, META.version) > 0)
+    warns.push("saved on v" + grp.fwVersion + "; this controller runs v" + (META.version || "?") +
+               " (older) — some objects/slots may behave differently.");
+  if (grp.chip && META.chip && grp.chip !== META.chip) {
+    const adc = new Set(META.adcPins), dio = new Set(META.dioPins);
+    for (const o of grp.nodes) {
+      const sl = o.vals || {};
+      if ("pin" in sl && sl.pin >= 0 && o.type !== "AnalogOutput") {
+        const ok = (o.type === "AnalogInput") ? adc.has(sl.pin) : dio.has(sl.pin);
+        if (!ok) warns.push((o.name || "?") + ": GPIO" + sl.pin + " invalid on this " + META.chip + " — reassign before Program.");
+      }
+    }
+  }
+  if (warns.length && !confirm("Load group \"" + grp.name + "\" (from " + (grp.chip || "?") +
+      " v" + (grp.fwVersion || "?") + ")?\n\n- " + warns.slice(0, 12).join("\n- ") +
+      (warns.length > 12 ? "\n…and " + (warns.length - 12) + " more" : ""))) return;
+  // 4. stamp with relative positions preserved (rigid translate to the drop point)
+  let minX = Infinity, minY = Infinity;
+  for (const n of grp.nodes) { if (n.x < minX) minX = n.x; if (n.y < minY) minY = n.y; }
+  const ok = stampCluster(grp.nodes, links0, (n) => ({ x: originX + (n.x - minX), y: originY + (n.y - minY) }));
+  if (ok) setStatus("placed \"" + grp.name + "\" (" + grp.nodes.length + " obj)", "ok", 3000);
+}
+function renameGroup(idx) {
+  const lib = loadUserLib(), g = lib.groups[idx]; if (!g) return;
+  const name = (prompt("Rename group:", g.name) || "").trim();
+  if (!name || name === g.name) return;
+  if (lib.groups.some((x, i) => i !== idx && x.name === name)) { setStatus("a group with that name exists", "err", 3000); return; }
+  g.name = name; if (saveUserLib(lib)) renderUserLib();
+}
+function deleteGroup(idx) {
+  const lib = loadUserLib(), g = lib.groups[idx]; if (!g) return;
+  if (!confirm("Delete group \"" + g.name + "\"?")) return;
+  lib.groups.splice(idx, 1); if (saveUserLib(lib)) { renderUserLib(); setStatus("deleted \"" + g.name + "\"", "", 2500); }
+}
+function exportUserLib() {
+  const lib = loadUserLib();
+  if (!lib.groups.length) { setStatus("library is empty", "err", 3000); return; }
+  const blob = new Blob([JSON.stringify(lib, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "user_library_" + Date.now() + ".json";
+  a.click(); URL.revokeObjectURL(a.href);
+  setStatus("library exported ✓", "ok", 3000);
+}
+function importUserLib(text) {
+  let p; try { p = JSON.parse(text); } catch (e) { setStatus("import: invalid JSON", "err", 5000); return; }
+  if (!p || !Array.isArray(p.groups)) { setStatus("import: not a library file", "err", 5000); return; }
+  const lib = loadUserLib(); let added = 0;
+  for (const g of p.groups) {
+    if (!g || !g.name || !Array.isArray(g.nodes)) continue;
+    let name = g.name;
+    while (lib.groups.some(x => x.name === name)) name += "_2";
+    lib.groups.push({ name, savedAt: g.savedAt || new Date().toISOString(),
+                      chip: g.chip || "?", fwVersion: g.fwVersion || "",
+                      nodes: g.nodes, links: Array.isArray(g.links) ? g.links : [] });
+    added++;
+  }
+  if (saveUserLib(lib)) { renderUserLib(); setStatus("imported " + added + " group(s)", "ok", 3000); }
+}
+// "My Library" section appended to the object library (#library), below the types.
+// icons for the My Library action bar (currentColor = follow theme)
+const UL_ICONS = {
+  save:     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>',
+  upload:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V9"/><path d="M7 14l5-5 5 5"/><path d="M4 3h16"/></svg>',
+};
+function renderUserLib() {
+  const host = $("libUser"); if (!host) return; host.textContent = "";
+  const store = loadUserLib();
+  const bar = document.createElement("div"); bar.className = "ulbar";
+  const mkbtn = (aria, title, svg, fn) => {
+    const b = document.createElement("button"); b.className = "iconbtn-sm"; b.title = title;
+    b.setAttribute("aria-label", aria); b.innerHTML = svg;
+    b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
+    return b;
+  };
+  bar.appendChild(mkbtn("Save selection as group", "Save the selected objects + links as a reusable group (Ctrl+G)", UL_ICONS.save, saveSelectionAsGroup));
+  bar.appendChild(mkbtn("Export library", "Download the whole library as a .json file", UL_ICONS.download, exportUserLib));
+  bar.appendChild(mkbtn("Import library", "Merge a library .json file into this browser", UL_ICONS.upload, () => $("libImportFile").click()));
+  const { sec, body } = makeSection("userlib", "My Library", bar, applyUserHeight);
+  if (!store.groups.length) {
+    const e = document.createElement("div"); e.className = "ulempty";
+    e.textContent = "Select objects on the sheet, then Save.";
+    body.appendChild(e);
+  }
+  store.groups.forEach((g, idx) => {
+    const d = document.createElement("div"); d.className = "lib-item grp"; d.draggable = true;
+    d.title = g.name + " — " + g.nodes.length + " obj / " + ((g.links && g.links.length) || 0) +
+              " links\nsaved on " + (g.chip || "?") + " v" + (g.fwVersion || "?") +
+              "\ndrag onto the sheet · double-click to rename";
+    const nm = document.createElement("span"); nm.className = "glabel"; nm.textContent = g.name;
+    const x = document.createElement("span"); x.className = "gdel"; x.textContent = "✕"; x.title = "Delete this group";
+    d.appendChild(nm); d.appendChild(x);
+    d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/group", String(idx)));
+    d.addEventListener("dblclick", (e) => { if (e.target === x) return; renameGroup(idx); });
+    x.addEventListener("click", (e) => { e.stopPropagation(); deleteGroup(idx); });
+    body.appendChild(d);
+  });
+  host.appendChild(sec);
+}
 
 // ---------- load ----------
 function loadProgram(p, markDirty) {
@@ -556,6 +941,71 @@ function loadProgram(p, markDirty) {
   sel.clear(); setDirty(!!markDirty); renderProps(); redraw();
 }
 
+// ---------- view switch (wiresheet <-> dashboard) ----------
+// dashboard.js is loaded on demand (not from index.html) so it never competes
+// with app.js / style.css / the first API calls for the device's handful of HTTP
+// sockets at startup -- that race could reset its connection and leave the
+// dashboard blank while the wiresheet (app.js) still worked. Loads once; a failed
+// load is retried on the next open, and warmed in the background after startup.
+let dashLoad = null;
+function ensureDashboard() {
+  if (window.DASH) return Promise.resolve(true);
+  if (dashLoad) return dashLoad;
+  dashLoad = new Promise((resolve) => {
+    const s = document.createElement("script"); s.src = "/dashboard.js";
+    s.onload  = () => resolve(!!window.DASH);
+    s.onerror = () => { dashLoad = null; s.remove(); resolve(false); };   // allow a retry
+    document.body.appendChild(s);
+  });
+  return dashLoad;
+}
+function setView(v) {
+  if (v !== "wiresheet" && v !== "dashboard") return;
+  currentView = v;
+  const app = $("app"), dash = $("dashStage");
+  if (app)  app.classList.toggle("hidden",  v !== "wiresheet");
+  if (dash) dash.classList.toggle("hidden", v !== "dashboard");
+  document.querySelectorAll("[data-only]").forEach(e =>
+    e.classList.toggle("hidden", e.dataset.only !== v));
+  document.querySelectorAll("#viewSwitch .seg").forEach(b =>
+    b.classList.toggle("on", b.dataset.v === v));
+  try { localStorage.setItem("eng_view", v); } catch (e) {}
+  if (v === "dashboard") ensureDashboard().then((ok) => {
+    if (ok && window.DASH) window.DASH.activate();
+    else { const e = $("dashEmpty"); if (e) { e.classList.remove("hidden"); e.textContent = "Couldn't load the dashboard — check the connection and open it again."; } }
+  });
+  // redraw the canvas and refresh the property panel so any slot a dashboard
+  // widget changed while we were away shows its current value on return.
+  if (v === "wiresheet") { redraw(); renderProps(); }
+  applyMinimap();                         // hide on dashboard, restore on wiresheet
+}
+function initViewSwitch() {
+  document.querySelectorAll("#viewSwitch .seg").forEach(b =>
+    b.addEventListener("click", () => setView(b.dataset.v)));
+  let last = "wiresheet";
+  try { last = localStorage.getItem("eng_view") || "wiresheet"; } catch (e) {}
+  setView(last);
+}
+
+// ---------- bridge consumed by the dashboard (dashboard.js) ----------
+window.ENG = {
+  meta:        () => META,
+  ready:       () => !!META,
+  types:       () => (META ? META.types : []),
+  typeDef:     (t) => (META ? META.types.find(x => x.name === t) : null),
+  slotDef:     (t, s) => { const td = META && META.types.find(x => x.name === t);
+                           return td ? td.slots.find(x => x.name === s) : null; },
+  nodes:       () => nodes.map(n => ({ id: n.id, name: n.name, type: n.type })),
+  nodeById:    (id) => nodeById(id),
+  isProgrammed:(id) => programmed.has(id),
+  slotWrite:   (id, slot, value) => { syncVal(id, slot, value); liveSet(id, slot, value); },
+  onLive:      (cb) => liveSubs.add(cb),
+  offLive:     (cb) => liveSubs.delete(cb),
+  onReady:     (cb) => { if (META) { try { cb(); } catch (e) {} } else readySubs.add(cb); },
+  setView:     (v) => setView(v),
+  getView:     () => currentView,
+};
+
 async function fetchJSON(url, tries) {
   for (let i = 0; i < tries; i++) {
     try { const r = await fetch(url); if (r.ok) return await r.json(); } catch (e) {}
@@ -566,9 +1016,15 @@ async function fetchJSON(url, tries) {
 async function finishInit() {
   const ver = $("ver"); if (ver) ver.textContent = META.version ? "v" + META.version : "";
   renderLibrary();
+  initLibSplit();
+  initMinimap();
   const p = await fetchJSON("/api/program", 3);
   if (p) loadProgram(p); else redraw();
   openLive();
+  for (const cb of readySubs) { try { cb(); } catch (e) {} }
+  readySubs.clear();
+  initViewSwitch();
+  setTimeout(ensureDashboard, 1500);      // warm dashboard.js once the load burst is over
 }
 async function init() {
   // Meta drives the whole UI; a transient failure (e.g. a fetch that races a

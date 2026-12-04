@@ -33,7 +33,9 @@ link-hop per scan**, and feedback loops are allowed.
   is **structural** — press **Program** to push it.
 
 **Per-target availability**
-- `AnalogOutput` exists **only on the ESP32-WROOM** (it needs a DAC).
+- `AnalogOutput` exists on **every** target, so logic ports across chips. On the
+  ESP32-WROOM it also drives a physical **DAC** pin; on the C6/S3 (no DAC) the
+  `pin` slot is inert and it acts purely as a commandable **BACnet AO** point.
 - `RgbLed`'s default `pin` is **8** on the C6 and **48** on the S3.
 - The library and pin dropdowns always reflect the board you flashed (read from
   `/api/meta`).
@@ -72,15 +74,16 @@ link-hop per scan**, and feedback loops are allowed.
 | **Multivibrator** | Control | `enable` | `q` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
 | **RateLimiter** | Control | `target` float | `out` float | Slew-rate limiter |
-| **BinaryOutput** | Outputs | `in1`,`in5`,`in16` bool | `out` bool,`prio` | Drive a GPIO (16-level priority) |
+| **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
 | **RgbLed** | Outputs | `r`,`g`,`b` float | — | Drive a WS2812 LED/strip |
-| **AnalogOutput** † | Outputs | `in1`,`in5`,`in16` float | `out` float,`prio` | DAC output 0–255 (16-level priority) |
+| **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable AO; DAC output 0–255 on WROOM (16-level priority) |
 | **BACnetServer** | BACnet | — | `online` bool | Configure/enable BACnet/IP |
-| **BACnetAV** | BACnet | `in1`,`in5`,`in16` float | `out` float,`prio` | Commandable Analog Value (priority array) |
-| **BACnetBV** | BACnet | `in1`,`in5`,`in16` bool | `out` bool,`prio` | Commandable Binary Value (priority array) |
+| **BACnetAV** | BACnet | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable Analog Value (priority array) |
+| **BACnetBV** | BACnet | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Commandable Binary Value (priority array) |
 
-† WROOM only. Each slot table below lists **default** values exactly as the
-firmware ships them.
+† On the WROOM `AnalogOutput` also drives a physical DAC pin; on the C6/S3 it is
+a commandable BACnet-AO point with an inert `pin`. Each slot table below lists
+**default** values exactly as the firmware ships them.
 
 ---
 
@@ -234,15 +237,27 @@ soft-start block.
 `BinaryOutput`, `AnalogOutput`, `BACnetAV` and `BACnetBV` are **commandable**: each
 carries a BACnet **16-level priority array** plus a **Relinquish_Default**. Instead
 of a single `in`, they expose three priority inputs — **`in1`, `in5`, `in16`** —
-that command BACnet priorities **1, 5 and 16**:
+that command BACnet priorities **1, 5 and 16**, each paired with a boolean
+**enable gate** — **`en1`, `en5`, `en16`**:
 
-- A **wired** priority input commands its priority every scan with the linked value.
-- An **unwired** priority input **relinquishes** that priority (so a BMS write at a
-  different level — e.g. operator priority 8 — takes over).
+- A priority is **active** (commands its value every scan) or **relinquished**
+  (writes **NULL**, so a lower level or a BMS write elsewhere — e.g. operator
+  priority 8 — takes over). Which one is decided per priority P by:
+  `active(P) = enP wired ? enP-value : inP wired`.
+- So: leave `enP` **unwired** and the legacy rule applies — a **wired** `inP`
+  commands, an **unwired** one relinquishes. Wire `enP` to a condition and logic
+  can **release the priority at runtime** (`enP` = false ⇒ NULL), which a plain
+  value link can't express — a boolean link only ever commands true/false, never
+  NULL. `enP` = true commands `inP`.
 - The effective value is the highest-priority (lowest-numbered) non-NULL slot; if
   all are NULL it falls back to **`relinqDef`**.
 - `out` reports the effective value; **`prio`** reports which priority is currently
   driving it (**1–16**, or **0** when relinquished to the default).
+
+> **Example — timed override that releases cleanly:** wire your override value to
+> `in1` and an "override active" boolean to `en1`. While the boolean is true the
+> point is forced at priority 1; when it goes false, priority 1 relinquishes and
+> the BMS (or `relinqDef`) resumes — no stuck last value.
 
 When mapped to a BACnet instance (`boInst`/`aoInst` ≥ 0, or any `BACnetAV`/`BACnetBV`),
 these feed the real BACnet point's priority array so a BMS can read the array and
@@ -256,9 +271,12 @@ Drives a digital output pin from the effective (priority-resolved) bool.
 | --- | --- | --- | --- | --- |
 | `pin` | config | float | −1 | GPIO to drive (−1 = unset) |
 | `boInst` | config | float | −1 | BACnet **BO** instance 0–7 (−1 = don't publish / resolve locally) |
-| `in1` | in | bool | false | Commands **priority 1** when wired |
-| `in5` | in | bool | false | Commands **priority 5** when wired |
-| `in16` | in | bool | false | Commands **priority 16** when wired |
+| `in1` | in | bool | false | Value for **priority 1** |
+| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `in5` | in | bool | false | Value for **priority 5** |
+| `en5` | in | bool | false | Enable gate for priority 5 |
+| `in16` | in | bool | false | Value for **priority 16** |
+| `en16` | in | bool | false | Enable gate for priority 16 |
 | `relinqDef` | config | bool | false | Fallback when all priorities are relinquished |
 | `out` | out | bool | — | Effective value driving the pin |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
@@ -279,19 +297,25 @@ to **0–255**. All pixels show the same colour.
 > YD-ESP32-S3, bridge the **"RGB" solder jumper** if the onboard LED stays dark —
 > see the User Guide §10.
 
-### AnalogOutput — DAC (WROOM only)
-8-bit DAC output driven by the effective (priority-resolved) value. Present
-**only** in the ESP32-WROOM build. Commandable — see the priority model above.
+### AnalogOutput — commandable AO (DAC on WROOM)
+A commandable analog output driven by the effective (priority-resolved) value.
+Available on **every** target so logic restores across chips. On the ESP32-WROOM
+it also writes an 8-bit **DAC** pin; on the C6/S3 there is no DAC, so the `pin`
+slot is inert and the object acts purely as a commandable **BACnet AO** point.
+Commandable — see the priority model above.
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `pin` | config | float | 25 | DAC GPIO: **25** (DAC0) or **26** (DAC1) only |
+| `pin` | config | float | 25 | DAC GPIO on WROOM: **25** (DAC0) or **26** (DAC1); inert on C6/S3 |
 | `aoInst` | config | float | −1 | BACnet **AO** instance **0–1** (−1 = don't publish / resolve locally) |
-| `in1` | in | float | 0 | Commands **priority 1** when wired (DAC code 0–255) |
-| `in5` | in | float | 0 | Commands **priority 5** when wired |
-| `in16` | in | float | 0 | Commands **priority 16** when wired |
-| `relinqDef` | config | float | 0 | Fallback DAC code when all priorities are relinquished |
-| `out` | out | float | — | Effective DAC code applied (0–255) |
+| `in1` | in | float | 0 | Value for **priority 1** (DAC code 0–255 on WROOM) |
+| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `in5` | in | float | 0 | Value for **priority 5** |
+| `en5` | in | bool | false | Enable gate for priority 5 |
+| `in16` | in | float | 0 | Value for **priority 16** |
+| `en16` | in | bool | false | Enable gate for priority 16 |
+| `relinqDef` | config | float | 0 | Fallback value when all priorities are relinquished |
+| `out` | out | float | — | Effective value (DAC code 0–255 on WROOM; raw command on C6/S3) |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
 
 ---
@@ -322,9 +346,12 @@ any other level and read the full priority array.
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `inst` | config | float | 0 | AV instance (0–7) |
-| `in1` | in | float | 0 | Commands **priority 1** when wired |
-| `in5` | in | float | 0 | Commands **priority 5** when wired |
-| `in16` | in | float | 0 | Commands **priority 16** when wired |
+| `in1` | in | float | 0 | Value for **priority 1** |
+| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `in5` | in | float | 0 | Value for **priority 5** |
+| `en5` | in | bool | false | Enable gate for priority 5 |
+| `in16` | in | float | 0 | Value for **priority 16** |
+| `en16` | in | bool | false | Enable gate for priority 16 |
 | `relinqDef` | config | float | 0 | Relinquish_Default (effective value when all priorities are NULL) |
 | `out` | out | float | — | Effective Present_Value (after priority arbitration, incl. BMS writes) |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished to default) |
@@ -340,9 +367,12 @@ The boolean counterpart of `BACnetAV`.
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `inst` | config | float | 0 | BV instance (0–7) |
-| `in1` | in | bool | false | Commands **priority 1** when wired |
-| `in5` | in | bool | false | Commands **priority 5** when wired |
-| `in16` | in | bool | false | Commands **priority 16** when wired |
+| `in1` | in | bool | false | Value for **priority 1** |
+| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `in5` | in | bool | false | Value for **priority 5** |
+| `en5` | in | bool | false | Enable gate for priority 5 |
+| `in16` | in | bool | false | Value for **priority 16** |
+| `en16` | in | bool | false | Enable gate for priority 16 |
 | `relinqDef` | config | bool | false | Relinquish_Default |
 | `out` | out | bool | — | Effective Present_Value |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
@@ -356,9 +386,9 @@ The boolean counterpart of `BACnetAV`.
 | An analog input reading | `AnalogInput` | `aiInst` = 0–7 → **AI** |
 | A binary input state | `BinaryInput` | `biInst` = 0–7 → **BI** |
 | A binary output state | `BinaryOutput` | `boInst` = 0–7 → **BO** |
-| A DAC output (WROOM) | `AnalogOutput` | `aoInst` = 0–1 → **AO** |
-| A commandable analog value | `BACnetAV` | `inst`; wire `in1`/`in5`/`in16`, read `out`/`prio` |
-| A commandable binary value | `BACnetBV` | `inst`; wire `in1`/`in5`/`in16`, read `out`/`prio` |
+| A commandable analog output (+ DAC on WROOM) | `AnalogOutput` | `aoInst` = 0–1 → **AO** |
+| A commandable analog value | `BACnetAV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
+| A commandable binary value | `BACnetBV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
 
 `−1` on any `*Inst` slot means "don't publish". Each instance number should be
 unique within its point family.

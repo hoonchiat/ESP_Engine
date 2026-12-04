@@ -12,14 +12,16 @@
 
 #include "wifi_manager.h"
 #include "web_api.h"
+#include "app_cores.h"   // CORE_NET task affinity (no-op on single-core)
 
 static const char *TAG = "web";
 static httpd_handle_t s_server = NULL;
 
 // Embedded UI assets (EMBED_TXTFILES in main/CMakeLists.txt).
-extern const char index_html_start[] asm("_binary_index_html_start");
-extern const char app_js_start[]     asm("_binary_app_js_start");
-extern const char style_css_start[]  asm("_binary_style_css_start");
+extern const char index_html_start[]   asm("_binary_index_html_start");
+extern const char app_js_start[]        asm("_binary_app_js_start");
+extern const char dashboard_js_start[]  asm("_binary_dashboard_js_start");
+extern const char style_css_start[]     asm("_binary_style_css_start");
 
 // Escape a string into a JSON-safe buffer (handles " and \ and control chars).
 static void json_escape(const char *in, char *out, size_t out_len)
@@ -51,6 +53,11 @@ static esp_err_t app_js_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/javascript");
     return httpd_resp_send(req, app_js_start, HTTPD_RESP_USE_STRLEN);
+}
+static esp_err_t dashboard_js_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/javascript");
+    return httpd_resp_send(req, dashboard_js_start, HTTPD_RESP_USE_STRLEN);
 }
 static esp_err_t style_css_handler(httpd_req_t *req)
 {
@@ -102,11 +109,27 @@ esp_err_t web_server_start(void)
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable = true;
+    // The browser opens several connections at once on load (html, css, app.js,
+    // dashboard.js, favicon, /api/meta, /api/program) plus the persistent /ws.
+    // The default of 7 sockets gets exhausted and a pending asset request is
+    // reset -- which left the dashboard blank. Give the server real headroom
+    // (needs CONFIG_LWIP_MAX_SOCKETS >= this + 3; raised to 16 in sdkconfig).
+    config.max_open_sockets = 12;
     config.max_uri_handlers = 16;      // root + assets + status + api + ws
     config.stack_size = 8192;          // handlers build JSON with cJSON
     // Bound a stuck send (slow/half-dead WS client) so it cannot block the
     // single httpd task for the default 10 s and freeze the whole server.
     config.send_wait_timeout = 4;      // seconds
+    // Reclaim a /ws client slot the instant httpd closes its socket -- for ANY
+    // reason (browser navigated away / FIN, send error, LRU purge, shutdown).
+    // Without this a stale /ws fd lingered in the client table and, once the
+    // slots filled, a second browser never got a live-stream slot (live values
+    // loaded but never updated). The hook closes the socket itself.
+    config.close_fn = web_api_on_sock_close;
+    // Keep the httpd task with the rest of the network stack (PRO_CPU / core 0 on
+    // a dual-core part, where Wi-Fi + lwIP already live), leaving the real-time
+    // scan a core to itself. Resolves to tskNO_AFFINITY on the single-core C6.
+    config.core_id = CORE_NET;
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
@@ -120,12 +143,15 @@ esp_err_t web_server_start(void)
         .uri = "/api/status", .method = HTTP_GET, .handler = status_handler };
     static const httpd_uri_t appjs = {
         .uri = "/app.js", .method = HTTP_GET, .handler = app_js_handler };
+    static const httpd_uri_t dashjs = {
+        .uri = "/dashboard.js", .method = HTTP_GET, .handler = dashboard_js_handler };
     static const httpd_uri_t css = {
         .uri = "/style.css", .method = HTTP_GET, .handler = style_css_handler };
 
     httpd_register_uri_handler(s_server, &root);
     httpd_register_uri_handler(s_server, &status);
     httpd_register_uri_handler(s_server, &appjs);
+    httpd_register_uri_handler(s_server, &dashjs);
     httpd_register_uri_handler(s_server, &css);
     web_api_register(s_server);
 

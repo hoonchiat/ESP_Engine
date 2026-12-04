@@ -1,0 +1,13 @@
+# ESP32-S3-only overrides (auto-merged on top of sdkconfig.defaults for this
+# target). The ESP32-C6/WROOM ignore this file.
+
+# Instruction cache: the S3 default is 16 KB / 32 B line. The real-time control
+# scan runs on APP_CPU (core 1) while Wi-Fi / lwIP / httpd run on PRO_CPU
+# (core 0), and BOTH cores share this single instruction cache -- so network
+# code on core 0 evicts the scan's hot code mid-cycle, which inflates and
+# jitters the scan time (the S3 measured slower AND wider than the single-core
+# C6, which never runs other code during a scan slice). A 32 KB / 64 B-line
+# icache holds more of the scan's working set and tolerates the cross-core
+# contention, bringing the S3 scan time back in line with the C6. (The S3
+# instruction-cache line is fixed at 32 B -- only the size is tunable.)
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y

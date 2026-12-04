@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "esp_err.h"  // esp_err_t
 #include "engine.h"   // program_t
 
 #ifdef __cplusplus
@@ -56,6 +57,12 @@ bool bacnet_effective_pt(bac_pt_t pt, int inst, float *v);
 int  bacnet_active_priority(bac_pt_t pt, int inst);
 
 bool bacnet_bridge_running(void);
+
+// Device-management password for DeviceCommunicationControl / ReinitializeDevice.
+// When empty, those services are accepted as before (fail-open); when set, a
+// request must carry the matching password. Persisted in NVS.
+esp_err_t bacnet_bridge_set_dm_password(const char *pw);
+bool      bacnet_bridge_has_dm_password(void);
 
 // Fill status for the UI/console. Any out pointer may be NULL.
 void bacnet_bridge_status(char *ip, size_t iplen, uint16_t *port,

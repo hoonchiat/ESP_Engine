@@ -5,7 +5,8 @@ from a browser **wiresheet**. You drag function-block *objects* onto a sheet,
 wire their slots together, press **Program**, and the device runs that logic on a
 fixed scan — standalone, straight from flash, with no PC or browser attached
 afterward. It also exposes its points over **BACnet/IP** so a building-management
-system can read and command them.
+system can read and command them, and a built-in **dashboard** gives operators a
+configurable screen to watch and control those points from any phone, tablet or PC.
 
 This guide covers installing, setting up, and operating the device. For the
 details of every function block, see the companion **[Object Guide](OBJECT_GUIDE.md)**.
@@ -21,15 +22,17 @@ and pin dropdowns automatically match whichever board you flashed.
 
 | Target | `idf.py` target | Onboard RGB LED | Analog output (DAC) | ADC input GPIOs |
 | --- | --- | --- | --- | --- |
-| **ESP32-C6** | `esp32c6` | WS2812 on **GPIO8** | — (no DAC) | 0–6 |
+| **ESP32-C6** | `esp32c6` | WS2812 on **GPIO8** | — (no DAC; AO engine/BACnet only) | 0–6 |
 | **ESP32-WROOM** (classic ESP32) | `esp32` | none onboard | **GPIO25 / GPIO26** | 32–39 |
-| **ESP32-S3** | `esp32s3` | WS2812 on **GPIO48** (see note) | — (no DAC) | 1–10 |
+| **ESP32-S3** | `esp32s3` | WS2812 on **GPIO48** (see note) | — (no DAC; AO engine/BACnet only) | 1–10 |
 
-- The **WROOM** is the only target with a real DAC, so the **`AnalogOutput`**
-  object appears **only** in the WROOM build.
+- The **WROOM** is the only target with a real **DAC**. The **`AnalogOutput`**
+  object is available on **every** target so logic restores across chips — on the
+  WROOM it drives the DAC pin, on the C6/S3 it is a commandable **BACnet AO** with
+  an inert `pin`.
 - On many **YD-ESP32-S3** boards the onboard WS2812 data line is wired through an
   **open solder jumper labelled "RGB"** — you must bridge that pad for the LED to
-  light. See [§10 Board-specific notes](#10-board-specific-notes).
+  light. See [§11 Board-specific notes](#11-board-specific-notes).
 
 ---
 
@@ -126,13 +129,14 @@ controls and the **Program / Clear / Backup / Restore** buttons.
 - **Right-click** the canvas to add one at the cursor.
 
 The library is grouped **Inputs · Control · Outputs · BACnet**. Which types
-appear depends on the board (e.g. `AnalogOutput` only on WROOM).
+appear can depend on the board (the pin dropdowns always reflect the flashed
+chip, read from `/api/meta`).
 
 ### Wire slots
 - A node shows only its **linkable** slots — `in` ports down the left, `out`
   ports down the right. Config values can't be wired, so they don't appear on
   the node; edit them in the property panel. This keeps even large objects
-  (e.g. `CurveFit`, which has 30 config points) compact on the sheet.
+  (e.g. `CurveFit`, whose 15 x/y points are ~30 config fields) compact on the sheet.
 - Drag from a **right-side (output) port** to a **left-side (input) port**.
 - You don't need to be precise: as you drag near a **compatible** input it
   **snaps** to the nearest one — the target port turns **green** and the cursor
@@ -199,9 +203,109 @@ This makes logic portable (e.g. C6 ↔ S3) with a clear "will this run here?"
 report before you commit it. Older backups without a version tag still restore
 normally.
 
+### User Library — reusable object groups
+
+Below the type groups, the library has a **My Library** section for saving chunks
+of a sheet you want to reuse — a PID loop and its scaling, a BACnet point cluster,
+a cooling stage.
+
+- **Save a group** — select the objects (and the links between them), then
+  **＋ Save selection** (or **Ctrl+G**) and name it. The group — objects, their
+  values, positions and the internal links — is stored in the **browser's**
+  `localStorage`, so it's available on every controller you open from that
+  browser (it's a design-time asset, not stored on any device).
+- **Stamp a group** — drag its chip from My Library onto the canvas. It's placed
+  **all-or-nothing**: the whole group is pre-checked against this chip's object
+  limits and types first (if it won't fit, or uses a type this build lacks,
+  nothing is placed), it keeps the objects' relative layout, gives them unique
+  names, and recreates the internal links. A group saved on a **newer** firmware,
+  or carrying a pin invalid on this chip, prompts a warning before it stamps.
+- **Export / Import** the whole library as a `.json` file to move it between
+  machines or share it with a colleague (**double-click** a group to rename, **✕**
+  to delete).
+
+The library panel's sections collapse, and the type-list / My-Library split is
+drag-resizable; a floating **mini-map** (toggle in the toolbar) helps you navigate
+a large sheet.
+
 ---
 
-## 6. How the engine runs
+## 6. The dashboard
+
+The wiresheet is the *engineering* view. The **dashboard** is the *operating*
+view — a configurable screen that shows and controls your point values without
+exposing the logic behind them. Switch between the two with the **Wiresheet |
+Dashboard** toggle at the top left; the choice is remembered per browser.
+
+A dashboard is built from **widgets**, each **bound to one object's slot** and
+driven live from the same device. One dashboard is stored **on the device**, so
+every phone, tablet and PC that opens the controller sees the same screen.
+
+### Design vs. run
+
+The dashboard toolbar has **Design**, a **theme** toggle (dark/light), and
+**Save**.
+
+- **Design** turns on a **widget palette** (left) and a **properties panel**
+  (right). Click a palette item to add that widget; click a widget to select and
+  configure it; **drag** one card onto another to reorder; **✕** removes it.
+- Leave Design for **run mode** — widgets are live and interactive, with no
+  editing.
+
+### Bind a widget
+
+Select a widget in Design mode and set, in the properties panel:
+- **Title** — the card's label.
+- **Bind to object . slot** — two dropdowns: pick the **object**, then one of its
+  **slots**. The slot list is filtered to the widget's value type (a slider or
+  gauge lists `float` slots; a toggle lists `bool` slots).
+- **Width** (1–12 columns) and **Height** (px), plus **type-specific options**
+  (gauge style and thresholds, slider min/max/step, chart series, dropdown
+  choices, label font, …).
+
+A widget bound to a **config** or **in** slot can **change** it; a widget bound to
+an **out** slot is **display-only** (outputs are computed by the engine).
+
+### The widgets
+
+| Widget | Shows / does |
+| --- | --- |
+| **Text Label** | Static text — font size, weight, colour, italic, alignment. |
+| **Slider** | An analog value with a filled track; drag to **write** it (min/max/step). |
+| **Gauge** | An analog value as a **radial** arc, **half**-circle, or linear **bar**, with units and warn/bad threshold colours. |
+| **Chart** | A live trend of up to **4** slots. The trace is buffered **in the browser** (no device historian), so history resets on reload. |
+| **Toggle** | A boolean as an iOS-style **switch**, an **LED**, or a **button**; tap to **write**. |
+| **Editable Value** | A numeric (or bool) readout; **click to edit** and write a new value. |
+| **Dropdown** | Writes a slot from a fixed set — your own **value → label** choices, **True/False**, or **GPIO pins** (auto-filled with the valid pins for your chip when bound to a `pin` slot). |
+
+### Live, writes and persistence
+
+- **Live:** values stream over the same `/ws` as the wiresheet overlay. Widgets
+  bound to **in/out** slots update continuously. A widget bound to a **config**
+  slot (min, max, mode, pin, step) shows its current value when the dashboard
+  opens and whenever you change it here.
+- **Writes** go straight to the running engine (`POST /api/slot`) — exactly like a
+  live slot edit on the wiresheet, effective on the next scan.
+- **Save** writes the whole layout to **NVS** (`POST /api/dashboard`); it survives
+  reboot and is shared by every client. Like **Program**, the **Save** button
+  greys out when the stored dashboard matches what's on screen.
+
+### Responsive
+
+The layout is a 12-column grid: it keeps your design on desktop and tablet, and
+**stacks every widget full-width on phones**. One dashboard works on all screen
+sizes — no separate mobile layout to maintain.
+
+### Backup / Restore
+
+**Backup** now saves the dashboard alongside the wiresheet in the same `.json`
+file, and **Restore** brings both back — press **Program** to apply the wiresheet
+and **Save** to persist the dashboard. Older backups with no dashboard section
+restore normally and leave the current dashboard untouched.
+
+---
+
+## 7. How the engine runs
 
 - A FreeRTOS **scan task** runs **every object once per cycle** (default 50 ms)
   in the order **inputs → control → outputs**.
@@ -209,12 +313,17 @@ normally.
   a value simply advances one stage each cycle.
 - The **whole program** (objects, links, values, names, positions, scan period)
   is saved to **NVS** and **auto-runs on boot** — no browser needed to run.
-- Capacity: up to **64 objects** and **128 links**. NVS is sized (~152 KB) so a
-  full program (~16 KB JSON) persists with ample headroom.
+- Capacity: up to **128 objects** and **300 links**. NVS is sized (~152 KB) so a
+  full program (~45 KB JSON) persists with ample headroom.
+- **Dual-core boards (S3, WROOM):** the scan runs **pinned to its own CPU core**
+  while Wi-Fi, the web server and BACnet run on the other, so a burst of network
+  traffic can't stretch the scan period — scan timing stays steady under load. On
+  the single-core **C6** all tasks share the one core (behaviour unchanged); the
+  scan still comfortably meets its period. The scan-time readout reflects this.
 
 ---
 
-## 7. BACnet/IP
+## 8. BACnet/IP
 
 ESP_Engine includes a **BACnet/IP server** (ported pure-C stack) running on the
 same Wi-Fi station. It is **off until you add a `BACnetServer` object** and press
@@ -227,7 +336,7 @@ Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
 | **AI** Analog Input | `AnalogInput.aiInst` | engine → BMS (read-only) |
 | **BI** Binary Input | `BinaryInput.biInst` | engine → BMS (read-only) |
 | **BO** Binary Output | `BinaryOutput.boInst` | commandable (16-level priority) |
-| **AO** Analog Output | `AnalogOutput.aoInst` (WROOM) | commandable (16-level priority) |
+| **AO** Analog Output | `AnalogOutput.aoInst` (all chips) | commandable (16-level priority) |
 | **AV** Analog Value | `BACnetAV` object | commandable (16-level priority) |
 | **BV** Binary Value | `BACnetBV` object | commandable (16-level priority) |
 
@@ -238,8 +347,12 @@ Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
 - **`BACnetAV` / `BACnetBV` / `BinaryOutput` / `AnalogOutput`** are **commandable**:
   each has a 16-level BACnet priority array. Wire **`in1`/`in5`/`in16`** to command
   priorities 1/5/16 from the engine (an unwired input relinquishes that level, so a
-  BMS write at e.g. priority 8 takes over). `out` is the arbitrated effective value
-  and `prio` shows which priority is driving it (0 = relinquished to `relinqDef`).
+  BMS write at e.g. priority 8 takes over). Each has a boolean **enable gate**
+  **`en1`/`en5`/`en16`**: wire it to a condition to **release that priority at
+  runtime** (gate false ⇒ NULL/relinquish) — something a value link alone can't do;
+  leave it unwired and the priority behaves as before. `out` is the arbitrated
+  effective value and `prio` shows which priority is driving it (0 = relinquished to
+  `relinqDef`).
 
 Check status over serial with **`bacnet_status`** (running state, device id,
 ip:port, object count) or over HTTP at `GET /api/bacnet`. See
@@ -247,7 +360,7 @@ ip:port, object count) or over HTTP at `GET /api/bacnet`. See
 
 ---
 
-## 8. Serial console reference
+## 9. Serial console reference
 
 Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 
@@ -272,7 +385,7 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 
 ---
 
-## 9. HTTP / WebSocket API
+## 10. HTTP / WebSocket API
 
 The wiresheet is built entirely on these endpoints; you can drive the device from
 your own tools the same way. All JSON responses send `Access-Control-Allow-Origin: *`.
@@ -283,6 +396,8 @@ your own tools the same way. All JSON responses send `Access-Control-Allow-Origi
 | `GET /api/program` | Current program as JSON (objects, links, scan) |
 | `POST /api/program` | Validate → persist → hot-swap a program (body ≤ 32 KB) |
 | `POST /api/slot` | Live-edit one slot `{id, slot, value}` without reprogramming |
+| `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
+| `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |
 | `GET /api/bacnet` | BACnet server status (running, ip, port, instance, objects) |
 | `GET /ws` | WebSocket stream of live slot values (~4 Hz) |
 
@@ -305,7 +420,7 @@ The **program JSON** shape (also what Backup saves):
 
 ---
 
-## 10. Board-specific notes
+## 11. Board-specific notes
 
 **Onboard RGB LED (`RgbLed` default pin)**
 - **C6:** GPIO8. **S3:** GPIO48. **WROOM:** none — set `RgbLed.pin` to whatever
@@ -319,10 +434,13 @@ The **program JSON** shape (also what Backup saves):
   shows the valid GPIOs for your chip; the firmware maps GPIO → ADC1 channel
   internally. Input is 12-bit (0–4095) at 12 dB attenuation.
 
-**Analog output (WROOM only)**
-- `AnalogOutput.pin` must be **25 or 26** (the two DAC channels). The priority
-  inputs (`in1`/`in5`/`in16`) carry a **0–255** DAC code; the effective value is
-  applied to the DAC.
+**Analog output**
+- `AnalogOutput` is a commandable AO on every chip. On the **WROOM** its `pin`
+  must be **25 or 26** (the two DAC channels) and the priority inputs
+  (`in1`/`in5`/`in16`) carry a **0–255** DAC code applied to the DAC.
+- On the **C6/S3** (no DAC) the `pin` slot is inert; `in1`/`in5`/`in16` carry the
+  raw value, `out` mirrors the effective command, and `aoInst` ≥ 0 publishes it
+  as a commandable BACnet **AO** point.
 
 **Flashing offsets** (for the flasher / manual `esptool`): bootloader at **0x0**
 on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
@@ -330,16 +448,16 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Likely cause / fix |
 | --- | --- |
 | Device never gets an IP | Wrong band/security — run `wifi_scan` and confirm the SSID is 2.4 GHz and the auth mode you expect. If the SSID is visible but auth keeps failing, check the **router isn't MAC-filtering** the board. |
 | `wifi_status` shows connected but page won't load | You're on a different subnet/VLAN than the device, or a client-isolation ("AP isolation") setting is blocking peer traffic. |
-| Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §10). Confirm `RgbLed.pin` = 48. |
-| `AnalogOutput` missing from the library | Expected on C6/S3 — only the WROOM has a DAC. |
+| Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
+| `AnalogOutput` drives no voltage on C6/S3 | Expected — only the WROOM has a DAC. On the C6/S3 it still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
-| Program rejected | The status line / `POST /api/program` error names the reason (bad pin for this chip, duplicate name, too many objects/links, duplicate BACnet instance). |
+| Program rejected | The status line / `POST /api/program` error names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
 | Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |
 
 ---

@@ -29,28 +29,59 @@ body{
 #topbar button.primary{background:var(--accent2);border-color:var(--accent2)}
 #topbar button.primary:hover{background:var(--accent)}
 #topbar button:disabled{opacity:.42;cursor:not-allowed;background:var(--panel2);border-color:var(--line)}
+#topbar button.iconbtn{padding:0;width:34px;height:32px;display:inline-flex;align-items:center;justify-content:center}
+#topbar button.iconbtn svg{width:17px;height:17px;display:block}
+#topbar button.primary.iconbtn{color:#fff}
 .status{min-width:120px;font-size:12px}
 .status.ok{color:var(--good)} .status.err{color:var(--bad)}
 .scanact{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;min-width:92px}
 .scanact.warn{color:var(--out)} .scanact.over{color:var(--bad);font-weight:600}
+.countro{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.countro .cn.warn{color:var(--out)} .countro .cn.over{color:var(--bad);font-weight:600}
 
 /* layout */
 #app{flex:1;display:flex;min-height:0}
 #library{flex:0 0 184px;background:var(--panel);border-right:1px solid var(--line);
-  overflow:auto;padding:8px}
+  display:flex;flex-direction:column;min-height:0;overflow:hidden}
+#libTypes{flex:1 1 auto;overflow:auto;padding:8px;min-height:60px}
+#libUser{flex:0 0 auto;overflow:auto;padding:4px 8px 8px;min-height:40px;max-height:62%}
+#libSplit{flex:0 0 7px;cursor:row-resize;background:var(--line);position:relative;touch-action:none}
+#libSplit:hover{background:var(--accent)}
+#libSplit::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:26px;height:2px;background:var(--mut);border-radius:2px;pointer-events:none}
 #stage{flex:1;position:relative;overflow:auto;background:var(--bg)}
 #props{flex:0 0 260px;background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:12px}
 .hidden{display:none !important}
 
 /* library */
+.lib-sec .lib-group{margin:10px 2px 4px}
+.lib-sec:first-child .lib-group{margin-top:2px}
 .lib-group{color:var(--mut);text-transform:uppercase;font-size:10px;letter-spacing:.6px;
-  margin:10px 2px 4px}
+  display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.lib-group .caret{font-size:9px;color:var(--mut);display:inline-block;width:9px;
+  transition:transform .12s;flex:0 0 auto}
+.lib-sec.collapsed .lib-group .caret{transform:rotate(-90deg)}
+.lib-sec.collapsed .lib-secbody{display:none}
+.lib-group .secname{flex:0 0 auto}
+.lib-group .ulbar{margin-left:auto}
 .lib-item{display:flex;align-items:center;gap:7px;padding:6px 8px;margin:3px 0;border:1px solid var(--line);
   border-radius:7px;background:var(--panel2);cursor:grab;user-select:none}
 .lib-item:hover{border-color:var(--accent)}
 .lib-item .dot{width:8px;height:8px;border-radius:2px}
 .cat-input .dot{background:var(--in)} .cat-control .dot{background:var(--float)} .cat-output .dot{background:var(--out)}
 .cat-bacnet .dot{background:#36c5f0}
+
+/* user library */
+.ulbar{display:flex;gap:4px;align-items:center}
+.iconbtn-sm{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:6px;
+  padding:0;width:26px;height:23px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.iconbtn-sm:hover{border-color:var(--accent)}
+.iconbtn-sm svg{width:14px;height:14px;display:block}
+.ulempty{color:var(--mut);font-size:11px;padding:4px 2px;line-height:1.5}
+.lib-item.grp{justify-content:space-between;background:var(--panel2)}
+.lib-item.grp .glabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-item.grp .gdel{color:var(--mut);font-size:11px;padding:0 2px;cursor:pointer;flex:0 0 auto}
+.lib-item.grp .gdel:hover{color:var(--bad)}
 
 /* canvas */
 #canvas{display:block;outline:none;cursor:default}
@@ -83,6 +114,24 @@ body{
 .menu .mi:hover{background:var(--accent2)}
 .menu .mh{color:var(--mut);font-size:10px;text-transform:uppercase;padding:5px 9px 2px}
 
+/* floating wiresheet mini-map — absolutely placed inside the (scrolling) stage,
+   repositioned on scroll so it stays pinned to the visible bottom-right corner.
+   The svg's viewBox is the full canvas, so everything draws in canvas coords and
+   the viewport rectangle maps 1:1. Non-scaling strokes keep it crisp at any zoom. */
+.mm{position:absolute;width:212px;background:var(--panel);border:1px solid var(--line);
+  border-radius:10px;box-shadow:0 8px 26px rgba(0,0,0,.5);z-index:15;overflow:hidden;user-select:none}
+.mm-head{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;
+  background:var(--panel2);border-bottom:1px solid var(--line)}
+.mm-title{font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:var(--mut)}
+.mm-x{color:var(--mut);cursor:pointer;font-size:11px;padding:0 3px;line-height:1}
+.mm-x:hover{color:var(--bad)}
+#mmsvg{display:block;width:212px;height:142px;background:var(--bg);cursor:pointer;touch-action:none}
+.mm-node{vector-effect:non-scaling-stroke;stroke:#0e1116;stroke-width:1}
+.mm-node.cat-input{fill:var(--in)} .mm-node.cat-control{fill:var(--float)}
+.mm-node.cat-output{fill:var(--out)} .mm-node.cat-bacnet{fill:#36c5f0}
+.mm-link{vector-effect:non-scaling-stroke;stroke:#6e7681;stroke-width:1.2}
+.mm-view{vector-effect:non-scaling-stroke;fill:rgba(47,129,247,.10);stroke:var(--accent);stroke-width:1.4}
+
 /* property panel */
 #props h3{margin:0 0 4px;font-size:14px}
 #props .ptype{color:var(--mut);font-size:12px;margin-bottom:10px}
@@ -97,3 +146,115 @@ body{
 #props .del:hover{border-color:var(--bad)}
 .hint{color:var(--mut);font-size:11px;margin-top:14px;line-height:1.6}
 .hint code{background:var(--panel2);padding:1px 4px;border-radius:4px}
+
+/* ======================================================================
+   View switch + Dashboard (modern IoT control-panel style)
+   ====================================================================== */
+.seg-group{display:inline-flex;background:var(--panel2);border:1px solid var(--line);
+  border-radius:9px;padding:2px;gap:2px;margin-left:4px}
+.seg-group .seg{background:transparent;color:var(--mut);border:0;border-radius:7px;
+  padding:5px 15px;cursor:pointer;font-weight:600;font-size:13px}
+.seg-group .seg.on{background:var(--accent2);color:#fff}
+.seg-group .seg:hover:not(.on){color:var(--ink)}
+
+/* dashboard theme tokens (dark default + light override) */
+#dashStage{
+  --d-bg:#0b1020; --d-card:#151c30; --d-card2:#1e2740; --d-line:#2a3350;
+  --d-ink:#eaf0fb; --d-mut:#8694b5; --d-acc:#4ea1ff; --d-acc2:#2f7ddb;
+  --d-good:#36d67a; --d-warn:#ffc24b; --d-bad:#ff5d6c; --d-rad:16px;
+  flex:1;display:flex;min-height:0;background:var(--d-bg);color:var(--d-ink)}
+#dashStage[data-theme="light"]{
+  --d-bg:#eef2f8; --d-card:#ffffff; --d-card2:#f3f6fc; --d-line:#d9e1ee;
+  --d-ink:#172033; --d-mut:#5d6b86; --d-acc:#2f7ddb; --d-acc2:#1f6fd0;
+  --d-good:#17a65a; --d-warn:#bd8410; --d-bad:#d93a4a}
+
+#dashPalette{flex:0 0 150px;background:var(--d-card);border-right:1px solid var(--d-line);
+  overflow:auto;padding:12px 10px}
+#dashPalette .ph{color:var(--d-mut);font-size:10px;text-transform:uppercase;letter-spacing:.07em;margin:2px 2px 8px}
+.palitem{display:flex;align-items:center;gap:8px;padding:9px 10px;margin:6px 0;border:1px solid var(--d-line);
+  border-radius:10px;background:var(--d-card2);color:var(--d-ink);cursor:pointer;font-size:13px;width:100%;text-align:left}
+.palitem:hover{border-color:var(--d-acc)}
+.palitem svg{flex:0 0 auto;color:var(--d-acc)}
+
+#dashScroll{flex:1;overflow:auto;padding:18px;min-width:0;container-type:inline-size}
+#dashGrid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-content:start}
+.dash-empty{color:var(--d-mut);text-align:center;margin-top:16vh;font-size:14px;line-height:1.8}
+
+#dashProps{flex:0 0 280px;background:var(--d-card);border-left:1px solid var(--d-line);overflow:auto;padding:14px;color:var(--d-ink)}
+#dashProps h3{margin:0 0 10px;font-size:14px}
+#dashProps label{display:block;color:var(--d-mut);font-size:11px;margin:10px 0 3px}
+#dashProps input,#dashProps select,#dashProps textarea{width:100%;background:var(--d-card2);color:var(--d-ink);
+  border:1px solid var(--d-line);border-radius:8px;padding:6px 8px;font:inherit}
+#dashProps input[type=color]{padding:2px;height:30px}
+#dashProps .row{display:flex;gap:8px}
+#dashProps .row>*{flex:1}
+#dashProps .del{margin-top:16px;width:100%;background:#2d1416;color:var(--d-bad);
+  border:1px solid #5c2b2b;border-radius:8px;padding:8px;cursor:pointer}
+#dashProps .seghint{color:var(--d-mut);font-size:11px;margin-top:6px;line-height:1.5}
+
+/* widget card */
+.dwidget{grid-column:span var(--span,3);background:var(--d-card);border:1px solid var(--d-line);
+  border-radius:var(--d-rad);padding:14px;box-shadow:0 3px 14px rgba(0,0,0,.20);
+  display:flex;flex-direction:column;gap:9px;min-height:96px;position:relative}
+#dashStage[data-theme="light"] .dwidget{box-shadow:0 2px 10px rgba(30,50,90,.08)}
+.dwidget .dw-title{font-size:12px;color:var(--d-mut);font-weight:600;letter-spacing:.02em;
+  display:flex;align-items:center;gap:7px;min-height:14px}
+.dwidget .dw-title svg{color:var(--d-acc)}
+.dwidget .dw-body{flex:1;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.dw-val{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05}
+.dw-unit{font-size:15px;color:var(--d-mut);font-weight:600;margin-left:4px}
+
+/* design mode affordances */
+#dashStage.design .dwidget{cursor:grab}
+#dashStage.design .dwidget.sel{outline:2px solid var(--d-acc);outline-offset:1px}
+#dashStage.design .dwidget.dragover{border-style:dashed;border-color:var(--d-acc)}
+.dw-del{position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:7px;border:1px solid var(--d-line);
+  background:var(--d-card2);color:var(--d-bad);cursor:pointer;font-size:13px;line-height:1;display:none}
+#dashStage.design .dwidget:hover .dw-del{display:block}
+.dwidget.unbound .dw-body::after{content:"unbound";color:var(--d-warn);font-size:11px}
+
+/* slider */
+.dw-slider{width:100%;appearance:none;height:8px;border-radius:5px;outline:none;
+  background:linear-gradient(90deg,var(--d-acc) 0%,var(--d-acc) var(--pct,50%),var(--d-card2) var(--pct,50%),var(--d-card2) 100%)}
+.dw-slider::-webkit-slider-thumb{appearance:none;width:20px;height:20px;border-radius:50%;background:#fff;
+  border:3px solid var(--d-acc);cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.dw-slider::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid var(--d-acc);cursor:pointer}
+.dw-slider:disabled{opacity:.55}
+
+/* toggle variants */
+.dw-sw{width:58px;height:32px;border-radius:17px;background:var(--d-card2);border:1px solid var(--d-line);
+  position:relative;cursor:pointer;transition:background .18s;flex:0 0 auto}
+.dw-sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;
+  background:#fff;transition:left .18s;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.dw-sw.on{background:var(--d-good)} .dw-sw.on::after{left:29px}
+.dw-sw.off[data-style=led],.dw-sw.on[data-style=led]{width:26px;height:26px;border-radius:50%}
+.dw-led{width:26px;height:26px;border-radius:50%;border:1px solid var(--d-line);background:#3a3f4b;cursor:pointer;flex:0 0 auto}
+.dw-led.on{background:var(--d-good);box-shadow:0 0 12px var(--d-good)}
+.dw-btn{padding:9px 16px;border-radius:10px;border:1px solid var(--d-line);background:var(--d-card2);
+  color:var(--d-ink);cursor:pointer;font-weight:600}
+.dw-btn.on{background:var(--d-good);border-color:var(--d-good);color:#04210f}
+.dw-row{display:flex;align-items:center;gap:12px}
+
+/* dropdown + editable */
+.dw-select{width:100%;background:var(--d-card2);color:var(--d-ink);border:1px solid var(--d-line);
+  border-radius:10px;padding:9px 10px;font:inherit;cursor:pointer}
+.dw-edit{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;cursor:text;
+  border-bottom:1px dashed transparent;padding:2px 0}
+#dashStage:not(.design) .dw-edit:hover{border-bottom-color:var(--d-acc)}
+.dw-editin{font-size:22px;font-weight:700;background:var(--d-card2);color:var(--d-ink);
+  border:1px solid var(--d-acc);border-radius:8px;padding:4px 8px;width:100%}
+
+/* gauge + chart svg text */
+.dw-gauge text.v{fill:var(--d-ink)} .dw-gauge text.u{fill:var(--d-mut)}
+.dw-chart text{fill:var(--d-mut)}
+.dw-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--d-mut)}
+.dw-legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
+
+/* responsive grid — container queries key off the grid area's own width (not the
+   window), so the layout is correct inside any pane/column and on real phones.
+   The 12-col design is honored down to tablet, then every widget stacks full
+   width on phones. minmax(0,1fr) keeps columns equal regardless of content. */
+@container (max-width:900px){ #dashGrid{gap:12px} }
+@container (max-width:600px){ #dashGrid{grid-template-columns:1fr;gap:12px} .dwidget{grid-column:1/-1} }
+/* design side-panels shrink on small windows */
+@media (max-width:760px){ #dashPalette{flex-basis:120px} #dashProps{flex-basis:230px} #dashScroll{padding:12px} }

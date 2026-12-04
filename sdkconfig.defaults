@@ -12,3 +12,10 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # ---- HTTP server ----
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HTTPD_WS_SUPPORT=y
+
+# ---- LWIP sockets ----
+# The browser opens several connections at once for the UI (html/css/app.js/
+# dashboard.js/favicon/APIs) plus the persistent /ws. The default of 10 lets the
+# httpd use only 7, which got exhausted and reset a pending asset (blank
+# dashboard). 16 lets httpd run 12 open sockets (web_server.c) with headroom.
+CONFIG_LWIP_MAX_SOCKETS=16
