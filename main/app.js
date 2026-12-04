@@ -723,7 +723,7 @@ function restoreFrom(text) {
     (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (fix before Program)?";
   if (!confirm(msg)) return;
   loadProgram(p, true);
-  if (p.dashboard && window.DASH && window.DASH.load) window.DASH.load(p.dashboard);
+  if (p.dashboard) ensureDashboard().then(() => { if (window.DASH && window.DASH.load) window.DASH.load(p.dashboard); });
   setStatus(issues.length ? ("restored, " + issues.length + " issue(s)") : "restored ✓", issues.length ? "err" : "ok", 5000);
 }
 $("btnBackup").addEventListener("click", doBackup);
@@ -928,6 +928,23 @@ function loadProgram(p, markDirty) {
 }
 
 // ---------- view switch (wiresheet <-> dashboard) ----------
+// dashboard.js is loaded on demand (not from index.html) so it never competes
+// with app.js / style.css / the first API calls for the device's handful of HTTP
+// sockets at startup -- that race could reset its connection and leave the
+// dashboard blank while the wiresheet (app.js) still worked. Loads once; a failed
+// load is retried on the next open, and warmed in the background after startup.
+let dashLoad = null;
+function ensureDashboard() {
+  if (window.DASH) return Promise.resolve(true);
+  if (dashLoad) return dashLoad;
+  dashLoad = new Promise((resolve) => {
+    const s = document.createElement("script"); s.src = "/dashboard.js";
+    s.onload  = () => resolve(!!window.DASH);
+    s.onerror = () => { dashLoad = null; s.remove(); resolve(false); };   // allow a retry
+    document.body.appendChild(s);
+  });
+  return dashLoad;
+}
 function setView(v) {
   if (v !== "wiresheet" && v !== "dashboard") return;
   currentView = v;
@@ -939,7 +956,10 @@ function setView(v) {
   document.querySelectorAll("#viewSwitch .seg").forEach(b =>
     b.classList.toggle("on", b.dataset.v === v));
   try { localStorage.setItem("eng_view", v); } catch (e) {}
-  if (v === "dashboard" && window.DASH) window.DASH.activate();
+  if (v === "dashboard") ensureDashboard().then((ok) => {
+    if (ok && window.DASH) window.DASH.activate();
+    else { const e = $("dashEmpty"); if (e) { e.classList.remove("hidden"); e.textContent = "Couldn't load the dashboard — check the connection and open it again."; } }
+  });
   if (v === "wiresheet") redraw();
   applyMinimap();                         // hide on dashboard, restore on wiresheet
 }
@@ -988,6 +1008,7 @@ async function finishInit() {
   for (const cb of readySubs) { try { cb(); } catch (e) {} }
   readySubs.clear();
   initViewSwitch();
+  setTimeout(ensureDashboard, 1500);      // warm dashboard.js once the load burst is over
 }
 async function init() {
   // Meta drives the whole UI; a transient failure (e.g. a fetch that races a

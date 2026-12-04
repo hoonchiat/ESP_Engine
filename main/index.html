@@ -90,6 +90,7 @@
   </div>
 
 <script src="/app.js"></script>
-<script src="/dashboard.js"></script>
+<!-- dashboard.js is loaded on demand by app.js (ensureDashboard) so it doesn't
+     compete for the device's few HTTP sockets during the initial page load. -->
 </body>
 </html>

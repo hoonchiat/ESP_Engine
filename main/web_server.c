@@ -108,6 +108,12 @@ esp_err_t web_server_start(void)
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable = true;
+    // The browser opens several connections at once on load (html, css, app.js,
+    // dashboard.js, favicon, /api/meta, /api/program) plus the persistent /ws.
+    // The default of 7 sockets gets exhausted and a pending asset request is
+    // reset -- which left the dashboard blank. Give the server real headroom
+    // (needs CONFIG_LWIP_MAX_SOCKETS >= this + 3; raised to 16 in sdkconfig).
+    config.max_open_sockets = 12;
     config.max_uri_handlers = 16;      // root + assets + status + api + ws
     config.stack_size = 8192;          // handlers build JSON with cJSON
     // Bound a stuck send (slow/half-dead WS client) so it cannot block the
