@@ -203,6 +203,31 @@ This makes logic portable (e.g. C6 ↔ S3) with a clear "will this run here?"
 report before you commit it. Older backups without a version tag still restore
 normally.
 
+### User Library — reusable object groups
+
+Below the type groups, the library has a **My Library** section for saving chunks
+of a sheet you want to reuse — a PID loop and its scaling, a BACnet point cluster,
+a cooling stage.
+
+- **Save a group** — select the objects (and the links between them), then
+  **＋ Save selection** (or **Ctrl+G**) and name it. The group — objects, their
+  values, positions and the internal links — is stored in the **browser's**
+  `localStorage`, so it's available on every controller you open from that
+  browser (it's a design-time asset, not stored on any device).
+- **Stamp a group** — drag its chip from My Library onto the canvas. It's placed
+  **all-or-nothing**: the whole group is pre-checked against this chip's object
+  limits and types first (if it won't fit, or uses a type this build lacks,
+  nothing is placed), it keeps the objects' relative layout, gives them unique
+  names, and recreates the internal links. A group saved on a **newer** firmware,
+  or carrying a pin invalid on this chip, prompts a warning before it stamps.
+- **Export / Import** the whole library as a `.json` file to move it between
+  machines or share it with a colleague (**double-click** a group to rename, **✕**
+  to delete).
+
+The library panel's sections collapse, and the type-list / My-Library split is
+drag-resizable; a floating **mini-map** (toggle in the toolbar) helps you navigate
+a large sheet.
+
 ---
 
 ## 6. The dashboard
@@ -290,6 +315,11 @@ restore normally and leave the current dashboard untouched.
   is saved to **NVS** and **auto-runs on boot** — no browser needed to run.
 - Capacity: up to **128 objects** and **300 links**. NVS is sized (~152 KB) so a
   full program (~45 KB JSON) persists with ample headroom.
+- **Dual-core boards (S3, WROOM):** the scan runs **pinned to its own CPU core**
+  while Wi-Fi, the web server and BACnet run on the other, so a burst of network
+  traffic can't stretch the scan period — scan timing stays steady under load. On
+  the single-core **C6** all tasks share the one core (behaviour unchanged); the
+  scan still comfortably meets its period. The scan-time readout reflects this.
 
 ---
 
@@ -427,7 +457,7 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` drives no voltage on C6/S3 | Expected — only the WROOM has a DAC. On the C6/S3 it still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
-| Program rejected | The status line / `POST /api/program` error names the reason (bad pin for this chip, duplicate name, too many objects/links, duplicate BACnet instance). |
+| Program rejected | The status line / `POST /api/program` error names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
 | Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |
 
 ---

@@ -16,6 +16,7 @@ device joins your network on boot and serves the wiresheet at its IP.
   editor, BACnet, console & API reference, per-board notes, troubleshooting.
 - **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
 - **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
+- **[Changelog](CHANGELOG.md)** — version history.
 
 ## How it works
 
@@ -65,6 +66,19 @@ All analog values are 32-bit float. The object library and pin dropdowns are
   against this chip's types and pins before it loads).
 - **Live monitor** — slot values stream over a WebSocket (~4 Hz) and overlay on
   the ports; a scan-time readout shows the real cycle time. Auto-reconnects.
+- **User Library** — save a selected group of objects (with their links) as a
+  named, reusable block in the browser, then drag it onto any controller's sheet;
+  export/import as JSON to share. A floating **mini-map** aids navigation.
+
+### Dashboard (operator view)
+
+A second view — toggle **Wiresheet | Dashboard** at the top left — gives operators
+a configurable screen to watch and control points without seeing the logic.
+**Widgets** (gauge, slider, chart, toggle, editable value, dropdown, text label)
+are each **bound to an object slot**, driven live over the same WebSocket, and the
+layout is **stored on the device** (so every client sees the same screen) and is
+**responsive** (stacks full-width on phones). See the
+**[User Guide](docs/USER_GUIDE.md)** for building one.
 
 ### HTTP API
 
@@ -74,6 +88,8 @@ All analog values are 32-bit float. The object library and pin dropdowns are
 | `GET /api/program` | current program as JSON |
 | `POST /api/program` | validate, persist, hot-swap the program |
 | `POST /api/slot` | live-edit one slot `{id, slot, value}` (no reprogram) |
+| `GET /api/dashboard` | stored dashboard layout as JSON |
+| `POST /api/dashboard` | persist the dashboard layout to NVS |
 | `GET /api/bacnet` | BACnet/IP server status |
 | `GET /ws` | WebSocket stream of live slot values |
 
@@ -127,4 +143,8 @@ Prompt `engine>` on UART0 (115200 baud):
   so a full program (up to 128 objects / 300 links) persists with headroom.
   Credentials and the program are stored in NVS (plaintext; enable NVS encryption
   if required). A full erase or partition change wipes NVS — **Backup** first.
+- On **dual-core boards (S3, WROOM)** the scan is pinned to its own CPU core while
+  Wi-Fi, the web server and BACnet run on the other, so network bursts don't
+  disturb scan timing; the single-core **C6** runs everything on one core
+  (behaviour unchanged).
 - Voltage-scaled analog input and HSV colour are left for later.
