@@ -119,6 +119,12 @@ esp_err_t web_server_start(void)
     // Bound a stuck send (slow/half-dead WS client) so it cannot block the
     // single httpd task for the default 10 s and freeze the whole server.
     config.send_wait_timeout = 4;      // seconds
+    // Reclaim a /ws client slot the instant httpd closes its socket -- for ANY
+    // reason (browser navigated away / FIN, send error, LRU purge, shutdown).
+    // Without this a stale /ws fd lingered in the client table and, once the
+    // slots filled, a second browser never got a live-stream slot (live values
+    // loaded but never updated). The hook closes the socket itself.
+    config.close_fn = web_api_on_sock_close;
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {

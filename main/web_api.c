@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "lwip/sockets.h"      // close() for the WS socket-close hook
 #include "cJSON.h"
 
 #include "engine.h"
@@ -222,25 +223,56 @@ static esp_err_t slot_post(httpd_req_t *req) {
 }
 
 // ---- WebSocket live monitor -----------------------------------------------
-#define WS_MAX 4
+#define WS_MAX 6
 static httpd_handle_t s_srv = NULL;
 static int s_ws_fd[WS_MAX];            // 0 == free slot (real socket fds are > 0)
 static volatile bool s_ws_busy[WS_MAX]; // a live frame is queued/in-flight for this slot
+static int s_ws_busy_ticks[WS_MAX];     // push ticks a slot has stayed busy (lost-cb watchdog)
+static uint32_t s_ws_order[WS_MAX];     // handshake sequence per slot (for evict-oldest)
+static uint32_t s_ws_seq = 0;           // monotonic handshake counter
 
 static int ws_slot_of(int fd) {
     for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == fd) return i;
     return -1;
 }
 static void ws_drop_fd(int fd) {
-    for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == fd) { s_ws_fd[i] = 0; s_ws_busy[i] = false; }
+    for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == fd) { s_ws_fd[i] = 0; s_ws_busy[i] = false; s_ws_busy_ticks[i] = 0; }
+}
+
+// httpd close hook (httpd_config_t.close_fn): httpd calls this whenever it closes
+// ANY socket -- client FIN, recv/send error, LRU purge, or shutdown. We free any
+// /ws client slot the socket held so it never lingers, then close the socket
+// ourselves (overriding close_fn means we own the close). Without this, a /ws fd
+// whose browser navigated away / was purged stayed in the table forever, and once
+// the slots filled a second browser could never get a live-stream slot.
+void web_api_on_sock_close(httpd_handle_t hd, int sockfd) {
+    (void)hd;
+    ws_drop_fd(sockfd);
+    close(sockfd);
 }
 
 // GET /ws -> upgrade; track client fd, drain inbound frames.
 static esp_err_t ws_handler(httpd_req_t *req) {
     if (req->method == HTTP_GET) {                 // handshake completed by framework
         int fd = httpd_req_to_sockfd(req);
-        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == 0) { s_ws_fd[i] = fd; s_ws_busy[i] = false; break; }
-        ESP_LOGI(TAG, "ws client %d connected", fd);
+        ws_drop_fd(fd);                            // clear any stale slot that reused this fd number
+        int slot = -1, evicted = 0;
+        for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] == 0) { slot = i; break; }
+        if (slot < 0) {
+            // Table full -- almost always because a slot holds a half-dead fd a
+            // client abandoned (a browser closed/navigated/reloaded without a clean
+            // WS CLOSE, and the socket lingered writable so neither close_fn nor a
+            // send error ever fired). Evict the OLDEST slot so a new browser always
+            // gets a live stream; a genuinely live client evicted this way just
+            // reconnects via its 4 s watchdog and re-registers. Close the evicted
+            // socket too so it stops tying up an httpd socket.
+            slot = 0;
+            for (int i = 1; i < WS_MAX; i++) if (s_ws_order[i] < s_ws_order[slot]) slot = i;
+            evicted = s_ws_fd[slot];
+        }
+        s_ws_fd[slot] = fd; s_ws_busy[slot] = false; s_ws_busy_ticks[slot] = 0; s_ws_order[slot] = ++s_ws_seq;
+        if (evicted > 0) { ESP_LOGW(TAG, "ws table full; evicted fd %d", evicted); httpd_sess_trigger_close(s_srv, evicted); }
+        ESP_LOGI(TAG, "ws client %d connected (slot %d)", fd, slot);
         return ESP_OK;
     }
     httpd_ws_frame_t f = { .type = HTTPD_WS_TYPE_TEXT };
@@ -268,7 +300,7 @@ static void ws_send_cb(void *arg) {                // runs on the httpd task
     esp_err_t e = httpd_ws_send_frame_async(s_srv, m->fd, &f);
     int i = ws_slot_of(m->fd);
     if (i >= 0) {
-        s_ws_busy[i] = false;                      // this slot can be fed again
+        s_ws_busy[i] = false; s_ws_busy_ticks[i] = 0;  // this slot can be fed again
         if (e != ESP_OK) s_ws_fd[i] = 0;           // drop dead client
     }
     free(m->data); free(m);
@@ -277,6 +309,12 @@ static void ws_push_task(void *arg) {
     (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(250));
+        // Watchdog: a queued send whose work callback was dropped (e.g. under a
+        // burst) would leave a slot busy forever and silently starve that client.
+        // If a slot has stayed busy ~2 s, clear it so the next tick re-sends -- a
+        // dead fd then errors out of ws_send_cb and frees the slot for good.
+        for (int i = 0; i < WS_MAX; i++)
+            if (s_ws_fd[i] && s_ws_busy[i] && ++s_ws_busy_ticks[i] > 8) { s_ws_busy[i] = false; s_ws_busy_ticks[i] = 0; }
         bool any = false;
         for (int i = 0; i < WS_MAX; i++) if (s_ws_fd[i] && !s_ws_busy[i]) any = true;
         if (!any) continue;                        // nobody idle -> skip this tick
@@ -291,7 +329,7 @@ static void ws_push_task(void *arg) {
             if (!m) break;
             m->fd = s_ws_fd[i]; m->data = strdup(j);
             if (!m->data) { free(m); continue; }
-            s_ws_busy[i] = true;
+            s_ws_busy[i] = true; s_ws_busy_ticks[i] = 0;
             if (httpd_queue_work(s_srv, ws_send_cb, m) != ESP_OK) {
                 s_ws_busy[i] = false; free(m->data); free(m);
             }
