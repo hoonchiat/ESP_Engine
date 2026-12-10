@@ -3,6 +3,59 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.6.0] — 2026-12-10
+
+The networked-control release: units now share live data with each other over the
+LAN, the wiresheet edits the running engine directly (no Program step), and both
+views gain undo/redo. Builds for **ESP32-C6**, **ESP32-WROOM**, and **ESP32-S3**
+from one codebase.
+
+### Added
+- **Network data sharing** — a unit can **read and write a live slot on another
+  ESP_Engine unit** on the same LAN. New objects **`RemoteAnalogInput` /
+  `RemoteBinaryInput`** (pull a peer's value into local logic) and
+  **`RemoteAnalogOutput` / `RemoteBinaryOutput`** (drive a point on a peer), each
+  bound with a **Device → Object → Slot** picker and reporting an `online` status.
+  Peers are found by **mDNS auto-discovery** plus a **manual "add by IP"** list
+  that persists on the device (NVS) and is shared by both views. Reads ride a
+  persistent WebSocket onto the peer's existing live stream; writes go to the
+  peer's `POST /api/slot`. New endpoints `GET /api/slotval`, `GET`/`POST /api/peers`,
+  `POST /api/peersubs`, `POST /api/peerwrite`.
+- **Dashboard widgets can bind to a peer unit** — a gauge/chart/label reads a
+  remote point and a slider/toggle/editable/dropdown writes one, with the device
+  doing the fetching so the browser makes no cross-origin calls at run time.
+- **Undo / redo** — a 2-level history with **independent buffers for the wiresheet
+  and the dashboard**. **Ctrl+Z** / **Ctrl+Y** (or **Ctrl+Shift+Z**) and two
+  toolbar buttons; reverses recent structural edits and deletes.
+- **Right-click context menu** on the canvas — Cut / Copy / Paste / Duplicate plus
+  the Objects and My Library submenus, acting on the whole selection.
+
+### Changed
+- **The wiresheet now edits the running engine directly — the Program button is
+  gone.** Adding, deleting, wiring, moving or renaming an object and changing the
+  scan rate each apply immediately (`POST /api/edit`), the same way a property-panel
+  value edit already did (`POST /api/slot`). The sheet is always live; undo/redo
+  takes the place of "revert by not Programming."
+- **Objects renamed** — `RemoteInput`/`RemoteOutput` → `RemoteAnalogInput`/
+  `RemoteAnalogOutput`, and the `Multivibrator` output slot `q` → `out`. Old
+  backups still load (back-compat aliases).
+- **`POST /api/slot`** now also accepts a slot **index** (`idx`) as an alternative
+  to the slot name.
+
+### Fixed
+- **Other objects' live values flickered to zero while dragging one** — a redraw
+  during a drag rebuilt nodes from their stored (program-load) values instead of
+  the latest live ones. The live stream now updates the local model too, so values
+  (e.g. a priority output at 16) hold steady through a move. Device values were
+  never affected.
+- **A priority output could drop to zero when its object was moved** — moves use
+  the incremental edit path and no longer re-apply the whole program.
+- **Objects could be dragged off-canvas** out of reach — nodes are now clamped to
+  the top-left origin.
+- **Pasting or copying an input/output object errored on a duplicate pin / BACnet
+  instance** — a pin now defaults to **−1** (object disabled) on paste/copy and is
+  accepted as a valid "unset," so the edit goes through and you set the pin after.
+
 ## [1.5.0] — 2026-12-04
 
 The operator-dashboard release: a second browser view for running the system,

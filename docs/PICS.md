@@ -1,12 +1,12 @@
 # BACnet Protocol Implementation Conformance Statement (PICS)
 
-**Date:** 2026-12-04
+**Date:** 2026-12-10
 **Vendor Name:** DIY Open BAS
 **Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
 **Product Name:** ESP_Engine
 **Product Model Number:** ESP32-C6 / ESP32-WROOM / ESP32-S3
-**Application Software Version:** 1.5.0
-**Firmware Revision:** 1.5.0 (built on ESP-IDF v5.4.4)
+**Application Software Version:** 1.6.0
+**Firmware Revision:** 1.6.0 (built on ESP-IDF v5.4.4)
 **BACnet Protocol Revision:** 23
 
 > Format follows ASHRAE Standard 135 Annex A. The identity fields the Device
