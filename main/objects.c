@@ -1,6 +1,7 @@
 // objects.c - object-type registry, evaluation, and HW binding.
 #include "objects.h"
 #include "bacnet_bridge.h"
+#include "net_remote.h"
 
 #include <string.h>
 
@@ -137,6 +138,34 @@ static void ev_anain(obj_inst_t *o, float dt) { (void)dt;   // slots: pin,aiInst
     }
     int ai = (int)o->slots[1].v.f;
     if (ai >= 0) bacnet_pub_ai(ai, o->slots[2].v.f);
+}
+// ---- Network data sharing (v1.6.0) ----
+// RemoteInput: net_remote subscribes to the peer unit's /ws live stream in the
+// background; eval just copies the cached value/reachability (keyed by this
+// object's id) to out.
+static void ev_remotein(obj_inst_t *o, float dt) { (void)dt;  // ip1..4,remId,remIdx,pollMs,out,online
+    float v = 0; bool online = false;
+    net_remote_read(o->id, &v, &online);
+    o->slots[7].v.f = v;        // out
+    o->slots[8].v.b = online;   // online
+}
+// RemoteOutput: publish this object's in/enable to the write table; the background
+// task POSTs it to the peer. out slot reports the last write's reachability.
+static void ev_remoteout(obj_inst_t *o, float dt) { (void)dt;  // ip1..4,remId,remIdx,writeMs,in,enable,online
+    bool online = net_remote_set_write(o->id, o->slots[7].v.f, o->slots[8].v.b);
+    o->slots[9].v.b = online;   // online
+}
+// Binary variants: same net_remote machinery (bool rides as 0/1), but the local
+// out/in slot is BOOL so it links to boolean logic (links are strictly type-matched).
+static void ev_remotein_b(obj_inst_t *o, float dt) { (void)dt;  // ..pollMs,out(BOOL),online
+    float v = 0; bool online = false;
+    net_remote_read(o->id, &v, &online);
+    o->slots[7].v.b = (v != 0.0f);   // out (bool)
+    o->slots[8].v.b = online;        // online
+}
+static void ev_remoteout_b(obj_inst_t *o, float dt) { (void)dt;  // ..writeMs,in(BOOL),enable,online
+    bool online = net_remote_set_write(o->id, o->slots[7].v.b ? 1.0f : 0.0f, o->slots[8].v.b);
+    o->slots[9].v.b = online;        // online
 }
 // ---- Math (two float inputs a,b -> float out; abs/neg take one input) ----
 static void ev_add (obj_inst_t *o, float dt) { (void)dt; o->slots[2].v.f = o->slots[0].v.f + o->slots[1].v.f; }
@@ -360,7 +389,7 @@ static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
 // --------------------------------------------------------------------------
 static esp_err_t bd_gpio(obj_inst_t *o, gpio_mode_t mode) {
     int pin = (int)o->slots[0].v.f;
-    if (pin < 0) return ESP_ERR_INVALID_ARG;
+    if (pin < 0) return ESP_OK;   // pin = -1 => object disabled (no HW), not an error
     gpio_config_t c = {
         .pin_bit_mask = 1ULL << pin, .mode = mode,
         .pull_up_en = 0, .pull_down_en = 0, .intr_type = GPIO_INTR_DISABLE,
@@ -369,7 +398,7 @@ static esp_err_t bd_gpio(obj_inst_t *o, gpio_mode_t mode) {
 }
 static esp_err_t bd_binin(obj_inst_t *o) {
     int pin = (int)o->slots[0].v.f;
-    if (pin < 0) return ESP_ERR_INVALID_ARG;
+    if (pin < 0) return ESP_OK;   // pin = -1 => disabled
     int pull = (int)o->slots[1].v.f;                       // 0=none, 1=up, 2=down
     gpio_config_t c = {
         .pin_bit_mask = 1ULL << pin, .mode = GPIO_MODE_INPUT,
@@ -383,6 +412,7 @@ static esp_err_t bd_binout(obj_inst_t *o) { return bd_gpio(o, GPIO_MODE_OUTPUT);
 
 static esp_err_t bd_anain(obj_inst_t *o) {
     int pin = (int)o->slots[0].v.f;
+    if (pin < 0) return ESP_OK;   // pin = -1 => disabled
     int ch = adc_channel_for(pin);
     if (ch < 0) return ESP_ERR_INVALID_ARG;
     adc_ensure();
@@ -394,7 +424,7 @@ static esp_err_t bd_anain(obj_inst_t *o) {
 
 static esp_err_t bd_rgb(obj_inst_t *o) {
     int pin = (int)o->slots[0].v.f;
-    if (pin < 0) return ESP_ERR_INVALID_ARG;
+    if (pin < 0) return ESP_OK;   // pin = -1 => disabled
     rmt_tx_channel_config_t cc = {
         .clk_src = RMT_CLK_SRC_DEFAULT, .gpio_num = pin,
         .mem_block_symbols = 64, .resolution_hz = 10000000, .trans_queue_depth = 4,
@@ -450,6 +480,7 @@ static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
 #if SOC_DAC_SUPPORTED
 static esp_err_t bd_anaout(obj_inst_t *o) {
     int pin = (int)o->slots[0].v.f;
+    if (pin < 0) return ESP_OK;   // pin = -1 => disabled
     dac_channel_t ch;
     if      (pin == 25) ch = DAC_CHAN_0;
     else if (pin == 26) ch = DAC_CHAN_1;
@@ -480,7 +511,7 @@ static const slot_def_t sd_pid[]   = {{"Kp",DIR_CONFIG,VT_FLOAT,1},{"Ki",DIR_CON
                                       {"sp",DIR_IN,VT_FLOAT,0},{"pv",DIR_IN,VT_FLOAT,0},{"enable",DIR_IN,VT_BOOL,1},
                                       {"cv",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_mv[]    = {{"onMs",DIR_CONFIG,VT_FLOAT,500},{"offMs",DIR_CONFIG,VT_FLOAT,500},
-                                      {"enable",DIR_IN,VT_BOOL,1},{"q",DIR_OUT,VT_BOOL,0}};
+                                      {"enable",DIR_IN,VT_BOOL,1},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_ramp[]  = {{"min",DIR_CONFIG,VT_FLOAT,0},{"max",DIR_CONFIG,VT_FLOAT,100},
                                       {"periodMs",DIR_CONFIG,VT_FLOAT,1000},{"mode",DIR_CONFIG,VT_FLOAT,0},
                                       {"enable",DIR_IN,VT_BOOL,1},{"out",DIR_OUT,VT_FLOAT,0}};
@@ -560,6 +591,33 @@ static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
                                       {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,0},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
                                       {"out",DIR_OUT,VT_BOOL,0},{"prio",DIR_OUT,VT_FLOAT,0}};
+// Network data sharing (v1.6.0). Peer is addressed by IPv4 octets (0-255) +
+// remote object id + remote slot index; config stays numeric (no string slots).
+// KEEP ip1..periodMs at slots 0..6 (net_remote.c reads them by those indices).
+static const slot_def_t sd_remotein[] = {{"ip1",DIR_CONFIG,VT_FLOAT,0},{"ip2",DIR_CONFIG,VT_FLOAT,0},
+                                      {"ip3",DIR_CONFIG,VT_FLOAT,0},{"ip4",DIR_CONFIG,VT_FLOAT,0},
+                                      {"remId",DIR_CONFIG,VT_FLOAT,-1},{"remIdx",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"pollMs",DIR_CONFIG,VT_FLOAT,1000},
+                                      {"out",DIR_OUT,VT_FLOAT,0},{"online",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_remoteout[]= {{"ip1",DIR_CONFIG,VT_FLOAT,0},{"ip2",DIR_CONFIG,VT_FLOAT,0},
+                                      {"ip3",DIR_CONFIG,VT_FLOAT,0},{"ip4",DIR_CONFIG,VT_FLOAT,0},
+                                      {"remId",DIR_CONFIG,VT_FLOAT,-1},{"remIdx",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"writeMs",DIR_CONFIG,VT_FLOAT,1000},
+                                      {"in",DIR_IN,VT_FLOAT,0},{"enable",DIR_IN,VT_BOOL,1},
+                                      {"online",DIR_OUT,VT_BOOL,0}};
+// Binary variants: config slots identical to the analog ones (net_remote reads
+// idx 0..6 the same way); only the data slot differs (out/in are BOOL).
+static const slot_def_t sd_remotein_b[]= {{"ip1",DIR_CONFIG,VT_FLOAT,0},{"ip2",DIR_CONFIG,VT_FLOAT,0},
+                                      {"ip3",DIR_CONFIG,VT_FLOAT,0},{"ip4",DIR_CONFIG,VT_FLOAT,0},
+                                      {"remId",DIR_CONFIG,VT_FLOAT,-1},{"remIdx",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"pollMs",DIR_CONFIG,VT_FLOAT,1000},
+                                      {"out",DIR_OUT,VT_BOOL,0},{"online",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_remoteout_b[]={{"ip1",DIR_CONFIG,VT_FLOAT,0},{"ip2",DIR_CONFIG,VT_FLOAT,0},
+                                      {"ip3",DIR_CONFIG,VT_FLOAT,0},{"ip4",DIR_CONFIG,VT_FLOAT,0},
+                                      {"remId",DIR_CONFIG,VT_FLOAT,-1},{"remIdx",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"writeMs",DIR_CONFIG,VT_FLOAT,1000},
+                                      {"in",DIR_IN,VT_BOOL,0},{"enable",DIR_IN,VT_BOOL,1},
+                                      {"online",DIR_OUT,VT_BOOL,0}};
 
 // --------------------------------------------------------------------------
 // type table (index == persisted-by-name; order only matters locally)
@@ -567,6 +625,8 @@ static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
 static const obj_type_t TYPES[] = {
     {"BinaryInput",  CAT_INPUT,   5, sd_binin,  ev_binin,  bd_binin,  NULL  },
     {"AnalogInput",  CAT_INPUT,   3, sd_anain,  ev_anain,  bd_anain,  NULL  },
+    {"RemoteAnalogInput",  CAT_INPUT, 9, sd_remotein, ev_remotein, NULL,   NULL  },
+    {"RemoteBinaryInput", CAT_INPUT, 9, sd_remotein_b, ev_remotein_b, NULL, NULL },
     // -- Math --
     {"Add",          CAT_CONTROL, 3, sd_add2,   ev_add,    NULL,      NULL  },
     {"Subtract",     CAT_CONTROL, 3, sd_add2,   ev_sub,    NULL,      NULL  },
@@ -619,18 +679,26 @@ static const obj_type_t TYPES[] = {
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
     {"BACnetAV",     CAT_OUTPUT, 10, sd_bacav,  ev_bacav,  NULL,      NULL  },
     {"BACnetBV",     CAT_OUTPUT, 10, sd_bacbv,  ev_bacbv,  NULL,      NULL  },
+    {"RemoteAnalogOutput", CAT_OUTPUT, 10, sd_remoteout, ev_remoteout, NULL, NULL },
+    {"RemoteBinaryOutput", CAT_OUTPUT, 10, sd_remoteout_b, ev_remoteout_b, NULL, NULL },
 };
 #define NTYPES ((int)(sizeof(TYPES)/sizeof(TYPES[0])))
 
 int               obj_type_count(void)      { return NTYPES; }
 const obj_type_t *obj_type(int idx)         { return (idx >= 0 && idx < NTYPES) ? &TYPES[idx] : NULL; }
 int obj_type_index(const char *name) {
+    if (!name) return -1;
     for (int i = 0; i < NTYPES; i++) if (strcmp(TYPES[i].name, name) == 0) return i;
+    // back-compat: RemoteInput/RemoteOutput were renamed to RemoteAnalog* in v1.6
+    if (!strcmp(name, "RemoteInput"))  return obj_type_index("RemoteAnalogInput");
+    if (!strcmp(name, "RemoteOutput")) return obj_type_index("RemoteAnalogOutput");
     return -1;
 }
 int slot_index(const obj_type_t *t, const char *name) {
     if (!t) return -1;
     for (int i = 0; i < t->slot_count; i++) if (strcmp(t->slots[i].name, name) == 0) return i;
+    // back-compat: the Multivibrator output was once named "q" (now "out")
+    if (!strcmp(t->name, "Multivibrator") && !strcmp(name, "q")) return slot_index(t, "out");
     return -1;
 }
 

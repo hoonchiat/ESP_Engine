@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define ESP_ENGINE_VERSION "1.5.0"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+#define ESP_ENGINE_VERSION "1.6.0"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
@@ -82,6 +82,27 @@ esp_err_t engine_clear(void);                // empty program + persist
 // Live-edit one slot on the running program (no reprogram); re-binds HW and
 // persists. value is coerced to the slot's type. config/in slots only.
 esp_err_t engine_set_slot(uint16_t id, const char *slot, double value, char *err, size_t errlen);
+// Same, addressing the slot by index (RemoteOutput writes reach a peer this way).
+esp_err_t engine_set_slot_idx(uint16_t id, int idx, double value, char *err, size_t errlen);
+
+// Live incremental structural edits (wiresheet add/delete between scans, no full
+// reprogram -- other objects keep their runtime state + HW). Each validates, mutates
+// the running program under the scan lock, recomputes exec order where needed, and
+// persists. jo/jl are single parsed object/link elements (same shape as /api/program).
+struct cJSON;
+esp_err_t engine_add_object(struct cJSON *jo, char *err, size_t errlen);
+esp_err_t engine_del_object(uint16_t id, char *err, size_t errlen);
+esp_err_t engine_add_link(struct cJSON *jl, char *err, size_t errlen);
+esp_err_t engine_del_link(uint16_t dst_id, const char *dst_slot, char *err, size_t errlen);
+esp_err_t engine_move_object(uint16_t id, int x, int y, char *err, size_t errlen);
+esp_err_t engine_rename_object(uint16_t id, const char *name, char *err, size_t errlen);
+
+// Read one live slot value, addressed by index (idx>=0) or name (idx<0). Fills the
+// resolved slot/object names (either out buffer may be NULL). Returns false if the
+// object or slot does not exist. Used by GET /api/slotval and the remote fetcher.
+bool engine_read_slot(uint16_t id, int idx, const char *name,
+                      float *v, bool *is_bool,
+                      char *slot_out, size_t slot_len, char *obj_out, size_t obj_len);
 
 // Serialization (caller frees the returned malloc'd string, or NULL on error)
 char     *engine_program_json(void);         // objects + links + scan (config/in)

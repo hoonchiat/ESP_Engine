@@ -113,6 +113,15 @@ body{
 .menu .mi{padding:5px 9px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .menu .mi:hover{background:var(--accent2)}
 .menu .mh{color:var(--mut);font-size:10px;text-transform:uppercase;padding:5px 9px 2px}
+.menu .mi.disabled{opacity:.4;cursor:default}
+.menu .mi.disabled:hover{background:none}
+.menu .msep{height:1px;background:var(--line);margin:4px 6px}
+.menu .mi.has-sub{position:relative;padding-right:20px}
+.menu .mi.has-sub::after{content:"\25B8";position:absolute;right:8px;top:5px;color:var(--mut)}
+.menu .mi.has-sub.open::after{content:"\25BE"}
+.menu .submenu{display:none;margin:3px 0 1px 6px;padding-left:4px;border-left:1px solid var(--line);
+  background:var(--panel2);border-radius:6px}
+.menu .mi.has-sub.open>.submenu{display:block}
 
 /* floating wiresheet mini-map — absolutely placed inside the (scrolling) stage,
    repositioned on scroll so it stays pinned to the visible bottom-right corner.
@@ -146,6 +155,22 @@ body{
 #props .del:hover{border-color:var(--bad)}
 .hint{color:var(--mut);font-size:11px;margin-top:14px;line-height:1.6}
 .hint code{background:var(--panel2);padding:1px 4px;border-radius:4px}
+
+/* RemoteInput/RemoteOutput binding picker (v1.6.0 network data sharing) */
+#props .remote{margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+#props .remote .rtitle{font-size:11px;font-weight:700;color:var(--ink);margin-bottom:2px}
+#props .remote label{margin-top:6px}
+#props .remote .rowadd{display:flex;gap:6px;margin-top:6px}
+#props .remote .rowadd input{flex:1;min-width:0}
+#props .remote .mini{flex:0 0 auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);
+  border-radius:6px;padding:5px 8px;cursor:pointer;font-size:11px}
+#props .remote .mini:hover{border-color:var(--accent)}
+#props .remote .mini.del{color:var(--bad);border-color:#5c2b2b}
+#props .rbadge{margin-top:8px;font-size:11px;padding:4px 7px;border-radius:6px;background:var(--panel);
+  color:var(--mut);word-break:break-word}
+#props .rbadge.ok{color:var(--good)}
+#props .rbadge.warn{color:var(--out)}
+#props .rbadge.off{color:var(--bad)}
 
 /* ======================================================================
    View switch + Dashboard (modern IoT control-panel style)
@@ -191,6 +216,13 @@ body{
 #dashProps .del{margin-top:16px;width:100%;background:#2d1416;color:var(--d-bad);
   border:1px solid #5c2b2b;border-radius:8px;padding:8px;cursor:pointer}
 #dashProps .seghint{color:var(--d-mut);font-size:11px;margin-top:6px;line-height:1.5}
+/* device . object . slot picker (local or peer unit) */
+#dashProps .bindpick{display:flex;flex-direction:column;gap:6px}
+#dashProps .bindpick .row{display:flex;gap:8px}
+#dashProps .bindpick .row>*{flex:1;min-width:0}
+#dashProps .srow{display:flex;gap:8px;align-items:flex-start;margin-bottom:6px}
+#dashProps .srow .bindpick{flex:1;min-width:0}
+#dashProps .srow>button{flex:0 0 32px}
 
 /* widget card */
 .dwidget{grid-column:span var(--span,3);background:var(--d-card);border:1px solid var(--d-line);

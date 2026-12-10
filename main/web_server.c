@@ -115,7 +115,7 @@ esp_err_t web_server_start(void)
     // reset -- which left the dashboard blank. Give the server real headroom
     // (needs CONFIG_LWIP_MAX_SOCKETS >= this + 3; raised to 16 in sdkconfig).
     config.max_open_sockets = 12;
-    config.max_uri_handlers = 16;      // root + assets + status + api + ws
+    config.max_uri_handlers = 24;      // root + assets + status + api + ws + peers/slotval + peersubs/peerwrite + edit
     config.stack_size = 8192;          // handlers build JSON with cJSON
     // Bound a stuck send (slow/half-dead WS client) so it cannot block the
     // single httpd task for the default 10 s and freeze the whole server.

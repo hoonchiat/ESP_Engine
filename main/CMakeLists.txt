@@ -8,6 +8,7 @@ idf_component_register(
          "web_api.c"
          "bacnet_bridge.c"
          "dash_store.c"
+         "net_remote.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "index.html" "app.js" "dashboard.js" "style.css"
     PRIV_REQUIRES
@@ -16,6 +17,7 @@ idf_component_register(
         esp_netif
         esp_event
         esp_http_server
+        esp_http_client
         esp_timer
         console
         esp_driver_uart
@@ -27,4 +29,5 @@ idf_component_register(
         bacnet
         lwip
         mdns
+        esp_websocket_client
 )
