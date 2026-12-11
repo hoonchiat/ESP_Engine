@@ -3,6 +3,46 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.7.0] — 2026-12-11
+
+Device access control. v1.6.1/1.6.2 closed the cross-site (drive-by) attack without
+changing how operators use the device; this release adds the first **on-device
+authentication**, so a unit can live on a less-trusted network, plus containment on the
+peer-sharing and write paths. The API stays **open until a token is set**, so existing
+zero-config deployments keep working unchanged.
+
+### Security
+- **Device token (shared bearer / cluster key).** An optional token, set over the serial
+  console (`auth set <token>`) or during flashing and stored in NVS. Once set, every
+  state-changing endpoint requires `Authorization: Bearer <token>`; reads and the live
+  `/ws` stream stay open. Peer units present the same token on device-to-device writes, so
+  a fleet flashed with one key interoperates. Constant-time token comparison. New console
+  command: `auth | auth set <token> | auth clear`.
+- **Token-strength enforcement.** `auth set` refuses a trivially weak token (minimum 8
+  characters, at least 4 distinct characters); the batch flasher mirrors the rule
+  client-side.
+- **SSRF containment.** `RemoteInput`/`RemoteOutput` and the peer endpoints restrict
+  outbound target IPs to the unit's own subnet, rejecting loopback, multicast, broadcast,
+  and link-local addresses.
+- **Write rate-limiting.** A global token bucket (burst 120, ~60 writes/sec) caps the
+  state-changing endpoints and returns `429 Too Many Requests` when exceeded. (Persisted
+  writes were already debounced — a burst of edits collapses to one NVS commit ~1 s after
+  the last.)
+
+### Added
+- **Toolbar lock icon reflects the live auth state** (verified by an unauthenticated
+  probe): an open padlock when the unit has no token, amber when a token is required but
+  the browser doesn't hold a valid one, and a green closed padlock when it does.
+- **Batch provisioning in the web flasher.** Set Wi-Fi and one shared cluster token once;
+  every board flashed in the session gets them plus a unique `ESP32_<MAC>` hostname,
+  scripted over the serial console after flashing. New `host` console command.
+
+### Documentation
+- New **`docs/DEVICE_TOKEN_GUIDE.md`** — a plain-language, step-by-step guide to setting
+  and using the device token.
+- **`docs/SECURITY.md`** updated for v1.7.0 (trust model, a "what v1.7.0 hardened"
+  section, and a trimmed roadmap).
+
 ## [1.6.2] — 2026-12-11
 
 Security hardening plus a round of performance work — no new features and no change to
