@@ -10,10 +10,18 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-#define AUTH_TOKEN_MAXLEN 64
+#define AUTH_TOKEN_MAXLEN  64
+#define AUTH_TOKEN_MINLEN  8     // shorter non-empty tokens are rejected
+#define AUTH_TOKEN_MINUNIQ 4     // reject tokens with fewer distinct characters (e.g. "aaaaaaaa")
 
 // Load the stored token from NVS into the RAM cache. Call once at boot (after NVS init).
 void auth_store_init(void);
+
+// Returns a short, human-readable reason a token is too weak to accept (too short,
+// too long, or too few distinct characters), or NULL if it is acceptable. An empty
+// token ("" / NULL) returns NULL (callers treat empty as "clear"). Used by `auth set`
+// (serial console + batch flasher) to refuse trivially weak cluster keys.
+const char *auth_weak_reason(const char *token);
 
 // True if a token is configured (auth enforced on writes). False => endpoints open.
 bool auth_enabled(void);

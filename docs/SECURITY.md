@@ -59,16 +59,16 @@ and write paths:
   target IPs to the unit's own subnet, rejecting loopback, multicast, broadcast, and
   link-local addresses — so a crafted program cannot aim the unit's HTTP client at
   arbitrary hosts.
-- **Write rate-limiting:** a global token bucket (burst 120, ~60 writes/sec) caps the
-  state-changing endpoints and returns `429 Too Many Requests` when exceeded, curbing
-  abuse and flash wear.
+- **Write rate-limiting + persistence debounce:** a global token bucket (burst 120,
+  ~60 writes/sec) caps the state-changing endpoints and returns `429 Too Many Requests`
+  when exceeded. On the persistence side, NVS writes are **debounced** — a burst of edits
+  (a drag, a slider sweep) collapses into a single flash commit ~1 s after the last
+  change — so rapid or hostile writes cannot amplify into flash wear.
 
 ## Roadmap (not yet implemented)
 
-- **NVS-write debounce** — coalesce rapid program/config writes to further curb flash
-  wear (write rate-limiting itself landed in v1.7.0).
 - **Secrets at rest** — NVS encryption, optionally Flash Encryption + Secure Boot v2.
-- **Transport** — optional HTTPS for the UI.
+- **Transport** — optional HTTPS for the UI, or a documented "trusted VLAN only" posture.
 
 ## Reporting
 

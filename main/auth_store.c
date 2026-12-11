@@ -64,10 +64,27 @@ bool auth_match(const char *presented)
     return res;
 }
 
+const char *auth_weak_reason(const char *token)
+{
+    if (!token || token[0] == '\0') return NULL;              // empty = clear (allowed)
+    size_t len = strlen(token);
+    if (len > AUTH_TOKEN_MAXLEN) return "too long (max 64 characters)";
+    if (len < AUTH_TOKEN_MINLEN) return "too short (minimum 8 characters)";
+    bool seen[256] = { false };
+    int uniq = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)token[i];
+        if (!seen[c]) { seen[c] = true; uniq++; }
+    }
+    if (uniq < AUTH_TOKEN_MINUNIQ) return "too simple (needs at least 4 different characters)";
+    return NULL;
+}
+
 esp_err_t auth_set(const char *token)
 {
     if (!token) token = "";
-    if (strlen(token) > AUTH_TOKEN_MAXLEN) return ESP_ERR_INVALID_ARG;
+    // Refuse trivially weak non-empty tokens (defence in depth; callers pre-check too).
+    if (token[0] != '\0' && auth_weak_reason(token) != NULL) return ESP_ERR_INVALID_ARG;
     if (!s_lock) s_lock = xSemaphoreCreateMutex();
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);

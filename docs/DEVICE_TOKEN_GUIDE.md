@@ -48,8 +48,9 @@ The web flasher can apply Wi-Fi **and** a shared token to every board as you fla
 3. Fill in:
    - **Wi-Fi SSID** and **Wi-Fi password** — your network.
    - **Cluster token** — click **Generate** to make a strong random one (or type your
-     own). **Write it down / save it** — you'll need it in the browser later, and it is
-     not shown again.
+     own: **at least 8 characters** with a few different characters — the unit rejects
+     trivially weak tokens). **Write it down / save it** — you'll need it in the browser
+     later, and it is not shown again.
 4. Flash each board as normal (step 3 onward). After each board finishes, it is
    automatically given the Wi-Fi, a unique hostname (`ESP32_<MAC>`), **and the token**.
 5. Use the **same token for every board** in the group — that's what lets the units

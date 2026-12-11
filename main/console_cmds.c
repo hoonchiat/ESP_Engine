@@ -253,6 +253,8 @@ static int cmd_auth(int argc, char **argv)
 {
     if (argc >= 2 && strcmp(argv[1], "set") == 0) {
         if (argc < 3) { printf("usage: auth set <token>\n"); return 0; }
+        const char *why = auth_weak_reason(argv[2]);
+        if (why) { printf("auth: rejected - token %s\n", why); return 0; }
         esp_err_t e = auth_set(argv[2]);
         if (e == ESP_OK) printf("auth: token set\n");
         else             printf("auth error: %s\n", esp_err_to_name(e));

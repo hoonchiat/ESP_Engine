@@ -76,7 +76,7 @@
       </div>
       <div class="row" style="margin-top:10px">
         <label class="lbl" for="provTok" style="min-width:104px">Cluster token</label>
-        <input id="provTok" type="text" autocomplete="off" placeholder="shared access token" style="flex:1;min-width:150px">
+        <input id="provTok" type="text" autocomplete="off" placeholder="shared token (min 8 chars)" style="flex:1;min-width:150px">
         <button class="act sec" id="provGen" type="button">Generate</button>
       </div>
       <div class="note info">The token is required in each unit's web UI (the lock icon) for any change, and is shared so the units can write to each other. <b>Save it</b> — you'll paste it into the UI to make changes. If a board already has a custom hostname, you'll be asked whether to keep it or switch to the new one.</div>
@@ -225,6 +225,10 @@
     if(detected && detected !== f.chip){
       if(!confirm(`The connected chip is ${detected}, but the selected firmware targets ${f.chip}.\n\nFlashing mismatched firmware can make the board unbootable.\n\nProceed anyway?`)) return;
     }
+    if(provEnabled()){
+      const tw = tokenWeakReason($('#provTok').value.trim());
+      if(tw){ alert('Cluster token ' + tw + '.\n\nChoose a stronger token in step 2 (or click Generate), then flash.'); return; }
+    }
     busy = true;
     $('#flashBtn').disabled = true; $('#connectBtn').disabled = true; $('#disconnectBtn').disabled = true;
     renderFw();
@@ -279,6 +283,15 @@
   function genToken(){
     const a = new Uint8Array(18); crypto.getRandomValues(a);   // 18 bytes -> 24 base64url chars
     return btoa(String.fromCharCode.apply(null, a)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+  // Mirror the firmware rule (main/auth_store.c auth_weak_reason): a non-empty cluster
+  // token must be 8..64 chars with >= 4 distinct characters. Returns a reason or ''.
+  function tokenWeakReason(t){
+    if(!t) return '';
+    if(t.length > 64) return 'is too long (max 64 characters)';
+    if(t.length < 8)  return 'is too short (minimum 8 characters)';
+    if(new Set(t.split('')).size < 4) return 'is too simple (needs at least 4 different characters)';
+    return '';
   }
   function hostFromMac(m){
     const p = (m || '').split(':');
@@ -340,9 +353,16 @@
     try{ ssid.value = localStorage.getItem(PKEY_SSID) || ''; tok.value = localStorage.getItem(PKEY_TOK) || ''; }catch(e){}
     const sync = () => { fields.style.opacity = en.checked ? '1' : '.45'; fields.style.pointerEvents = en.checked ? 'auto' : 'none'; };
     en.onchange = sync; sync();
+    const markTok = () => {
+      const t = tok.value.trim(), w = tokenWeakReason(t);
+      tok.style.borderColor = (t && w) ? '#d9534f' : '';
+      tok.title = (t && w) ? ('Weak cluster token: it ' + w.replace(/^is /,'')) : '';
+    };
     ssid.onchange = () => { try{ localStorage.setItem(PKEY_SSID, ssid.value.trim()); }catch(e){} };
     tok.onchange  = () => { try{ localStorage.setItem(PKEY_TOK, tok.value.trim()); }catch(e){} };
-    gen.onclick   = () => { tok.value = genToken(); try{ localStorage.setItem(PKEY_TOK, tok.value); }catch(e){} };
+    tok.addEventListener('input', markTok);
+    gen.onclick   = () => { tok.value = genToken(); markTok(); try{ localStorage.setItem(PKEY_TOK, tok.value); }catch(e){} };
+    markTok();
   })();
 
   renderVersions();
