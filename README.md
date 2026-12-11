@@ -16,6 +16,8 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[User Guide](docs/USER_GUIDE.md)** — install, Wi-Fi setup, the wiresheet
   editor, BACnet, console & API reference, per-board notes, troubleshooting.
 - **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
+- **[Control Engine](docs/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
+  the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
 - **[Security](docs/SECURITY.md)** — trust model, hardening, and deployment guidance.
 - **[Device Token Guide](docs/DEVICE_TOKEN_GUIDE.md)** — plain-language, step-by-step
