@@ -3,12 +3,14 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
-## [1.6.1] — 2026-12-10
+## [1.6.2] — 2026-12-11
 
-Security hardening — no new features and no change to how the device is used. Closes
-the drive-by (cross-site) attack path and tightens defaults. The device API is still
-unauthenticated on the LAN (device auth is tracked for a later release); this release
-removes the ways a *browser on another origin* could act on the unit.
+Security hardening plus a round of performance work — no new features and no change to
+how the device is used. Closes the drive-by (cross-site) attack path and tightens
+defaults, and cuts the control-scan cost, flash wear, and wiresheet drag overhead. The
+device API is still unauthenticated on the LAN (device auth is tracked for a later
+release); this release removes the ways a *browser on another origin* could act on the
+unit.
 
 ### Security
 - **CSRF protection on all state-changing endpoints.** Every `POST`
@@ -28,6 +30,21 @@ removes the ways a *browser on another origin* could act on the unit.
 - **`/api/status` no longer reads the Wi-Fi passphrase** into memory (it only ever
   exposed the SSID); `wifi_manager_get_credentials()` accepts `NULL` for the pass.
 - Stricter dotted-quad IP parsing (rejects trailing junk) on the peer endpoints.
+
+### Performance
+- **Scan cost is now O(objects + links), not O(objects × links).** Links are
+  resolved once and indexed by destination instead of rescanning every link (and
+  locating each source by a linear search) for every object on every cycle, so a
+  full 128-object / 300-link program spends a fraction of the per-cycle work it did.
+- **Firmware built at `-O2`** (was the IDF default `-Og`) — roughly halves the scan
+  time and speeds every hot path, with no extra RAM and no flash-size growth.
+- **NVS writes are debounced** — a burst of edits (dragging objects, nudging a
+  dashboard slider) now coalesces into a single flash write ~1 s after the last
+  change instead of one write per edit, cutting flash wear; the in-memory state
+  still updates instantly.
+- **Smoother wiresheet dragging on large sheets** — a drag repaints only the moved
+  objects and the links touching them, instead of rebuilding the whole SVG scene
+  and the mini-map every frame.
 
 See `docs/SECURITY.md` for the trust model and the remaining roadmap.
 
