@@ -2,8 +2,8 @@
 
 ESP_Engine is a LAN-connected control engine: it drives physical outputs and shares
 live data with other units, and its operator drives it from a browser on the same
-network. This document describes the intended trust model, what v1.6.1 and v1.7.0
-hardened, and the roadmap for the rest.
+network. This document describes the intended trust model, what v1.6.1, v1.7.0 and
+v1.7.1 hardened, and the roadmap for the rest.
 
 ## Trust model
 
@@ -64,6 +64,16 @@ and write paths:
   when exceeded. On the persistence side, NVS writes are **debounced** — a burst of edits
   (a drag, a slider sweep) collapses into a single flash commit ~1 s after the last
   change — so rapid or hostile writes cannot amplify into flash wear.
+
+## What v1.7.1 hardened
+
+- **A malformed program write can no longer wipe the running logic:** a
+  `POST /api/program` whose body has no (or a malformed) `"objects"` array is rejected
+  with `400` instead of being applied as an empty program. A truncated or corrupt write
+  — a flaky client, a dropped connection — now leaves the running program intact rather
+  than silently clearing it. (A valid empty program still clears, as before.) The new
+  read-only `GET /api/exec` endpoint follows the same "reads stay open" posture as the
+  other GET endpoints.
 
 ## Roadmap (not yet implemented)
 

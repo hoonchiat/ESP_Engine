@@ -23,8 +23,10 @@ Every object has named **slots**. A slot has a **direction** and a **type**:
 
 **Links** copy one object's `out` slot into another's `in` slot, once per scan,
 and are **type-checked** (bool→bool, float→float). The engine runs every object
-once per cycle in the order **inputs → control → outputs**; a value moves **one
-link-hop per scan**, and feedback loops are allowed.
+once per cycle in a **deterministic topological order** — each object runs after
+the objects that feed it, so a feed-forward chain settles in **one scan** (not one
+link-hop per scan). Feedback loops are allowed; the cycle's back-edge carries the
+previous scan's value. `GET /api/exec` shows the resolved order and any back-edges.
 
 **Editing values**
 - Changing a **config** or an unwired **in** value in the property panel is
