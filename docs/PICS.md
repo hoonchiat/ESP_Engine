@@ -1,12 +1,12 @@
 # BACnet Protocol Implementation Conformance Statement (PICS)
 
-**Date:** 2026-12-02
+**Date:** 2026-12-04
 **Vendor Name:** DIY Open BAS
 **Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
 **Product Name:** ESP_Engine
-**Product Model Number:** ESP32-C6 / ESP32-WROOM
-**Application Software Version:** 0.3
-**Firmware Revision:** 0.3 (built on ESP-IDF v5.4.4)
+**Product Model Number:** ESP32-C6 / ESP32-WROOM / ESP32-S3
+**Application Software Version:** 1.5.0
+**Firmware Revision:** 1.5.0 (built on ESP-IDF v5.4.4)
 **BACnet Protocol Revision:** 23
 
 > Format follows ASHRAE Standard 135 Annex A. The identity fields the Device
@@ -26,8 +26,8 @@ Input, Analog Value, Binary Input, Binary Output, Binary Value, 2 Analog
 Output, plus the Device object** — readable/writable from standard BACnet client
 tools (e.g. YABE, VTS). The points are bridged to the control engine: an
 `AnalogInput` object publishes to an AI, a `BinaryInput` to a BI, a
-`BinaryOutput` to a BO, an `AnalogOutput` (DAC, ESP32-WROOM only) to an AO; the
-`BACnetAV`/`BACnetBV` objects drive AV/BV. The **Analog/Binary Output and
+`BinaryOutput` to a BO, an `AnalogOutput` to an AO (which also drives a physical
+DAC pin on the ESP32-WROOM); the `BACnetAV`/`BACnetBV` objects drive AV/BV. The **Analog/Binary Output and
 Analog/Binary Value objects are all commandable** — each has a 16-level
 Priority_Array and a Relinquish_Default. The engine commands priorities 1, 5 and
 16 (the `in1`/`in5`/`in16` inputs of the corresponding wiresheet object) and a
@@ -103,8 +103,9 @@ Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
 | Binary Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
 
 **Analog Output is limited to 2 instances** to match the ESP32's two DAC
-channels (GPIO25/26); AO points exist on all targets but are engine-driven only
-where a DAC is present.
+channels (GPIO25/26); AO points exist and are engine-driven (via the
+`AnalogOutput` object) on **all** targets — the ESP32-WROOM additionally drives a
+physical DAC pin from the effective value.
 
 ¹ Input Present_Value is writable only while `Out_Of_Service` is TRUE.
 ² Commandable Present_Value (Analog/Binary **Output** and Analog/Binary
@@ -159,8 +160,8 @@ Points are bound to the control engine (see the wiresheet):
 - **Binary Output n** ← `BinaryOutput` object with `boInst = n`: the object
   commands the point's priorities 1/5/16 from `in1`/`in5`/`in16` and drives the
   GPIO from the effective value.
-- **Analog Output 0/1** ← `AnalogOutput` object with `aoInst = 0/1` (DAC value,
-  ESP32-WROOM only), commanded the same way.
+- **Analog Output 0/1** ← `AnalogOutput` object with `aoInst = 0/1`, commanded
+  the same way (on the ESP32-WROOM the effective value also drives a DAC pin).
 - **Analog/Binary Value n** ↔ `BACnetAV`/`BACnetBV` object with `inst = n`: the
   object commands priorities 1/5/16 (`in1`/`in5`/`in16`); a BACnet client may
   command other priorities. The arbitrated effective value and the active

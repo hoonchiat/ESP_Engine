@@ -77,33 +77,46 @@ static void adc_ensure(void) {
 
 // --------------------------------------------------------------------------
 // Commandable-object priority drive. An output/value object exposes three
-// priority inputs (in1/in5/in16 at BACnet priorities 1, 5, 16). A WIRED input
-// commands its priority with the slot value; an UNWIRED input relinquishes that
-// priority (so a BMS write at another level, e.g. operator priority 8, takes
-// over). i1/i5/i16 are the slot indices of the three inputs; in_driven (set each
+// priority inputs (in1/in5/in16 at BACnet priorities 1, 5, 16), each paired
+// with a boolean ENABLE gate (en1/en5/en16). A priority commands its value when
+// it is "active"; otherwise it RELINQUISHES (writes NULL) so a lower engine
+// priority -- or a BMS write at another level (e.g. operator priority 8), or the
+// relinquish-default -- takes over.
+//
+//     active(P) = en wired ? en-value : in wired
+//
+// So wiring enP to a condition lets logic RELEASE that priority at runtime
+// (enP=false) -- something a plain value link can't express, since a boolean
+// link only ever commands true/false, never null. Leaving enP unwired falls
+// back to the legacy rule "wired input commands, unwired relinquishes", so
+// existing programs are unchanged. i*/e* are slot indices; in_driven (set each
 // scan by the engine) says which are wired. Returns the effective value in *eff
 // and the active priority (1..16, or 0 = relinquished to default) in *actprio.
 // --------------------------------------------------------------------------
+static bool prio_active(obj_inst_t *o, int i_in, int i_en) {
+    if (o->in_driven & (1u << i_en)) return o->slots[i_en].v.b;   // explicit gate from logic
+    return (o->in_driven & (1u << i_in)) != 0;                     // legacy: a wired value commands
+}
 static void bac_drive(obj_inst_t *o, bac_pt_t pt, int inst,
-                      int i1, int i5, int i16,
+                      int i1, int i5, int i16, int e1, int e5, int e16,
                       float v1, float v5, float v16, float relq,
                       float *eff, int *actprio) {
     bacnet_relinquish_default(pt, inst, relq);
-    bacnet_cmd(pt, inst, 1,  v1,  !(o->in_driven & (1u << i1)));
-    bacnet_cmd(pt, inst, 5,  v5,  !(o->in_driven & (1u << i5)));
-    bacnet_cmd(pt, inst, 16, v16, !(o->in_driven & (1u << i16)));
+    bacnet_cmd(pt, inst, 1,  v1,  !prio_active(o, i1,  e1));
+    bacnet_cmd(pt, inst, 5,  v5,  !prio_active(o, i5,  e5));
+    bacnet_cmd(pt, inst, 16, v16, !prio_active(o, i16, e16));
     if (!bacnet_effective_pt(pt, inst, eff)) *eff = relq;
     *actprio = bacnet_active_priority(pt, inst);
 }
-// Same arbitration locally for an unmapped output (no BACnet instance): highest
-// (lowest-numbered) wired input wins; else the relinquish default.
-static void local_drive(obj_inst_t *o, int i1, int i5, int i16,
+// Same arbitration locally for an unmapped output (no BACnet instance): the
+// highest (lowest-numbered) ACTIVE input wins; else the relinquish default.
+static void local_drive(obj_inst_t *o, int i1, int i5, int i16, int e1, int e5, int e16,
                         float v1, float v5, float v16, float relq,
                         float *eff, int *actprio) {
-    if      (o->in_driven & (1u << i1))  { *eff = v1;  *actprio = 1;  }
-    else if (o->in_driven & (1u << i5))  { *eff = v5;  *actprio = 5;  }
-    else if (o->in_driven & (1u << i16)) { *eff = v16; *actprio = 16; }
-    else                                 { *eff = relq; *actprio = 0; }
+    if      (prio_active(o, i1,  e1))  { *eff = v1;  *actprio = 1;  }
+    else if (prio_active(o, i5,  e5))  { *eff = v5;  *actprio = 5;  }
+    else if (prio_active(o, i16, e16)) { *eff = v16; *actprio = 16; }
+    else                               { *eff = relq; *actprio = 0; }
 }
 
 // --------------------------------------------------------------------------
@@ -302,34 +315,34 @@ static void ev_seqlin(obj_inst_t *o, float dt) {    // slots: in,inMin,inMax,num
     for (int k = 0; k < 4; k++)                     // out1 first-on / last-off; stages above numOut stay off
         o->slots[4+k].v.b = (k < active);
 }
-static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,in1,in5,in16,relinqDef,out,prio
+static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
     int pin = (int)o->slots[0].v.f, bo = (int)o->slots[1].v.f;
-    float v1 = o->slots[2].v.b?1:0, v5 = o->slots[3].v.b?1:0, v16 = o->slots[4].v.b?1:0;
-    float relq = o->slots[5].v.b?1:0, eff; int ap;
-    if (bo >= 0) bac_drive(o, BAC_PT_BO, bo, 2,3,4, v1,v5,v16, relq, &eff, &ap);
-    else         local_drive(o,          2,3,4, v1,v5,v16, relq, &eff, &ap);
+    float v1 = o->slots[2].v.b?1:0, v5 = o->slots[4].v.b?1:0, v16 = o->slots[6].v.b?1:0;
+    float relq = o->slots[8].v.b?1:0, eff; int ap;
+    if (bo >= 0) bac_drive(o, BAC_PT_BO, bo, 2,4,6, 3,5,7, v1,v5,v16, relq, &eff, &ap);
+    else         local_drive(o,             2,4,6, 3,5,7, v1,v5,v16, relq, &eff, &ap);
     bool v = (eff != 0.0f);
     if (pin >= 0) gpio_set_level(pin, v ? 1 : 0);
-    o->slots[6].v.b = v;
-    o->slots[7].v.f = (float)ap;
+    o->slots[9].v.b = v;
+    o->slots[10].v.f = (float)ap;
 }
 // ---- BACnet objects ----
 static void ev_bacsrv(obj_inst_t *o, float dt) { (void)dt; o->slots[4].v.b = bacnet_bridge_running(); }
-static void ev_bacav(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,in5,in16,relinqDef,out,prio
+static void ev_bacav(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
     int inst = (int)o->slots[0].v.f;
     float eff; int ap;
-    bac_drive(o, BAC_PT_AV, inst, 1,2,3,
-              o->slots[1].v.f, o->slots[2].v.f, o->slots[3].v.f, o->slots[4].v.f, &eff, &ap);
-    o->slots[5].v.f = eff;
-    o->slots[6].v.f = (float)ap;
+    bac_drive(o, BAC_PT_AV, inst, 1,3,5, 2,4,6,
+              o->slots[1].v.f, o->slots[3].v.f, o->slots[5].v.f, o->slots[7].v.f, &eff, &ap);
+    o->slots[8].v.f = eff;
+    o->slots[9].v.f = (float)ap;
 }
-static void ev_bacbv(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,in5,in16,relinqDef,out,prio
+static void ev_bacbv(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
     int inst = (int)o->slots[0].v.f;
     float eff; int ap;
-    bac_drive(o, BAC_PT_BV, inst, 1,2,3,
-              o->slots[1].v.b?1:0, o->slots[2].v.b?1:0, o->slots[3].v.b?1:0, o->slots[4].v.b?1:0, &eff, &ap);
-    o->slots[5].v.b = (eff != 0.0f);
-    o->slots[6].v.f = (float)ap;
+    bac_drive(o, BAC_PT_BV, inst, 1,3,5, 2,4,6,
+              o->slots[1].v.b?1:0, o->slots[3].v.b?1:0, o->slots[5].v.b?1:0, o->slots[7].v.b?1:0, &eff, &ap);
+    o->slots[8].v.b = (eff != 0.0f);
+    o->slots[9].v.f = (float)ap;
 }
 static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
     if (!o->hw || !o->hw2) return;
@@ -408,24 +421,33 @@ static void ub_rgb(obj_inst_t *o) {
     if (o->hw2) { rmt_del_encoder((rmt_encoder_handle_t)o->hw2); o->hw2 = NULL; }
 }
 
-#if SOC_DAC_SUPPORTED
-// ---- AnalogOutput (DAC, ESP32 only): slots pin,aoInst,in1,in5,in16,relinqDef,out,prio ----
+// ---- AnalogOutput: slots pin,aoInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio ----
+// Priority arbitration + commandable BACnet AO run on every chip; the physical
+// DAC write exists only where there is a DAC (ESP32-WROOM). On the C6/S3 the pin
+// slot is inert and `out` carries the effective command (not a 0..255 DAC code).
 static const slot_def_t sd_anaout[] = {{"pin",DIR_CONFIG,VT_FLOAT,25},{"aoInst",DIR_CONFIG,VT_FLOAT,-1},
-                                       {"in1",DIR_IN,VT_FLOAT,0},{"in5",DIR_IN,VT_FLOAT,0},{"in16",DIR_IN,VT_FLOAT,0},
+                                       {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,0},
+                                       {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,0},
+                                       {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,0},
                                        {"relinqDef",DIR_CONFIG,VT_FLOAT,0},
                                        {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
     int ao = (int)o->slots[1].v.f;
-    float relq = o->slots[5].v.f, eff; int ap;
-    if (ao >= 0) bac_drive(o, BAC_PT_AO, ao, 2,3,4,
-                           o->slots[2].v.f, o->slots[3].v.f, o->slots[4].v.f, relq, &eff, &ap);
-    else         local_drive(o,            2,3,4,
-                           o->slots[2].v.f, o->slots[3].v.f, o->slots[4].v.f, relq, &eff, &ap);
+    float relq = o->slots[8].v.f, eff; int ap;
+    if (ao >= 0) bac_drive(o, BAC_PT_AO, ao, 2,4,6, 3,5,7,
+                           o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f, relq, &eff, &ap);
+    else         local_drive(o,             2,4,6, 3,5,7,
+                           o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f, relq, &eff, &ap);
+#if SOC_DAC_SUPPORTED
     uint8_t v = clamp255(eff);                               // 0..255 DAC code
     if (o->hw) dac_oneshot_output_voltage((dac_oneshot_handle_t)o->hw, v);
-    o->slots[6].v.f = v;
-    o->slots[7].v.f = (float)ap;
+    o->slots[9].v.f = v;
+#else
+    o->slots[9].v.f = eff;                                   // no DAC: out mirrors the effective command
+#endif
+    o->slots[10].v.f = (float)ap;
 }
+#if SOC_DAC_SUPPORTED
 static esp_err_t bd_anaout(obj_inst_t *o) {
     int pin = (int)o->slots[0].v.f;
     dac_channel_t ch;
@@ -509,7 +531,9 @@ static const slot_def_t sd_curve[] = {{"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT
                                       {"x14",DIR_CONFIG,VT_FLOAT,0}, {"y14",DIR_CONFIG,VT_FLOAT,0},
                                       {"x15",DIR_CONFIG,VT_FLOAT,0}, {"y15",DIR_CONFIG,VT_FLOAT,0}};
 static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
-                                      {"in1",DIR_IN,VT_BOOL,0},{"in5",DIR_IN,VT_BOOL,0},{"in16",DIR_IN,VT_BOOL,0},
+                                      {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,0},
+                                      {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,0},
+                                      {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,0},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
                                       {"out",DIR_OUT,VT_BOOL,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 // Onboard addressable-LED GPIO default: S3 DevKitC-1 = 48, C6 = 8 (WROOM has
@@ -525,11 +549,15 @@ static const slot_def_t sd_bacsrv[]= {{"instance",DIR_CONFIG,VT_FLOAT,100},{"por
                                       {"vendor",DIR_CONFIG,VT_FLOAT,0},{"enabled",DIR_CONFIG,VT_BOOL,1},
                                       {"online",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_bacav[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
-                                      {"in1",DIR_IN,VT_FLOAT,0},{"in5",DIR_IN,VT_FLOAT,0},{"in16",DIR_IN,VT_FLOAT,0},
+                                      {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,0},
+                                      {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,0},
+                                      {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,0},
                                       {"relinqDef",DIR_CONFIG,VT_FLOAT,0},
                                       {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
-                                      {"in1",DIR_IN,VT_BOOL,0},{"in5",DIR_IN,VT_BOOL,0},{"in16",DIR_IN,VT_BOOL,0},
+                                      {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,0},
+                                      {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,0},
+                                      {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,0},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
                                       {"out",DIR_OUT,VT_BOOL,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 
@@ -581,14 +609,16 @@ static const obj_type_t TYPES[] = {
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },
     {"Ramp",         CAT_CONTROL, 6, sd_ramp,   ev_ramp,   NULL,      NULL  },
     {"RateLimiter",  CAT_CONTROL, 3, sd_rl,     ev_rl,     NULL,      NULL  },
-    {"BinaryOutput", CAT_OUTPUT,  8, sd_binout, ev_binout, bd_binout, NULL  },
+    {"BinaryOutput", CAT_OUTPUT, 11, sd_binout, ev_binout, bd_binout, NULL  },
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
 #if SOC_DAC_SUPPORTED
-    {"AnalogOutput", CAT_OUTPUT,  8, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
+    {"AnalogOutput", CAT_OUTPUT, 11, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
+#else
+    {"AnalogOutput", CAT_OUTPUT, 11, sd_anaout, ev_anaout, NULL,      NULL     },
 #endif
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
-    {"BACnetAV",     CAT_OUTPUT,  7, sd_bacav,  ev_bacav,  NULL,      NULL  },
-    {"BACnetBV",     CAT_OUTPUT,  7, sd_bacbv,  ev_bacbv,  NULL,      NULL  },
+    {"BACnetAV",     CAT_OUTPUT, 10, sd_bacav,  ev_bacav,  NULL,      NULL  },
+    {"BACnetBV",     CAT_OUTPUT, 10, sd_bacbv,  ev_bacbv,  NULL,      NULL  },
 };
 #define NTYPES ((int)(sizeof(TYPES)/sizeof(TYPES[0])))
 

@@ -81,6 +81,16 @@ static int cmd_config(int argc, char **argv)
     strlcpy(nhost, (l && l[0]) ? l : host, sizeof(nhost));
     linenoiseFree(l);
 
+    // BACnet device-management password (DCC / ReinitializeDevice; masked, '-' clears)
+    snprintf(prompt, sizeof(prompt), "BACnet DCC/RD password [%s] (Enter=keep, '-'=clear): ",
+             bacnet_bridge_has_dm_password() ? "(set)" : "(none)");
+    l = linenoise(prompt);
+    const char *bacpw = NULL;                  // NULL = keep current
+    char bacpwbuf[33];
+    if (l && l[0] == '-' && l[1] == '\0') { bacpwbuf[0] = '\0'; bacpw = bacpwbuf; }
+    else if (l && l[0])                   { strlcpy(bacpwbuf, l, sizeof bacpwbuf); bacpw = bacpwbuf; }
+    linenoiseFree(l);
+
     // Apply Wi-Fi credentials (only when changed)
     bool wifi_changed = strcmp(nssid, ssid) != 0 || strcmp(npass, pass) != 0;
     if (wifi_changed) {
@@ -100,6 +110,15 @@ static int cmd_config(int argc, char **argv)
         else             printf("Host   : error %s (unchanged)\n", esp_err_to_name(e));
     } else {
         printf("Host   : unchanged (%s.local)\n", host);
+    }
+
+    // Apply BACnet device-management password (only when changed)
+    if (bacpw) {
+        esp_err_t e = bacnet_bridge_set_dm_password(bacpw);
+        if (e == ESP_OK) printf("BACnet : DCC/RD password %s\n", bacpw[0] ? "set" : "cleared");
+        else             printf("BACnet : error %s\n", esp_err_to_name(e));
+    } else {
+        printf("BACnet : DCC/RD password unchanged\n");
     }
 
     if (wifi_changed) printf("Run 'wifi_connect' to apply the new Wi-Fi now.\n");

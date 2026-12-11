@@ -10,20 +10,52 @@
   <header id="topbar">
     <span class="brand">ESP_Engine</span>
     <span class="ver" id="ver"></span>
-    <span class="sub">wiresheet</span>
+    <div id="viewSwitch" class="seg-group" role="tablist">
+      <button class="seg" data-v="wiresheet">Wiresheet</button>
+      <button class="seg" data-v="dashboard">Dashboard</button>
+    </div>
     <span class="spacer"></span>
-    <label class="scan">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
-    <span id="scanActual" class="scanact" title="actual time to run one scan cycle"></span>
-    <button id="btnProgram" class="primary" disabled>Program</button>
-    <button id="btnClear">Clear</button>
-    <button id="btnBackup" title="Download the wiresheet logic as a .json file">Backup</button>
-    <button id="btnRestore" title="Load logic from a .json file (checked against this ESP)">Restore</button>
+
+    <label class="scan" data-only="wiresheet">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
+    <span id="scanActual" class="scanact" data-only="wiresheet" title="actual time to run one scan cycle"></span>
+    <span id="countReadout" class="countro" data-only="wiresheet" title="objects and links in use vs the firmware limits"></span>
+    <button id="btnProgram" class="primary iconbtn" data-only="wiresheet" title="Program — apply &amp; run this sheet on the device" aria-label="Program" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+    </button>
+    <button id="btnClear" class="iconbtn" data-only="wiresheet" title="Clear the wiresheet" aria-label="Clear">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg>
+    </button>
+    <button id="btnMinimap" class="iconbtn" data-only="wiresheet" title="Toggle the wiresheet mini-map" aria-label="Mini-map">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14"/><path d="M15 6v14"/></svg>
+    </button>
+
+    <button id="btnDesign" class="iconbtn" data-only="dashboard" title="Design — add &amp; arrange dashboard widgets" aria-label="Design">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </button>
+    <button id="btnTheme" class="iconbtn" data-only="dashboard" title="Toggle dashboard light / dark" aria-label="Toggle theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button id="btnDashSave" class="primary iconbtn" data-only="dashboard" title="Save the dashboard layout to the device" aria-label="Save dashboard" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
+    </button>
+
+    <button id="btnBackup" class="iconbtn" title="Backup — download wiresheet + dashboard as a .json file" aria-label="Backup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
+    </button>
+    <button id="btnRestore" class="iconbtn" title="Restore — load a .json file (checked against this ESP)" aria-label="Restore">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V9"/><path d="M7 14l5-5 5 5"/><path d="M4 3h16"/></svg>
+    </button>
     <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+    <input id="libImportFile" type="file" accept=".json,application/json" hidden>
     <span id="status" class="status"></span>
   </header>
 
   <div id="app">
-    <aside id="library" aria-label="Object library"></aside>
+    <aside id="library" aria-label="Object library">
+      <div id="libTypes" aria-label="Object types"></div>
+      <div id="libSplit" title="Drag to resize" role="separator" aria-orientation="horizontal"></div>
+      <div id="libUser" aria-label="User library"></div>
+    </aside>
 
     <main id="stage">
       <svg id="canvas" tabindex="0">
@@ -39,11 +71,26 @@
         <path id="tempLink" class="temp-link hidden" />
       </svg>
       <div id="ctxmenu" class="menu hidden"></div>
+      <div id="minimap" class="mm hidden">
+        <div class="mm-head"><span class="mm-title">Map</span><span class="mm-x" title="Hide mini-map">✕</span></div>
+        <svg id="mmsvg" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
     </main>
 
     <aside id="props" class="hidden" aria-label="Properties"></aside>
   </div>
 
+  <div id="dashStage" class="hidden" data-theme="dark">
+    <aside id="dashPalette" class="hidden" aria-label="Widget palette"></aside>
+    <main id="dashScroll">
+      <div id="dashGrid"></div>
+      <div id="dashEmpty" class="dash-empty hidden"></div>
+    </main>
+    <aside id="dashProps" class="hidden" aria-label="Widget properties"></aside>
+  </div>
+
 <script src="/app.js"></script>
+<!-- dashboard.js is loaded on demand by app.js (ensureDashboard) so it doesn't
+     compete for the device's few HTTP sockets during the initial page load. -->
 </body>
 </html>

@@ -7,8 +7,9 @@ idf_component_register(
          "objects.c"
          "web_api.c"
          "bacnet_bridge.c"
+         "dash_store.c"
     INCLUDE_DIRS "."
-    EMBED_TXTFILES "index.html" "app.js" "style.css"
+    EMBED_TXTFILES "index.html" "app.js" "dashboard.js" "style.css"
     PRIV_REQUIRES
         nvs_flash
         esp_wifi

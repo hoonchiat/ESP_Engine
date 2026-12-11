@@ -112,9 +112,10 @@ enum {
     BACNET_COMMS_DISABLE_INITIATION = 2,
 };
 typedef struct {
-    int      comms_state;
-    uint32_t comms_timer_s;
-    bool     reinit_request;
+    int         comms_state;
+    uint32_t    comms_timer_s;
+    bool        reinit_request;
+    const char *dm_password;   /* device-mgmt password (DCC/RD); NULL/"" = none set */
 } bacnet_runtime_t;
 
 /*

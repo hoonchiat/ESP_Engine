@@ -9,12 +9,14 @@
 #include "esp_netif.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "lwip/sockets.h"
 
 #include "bacnet_apdu.h"
 #include "bacnet_npdu.h"
 #include "bacnet_bvlc.h"
 #include "bacnet_objects.h"
+#include "app_cores.h"   // CORE_NET task affinity (no-op on single-core)
 
 static const char *TAG = "bacnet";
 #define RX_BUF 1500
@@ -30,7 +32,11 @@ static volatile bool s_restart;
 // runtime
 static bacnet_device_info_t s_dev;
 static bacnet_runtime_t     s_rt;
+static char                 s_dm_pw[33];   // device-mgmt password (DCC/RD); "" = none
 static const bacnet_object_io_t *s_io;
+
+#define DM_NVS_NS  "bacnet"
+#define DM_NVS_KEY "dmpw"
 static int       s_sock = -1;
 static uint32_t  s_bcast;                 // network order
 static volatile bool s_started, s_rx_stop, s_rx_running;
@@ -135,7 +141,7 @@ static void start_transport(void) {
         close(s_sock); s_sock = -1; return;
     }
     s_rx_stop = false;
-    if (xTaskCreate(rx_task, "bacnet_rx", 4096, NULL, 6, NULL) != pdPASS) {
+    if (xTaskCreatePinnedToCore(rx_task, "bacnet_rx", 4096, NULL, 6, NULL, CORE_NET) != pdPASS) {
         close(s_sock); s_sock = -1; return;
     }
     s_started = true;
@@ -172,8 +178,33 @@ void bacnet_bridge_init(void) {
     s_dev.segmentation    = BACNET_SEGMENTATION_NONE;
     s_dev.clock_set       = NULL;
     s_dev.clock_get       = NULL;
-    xTaskCreate(mgr_task, "bacnet_mgr", 4096, NULL, 5, NULL);
+
+    // Device-management password (DCC / ReinitializeDevice). Empty = not set.
+    s_dm_pw[0] = '\0';
+    nvs_handle_t h;
+    if (nvs_open(DM_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        size_t l = sizeof s_dm_pw;
+        if (nvs_get_str(h, DM_NVS_KEY, s_dm_pw, &l) != ESP_OK) s_dm_pw[0] = '\0';
+        nvs_close(h);
+    }
+    s_rt.dm_password = s_dm_pw;
+
+    // BACnet rx + mgr belong to the network stack -> network core (no-op on C6).
+    xTaskCreatePinnedToCore(mgr_task, "bacnet_mgr", 4096, NULL, 5, NULL, CORE_NET);
 }
+
+esp_err_t bacnet_bridge_set_dm_password(const char *pw) {
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(DM_NVS_NS, NVS_READWRITE, &h);
+    if (e != ESP_OK) return e;
+    e = nvs_set_str(h, DM_NVS_KEY, pw ? pw : "");
+    if (e == ESP_OK) e = nvs_commit(h);
+    nvs_close(h);
+    if (e == ESP_OK) strlcpy(s_dm_pw, pw ? pw : "", sizeof s_dm_pw);
+    return e;   // s_rt.dm_password still points at s_dm_pw
+}
+
+bool bacnet_bridge_has_dm_password(void) { return s_dm_pw[0] != '\0'; }
 
 void bacnet_bridge_apply(const char *name, uint32_t instance,
                          uint16_t port, uint16_t vendor, bool enabled) {
