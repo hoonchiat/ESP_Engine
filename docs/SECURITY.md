@@ -2,16 +2,20 @@
 
 ESP_Engine is a LAN-connected control engine: it drives physical outputs and shares
 live data with other units, and its operator drives it from a browser on the same
-network. This document describes the intended trust model, what v1.6.1 hardened, and
-the roadmap for the rest.
+network. This document describes the intended trust model, what v1.6.1 and v1.7.0
+hardened, and the roadmap for the rest.
 
 ## Trust model
 
-- **The device API is not authenticated.** Any host that can reach the unit on port 80
-  can read its configuration and change it. Treat the unit as you would an unmanaged
-  switch or PLC: **deploy it only on a trusted network** (an isolated controls VLAN or
-  a segment behind a firewall), never directly on the public Internet or an untrusted
-  shared LAN. Device-level authentication is on the roadmap (see below).
+- **The device API is unauthenticated by default; an optional device token gates
+  changes.** Out of the box, any host that can reach the unit on port 80 can read its
+  configuration and change it. As of **v1.7.0** you can set a **device token** — over
+  the serial console or during flashing — that makes every state-changing write require
+  that token, while reads stay open (see the
+  **[Device Token Guide](DEVICE_TOKEN_GUIDE.md)**). Whether or not a token is set, treat
+  the unit as you would an unmanaged switch or PLC: **deploy it only on a trusted
+  network** (an isolated controls VLAN or a segment behind a firewall), never directly
+  on the public Internet or an untrusted shared LAN.
 - **Traffic is plaintext HTTP/WebSocket.** Anyone able to sniff the network segment can
   read what passes to and from the unit. Use a trusted segment accordingly.
 - **Peer data sharing trusts peers on the LAN.** A unit reads/writes another unit's
@@ -40,13 +44,29 @@ could act on the unit, without changing how operators use it:
 - **Credential hygiene:** `/api/status` no longer reads the Wi-Fi passphrase into memory;
   IP parsing on the peer endpoints is stricter.
 
+## What v1.7.0 hardened
+
+v1.7.0 adds the first on-device access control, plus containment for the peer-sharing
+and write paths:
+
+- **Device token (bearer / cluster key):** an optional shared token, set over the serial
+  console (`auth set <token>`) or during flashing, and stored in NVS. When set, every
+  state-changing endpoint requires `Authorization: Bearer <token>`; reads and `/ws` stay
+  open. Peer units present the same token on unit-to-unit writes, so a group shares one
+  key. The API stays open until a token is set, preserving the zero-config experience.
+  See the **[Device Token Guide](DEVICE_TOKEN_GUIDE.md)**.
+- **SSRF containment:** `RemoteInput`/`RemoteOutput` and the peer endpoints restrict
+  target IPs to the unit's own subnet, rejecting loopback, multicast, broadcast, and
+  link-local addresses — so a crafted program cannot aim the unit's HTTP client at
+  arbitrary hosts.
+- **Write rate-limiting:** a global token bucket (burst 120, ~60 writes/sec) caps the
+  state-changing endpoints and returns `429 Too Many Requests` when exceeded, curbing
+  abuse and flash wear.
+
 ## Roadmap (not yet implemented)
 
-- **Device authentication** — a device token/password set over the serial console and
-  required on state-changing endpoints; peers present a shared cluster key. This is the
-  item that would let the unit live on a less-trusted network.
-- **SSRF containment** — restrict peer/RemoteOutput target IPs to the local subnet.
-- **Write rate-limiting / NVS-write debounce** — curb flash wear and abuse.
+- **NVS-write debounce** — coalesce rapid program/config writes to further curb flash
+  wear (write rate-limiting itself landed in v1.7.0).
 - **Secrets at rest** — NVS encryption, optionally Flash Encryption + Secure Boot v2.
 - **Transport** — optional HTTPS for the UI.
 
