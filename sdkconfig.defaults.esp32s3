@@ -11,3 +11,21 @@
 # contention, bringing the S3 scan time back in line with the C6. (The S3
 # instruction-cache line is fixed at 32 B -- only the size is tunable.)
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+
+# ---- Octal PSRAM (ESP32-S3-WROOM-1 N16R8: 16 MB flash + 8 MB OPI PSRAM) ----
+# The N16R8 module's 8 MB PSRAM was previously left disabled, so the S3 ran on
+# internal SRAM only -- ~181 KB free heap, LESS than the single-core C6's
+# ~271 KB (the S3 carves 64 KB of SRAM for cache and adds dual-core overhead).
+# Enabling the Octal PSRAM adds ~8 MB of general-purpose heap.
+#
+# IMPORTANT (determinism / performance): by default allocations larger than
+# CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL (16 KB) are placed in PSRAM, which is
+# slower than internal SRAM. The control program (program_t, >32 KB) is touched
+# every scan cycle, so engine.c pins it to internal RAM (heap_caps_* with
+# MALLOC_CAP_INTERNAL) to keep the real-time scan path on fast SRAM; PSRAM then
+# only absorbs bulk/non-realtime heap. Code stays in flash (XIP) -- we do NOT
+# enable SPIRAM_FETCH_INSTRUCTIONS / SPIRAM_RODATA.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y

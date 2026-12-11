@@ -176,6 +176,16 @@ static esp_err_t program_get(httpd_req_t *req) {
     return e;
 }
 
+// GET /api/exec -> execution order (topological) + feedback back-edges (1-scan delays)
+static esp_err_t exec_get(httpd_req_t *req) {
+    char *s = engine_exec_json();
+    httpd_resp_set_type(req, "application/json");
+    cors(req); sec_headers(req);
+    esp_err_t e = httpd_resp_sendstr(req, s ? s : "{}");
+    free(s);
+    return e;
+}
+
 // POST /api/program -> validate + apply + persist
 static esp_err_t program_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
@@ -702,6 +712,7 @@ void web_api_register(httpd_handle_t server) {
     s_srv = server;
     static const httpd_uri_t meta  = { .uri = "/api/meta",    .method = HTTP_GET,  .handler = meta_get };
     static const httpd_uri_t pget  = { .uri = "/api/program", .method = HTTP_GET,  .handler = program_get };
+    static const httpd_uri_t xget  = { .uri = "/api/exec",    .method = HTTP_GET,  .handler = exec_get };
     static const httpd_uri_t ppost = { .uri = "/api/program", .method = HTTP_POST, .handler = program_post };
     static const httpd_uri_t bac   = { .uri = "/api/bacnet",  .method = HTTP_GET,  .handler = bacnet_get };
     static const httpd_uri_t slot  = { .uri = "/api/slot",    .method = HTTP_POST, .handler = slot_post };
@@ -716,6 +727,7 @@ void web_api_register(httpd_handle_t server) {
     static const httpd_uri_t edit  = { .uri = "/api/edit",     .method = HTTP_POST, .handler = edit_post };
     httpd_register_uri_handler(server, &meta);
     httpd_register_uri_handler(server, &pget);
+    httpd_register_uri_handler(server, &xget);
     httpd_register_uri_handler(server, &ppost);
     httpd_register_uri_handler(server, &bac);
     httpd_register_uri_handler(server, &slot);
