@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [ main, control-engine ]
+    branches: [ main, control-engine, v1.6-netdata ]
   pull_request:
   workflow_dispatch:
 

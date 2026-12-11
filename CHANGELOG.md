@@ -3,6 +3,104 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.6.2] — 2026-12-11
+
+Security hardening plus a round of performance work — no new features and no change to
+how the device is used. Closes the drive-by (cross-site) attack path and tightens
+defaults, and cuts the control-scan cost, flash wear, and wiresheet drag overhead. The
+device API is still unauthenticated on the LAN (device auth is tracked for a later
+release); this release removes the ways a *browser on another origin* could act on the
+unit.
+
+### Security
+- **CSRF protection on all state-changing endpoints.** Every `POST`
+  (`/api/program`, `/api/slot`, `/api/edit`, `/api/dashboard`, `/api/peers`,
+  `/api/peersubs`, `/api/peerwrite`) now rejects a request whose `Origin` is a
+  different host than the one serving it. The UI's own writes are same-origin and
+  device-to-device writes carry no `Origin`, so both still work; a malicious web
+  page the operator happens to open can no longer reprogram the unit or drive its
+  outputs. The `/ws` upgrade enforces the same check.
+- **CORS narrowed.** `Access-Control-Allow-Origin: *` is kept only on the three
+  GETs a peer's design-time picker reads cross-origin (`/api/meta`, `/api/program`,
+  `/api/slotval`) and removed everywhere else, so other sites can no longer read the
+  unit's status, dashboard, or BACnet config cross-origin.
+- **Response headers.** `X-Content-Type-Options: nosniff` on every response;
+  `X-Frame-Options: DENY` and a `Content-Security-Policy`
+  (`object-src/base-uri/frame-ancestors 'none'`) on the page (anti-clickjacking).
+- **`/api/status` no longer reads the Wi-Fi passphrase** into memory (it only ever
+  exposed the SSID); `wifi_manager_get_credentials()` accepts `NULL` for the pass.
+- Stricter dotted-quad IP parsing (rejects trailing junk) on the peer endpoints.
+
+### Performance
+- **Scan cost is now O(objects + links), not O(objects × links).** Links are
+  resolved once and indexed by destination instead of rescanning every link (and
+  locating each source by a linear search) for every object on every cycle, so a
+  full 128-object / 300-link program spends a fraction of the per-cycle work it did.
+- **Firmware built at `-O2`** (was the IDF default `-Og`) — roughly halves the scan
+  time and speeds every hot path, with no extra RAM and no flash-size growth.
+- **NVS writes are debounced** — a burst of edits (dragging objects, nudging a
+  dashboard slider) now coalesces into a single flash write ~1 s after the last
+  change instead of one write per edit, cutting flash wear; the in-memory state
+  still updates instantly.
+- **Smoother wiresheet dragging on large sheets** — a drag repaints only the moved
+  objects and the links touching them, instead of rebuilding the whole SVG scene
+  and the mini-map every frame.
+
+See `docs/SECURITY.md` for the trust model and the remaining roadmap.
+
+## [1.6.0] — 2026-12-10
+
+The networked-control release: units now share live data with each other over the
+LAN, the wiresheet edits the running engine directly (no Program step), and both
+views gain undo/redo. Builds for **ESP32-C6**, **ESP32-WROOM**, and **ESP32-S3**
+from one codebase.
+
+### Added
+- **Network data sharing** — a unit can **read and write a live slot on another
+  ESP_Engine unit** on the same LAN. New objects **`RemoteAnalogInput` /
+  `RemoteBinaryInput`** (pull a peer's value into local logic) and
+  **`RemoteAnalogOutput` / `RemoteBinaryOutput`** (drive a point on a peer), each
+  bound with a **Device → Object → Slot** picker and reporting an `online` status.
+  Peers are found by **mDNS auto-discovery** plus a **manual "add by IP"** list
+  that persists on the device (NVS) and is shared by both views. Reads ride a
+  persistent WebSocket onto the peer's existing live stream; writes go to the
+  peer's `POST /api/slot`. New endpoints `GET /api/slotval`, `GET`/`POST /api/peers`,
+  `POST /api/peersubs`, `POST /api/peerwrite`.
+- **Dashboard widgets can bind to a peer unit** — a gauge/chart/label reads a
+  remote point and a slider/toggle/editable/dropdown writes one, with the device
+  doing the fetching so the browser makes no cross-origin calls at run time.
+- **Undo / redo** — a 2-level history with **independent buffers for the wiresheet
+  and the dashboard**. **Ctrl+Z** / **Ctrl+Y** (or **Ctrl+Shift+Z**) and two
+  toolbar buttons; reverses recent structural edits and deletes.
+- **Right-click context menu** on the canvas — Cut / Copy / Paste / Duplicate plus
+  the Objects and My Library submenus, acting on the whole selection.
+
+### Changed
+- **The wiresheet now edits the running engine directly — the Program button is
+  gone.** Adding, deleting, wiring, moving or renaming an object and changing the
+  scan rate each apply immediately (`POST /api/edit`), the same way a property-panel
+  value edit already did (`POST /api/slot`). The sheet is always live; undo/redo
+  takes the place of "revert by not Programming."
+- **Objects renamed** — `RemoteInput`/`RemoteOutput` → `RemoteAnalogInput`/
+  `RemoteAnalogOutput`, and the `Multivibrator` output slot `q` → `out`. Old
+  backups still load (back-compat aliases).
+- **`POST /api/slot`** now also accepts a slot **index** (`idx`) as an alternative
+  to the slot name.
+
+### Fixed
+- **Other objects' live values flickered to zero while dragging one** — a redraw
+  during a drag rebuilt nodes from their stored (program-load) values instead of
+  the latest live ones. The live stream now updates the local model too, so values
+  (e.g. a priority output at 16) hold steady through a move. Device values were
+  never affected.
+- **A priority output could drop to zero when its object was moved** — moves use
+  the incremental edit path and no longer re-apply the whole program.
+- **Objects could be dragged off-canvas** out of reach — nodes are now clamped to
+  the top-left origin.
+- **Pasting or copying an input/output object errored on a duplicate pin / BACnet
+  instance** — a pin now defaults to **−1** (object disabled) on paste/copy and is
+  accepted as a valid "unset," so the edit goes through and you set the pin after.
+
 ## [1.5.0] — 2026-12-04
 
 The operator-dashboard release: a second browser view for running the system,

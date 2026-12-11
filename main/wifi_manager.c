@@ -11,6 +11,7 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "mdns.h"
+#include "engine.h"   // ESP_ENGINE_VERSION (mDNS TXT)
 
 static const char *TAG = "wifi_mgr";
 static const char *NVS_NS = "wifi_cfg";
@@ -115,6 +116,14 @@ static void start_mdns(void)
     mdns_hostname_set(host);
     mdns_instance_name_set("ESP_Engine");
     mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);        // advertise the web UI
+    // Dedicated service so ESP_Engine units can discover each other (v1.6.0
+    // network data sharing). TXT carries a friendly name, chip and firmware ver.
+    mdns_txt_item_t txt[] = {
+        { "name", host },
+        { "chip", CONFIG_IDF_TARGET },
+        { "ver",  ESP_ENGINE_VERSION },
+    };
+    mdns_service_add(NULL, "_espengine", "_tcp", 80, txt, sizeof txt / sizeof txt[0]);
     ESP_LOGI(TAG, "mDNS up: http://%s.local", host);
 }
 
@@ -194,7 +203,7 @@ esp_err_t wifi_manager_get_credentials(char *ssid, size_t ssid_len,
         len = pass_len;
         esp_err_t perr = nvs_get_str(h, KEY_PASS, pass, &len);
         if (perr == ESP_ERR_NVS_NOT_FOUND) {
-            pass[0] = '\0';  // open network stored without password
+            if (pass_len) pass[0] = '\0';  // open network stored without password
         } else if (perr != ESP_OK) {
             err = perr;
         }

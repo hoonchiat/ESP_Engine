@@ -13,6 +13,13 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HTTPD_WS_SUPPORT=y
 
+# ---- Compiler optimization ----
+# Build at -O2 (performance) instead of the IDF default -Og (debug): roughly halves
+# the control-scan time and speeds every hot path (JSON build, BACnet, peer parsing).
+# Larger .text (runs cached from flash) but no extra heap. Switch back to
+# CONFIG_COMPILER_OPTIMIZATION_DEBUG for step-through debugging.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
 # ---- LWIP sockets ----
 # The browser opens several connections at once for the UI (html/css/app.js/
 # dashboard.js/favicon/APIs) plus the persistent /ws. The default of 10 lets the

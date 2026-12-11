@@ -27,10 +27,11 @@ once per cycle in the order **inputs → control → outputs**; a value moves **
 link-hop per scan**, and feedback loops are allowed.
 
 **Editing values**
-- Changing a **config** or an unwired **in** value in the property panel is a
-  **live edit** — applied to the running device immediately, no Program needed.
+- Changing a **config** or an unwired **in** value in the property panel is
+  applied to the running device **immediately** (`POST /api/slot`).
 - Adding/removing objects or links, moving, renaming, or changing the scan rate
-  is **structural** — press **Program** to push it.
+  is applied **immediately** too (`POST /api/edit`) — there is no Program step.
+  **Undo / Redo** (Ctrl+Z / Ctrl+Y, 2-level) reverses recent changes.
 
 **Per-target availability**
 - `AnalogOutput` exists on **every** target, so logic ports across chips. On the
@@ -71,7 +72,7 @@ link-hop per scan**, and feedback loops are allowed.
 | **SequenceLinear** | Control | `in` float | `out1..out4` bool | stage `numOut` outputs across `inMin..inMax` |
 | **CurveFit** | Control | `in` float | `out` float | 15-point piecewise-linear lookup table |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
-| **Multivibrator** | Control | `enable` | `q` bool | Free-running square wave |
+| **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
 | **RateLimiter** | Control | `target` float | `out` float | Slew-rate limiter |
 | **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
@@ -80,6 +81,8 @@ link-hop per scan**, and feedback loops are allowed.
 | **BACnetServer** | BACnet | — | `online` bool | Configure/enable BACnet/IP |
 | **BACnetAV** | BACnet | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable Analog Value (priority array) |
 | **BACnetBV** | BACnet | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Commandable Binary Value (priority array) |
+| **RemoteAnalogInput** / **RemoteBinaryInput** | Remote | — | `out`,`online` | Read a slot on a peer unit (float / bool) |
+| **RemoteAnalogOutput** / **RemoteBinaryOutput** | Remote | `in`,`enable` | `online` | Write a slot on a peer unit (float / bool) |
 
 † On the WROOM `AnalogOutput` also drives a physical DAC pin; on the C6/S3 it is
 a commandable BACnet-AO point with an inert `pin`. Each slot table below lists
@@ -199,8 +202,8 @@ Free-running oscillator; output toggles between its high and low phases.
 | --- | --- | --- | --- | --- |
 | `onMs` | config | float | 500 | High-phase duration (ms, min 1) |
 | `offMs` | config | float | 500 | Low-phase duration (ms, min 1) |
-| `enable` | in | bool | true | While false, `q` is held low |
-| `q` | out | bool | — | Square-wave output |
+| `enable` | in | bool | true | While false, `out` is held low |
+| `out` | out | bool | — | Square-wave output |
 
 *Use it to blink an LED, pulse a valve, or clock other logic.*
 
@@ -323,12 +326,12 @@ Commandable — see the priority model above.
 ## BACnet
 
 ESP_Engine's BACnet/IP server is **off until a `BACnetServer` object is present**
-and you Program. Point instances run **0–7** for AI/AV/BI/BO/BV, and **0–1** for
+on the sheet. Point instances run **0–7** for AI/AV/BI/BO/BV, and **0–1** for
 AO. See **[PICS.md](PICS.md)** for the full conformance statement.
 
 ### BACnetServer — configure & enable the server
-One per program. Sets the device identity and starts/stops the server. Changes
-apply on **Program** (not as a live edit).
+One per program. Sets the device identity (instance, UDP port, vendor) and
+starts/stops the server via `enabled`.
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -392,6 +395,51 @@ The boolean counterpart of `BACnetAV`.
 
 `−1` on any `*Inst` slot means "don't publish". Each instance number should be
 unique within its point family.
+
+---
+
+## Remote (network data sharing)
+
+These objects **read and write a live slot on another ESP_Engine unit** on the same
+network. Each is bound by the peer's **IP address**, the remote object's **id**, and
+the remote **slot index** — in the property panel a **Device → Object → Slot** picker
+fills these in for you (peers come from mDNS auto-discovery plus a manual "add by IP"
+list; see the [User Guide](USER_GUIDE.md)). The `online` output shows whether the
+peer is currently reachable; a read holds its last value when the peer drops.
+
+The fetching/writing runs in the background, **off the scan**, so an unreachable peer
+never stretches the scan period. The **Analog** variants carry a **float**; the
+**Binary** variants carry a **bool** (so they link to boolean logic) — the two share
+the same binding slots, only the data slot's type differs.
+
+### RemoteAnalogInput / RemoteBinaryInput — read a peer's slot
+Subscribes to the peer unit's live stream and copies the chosen slot to `out`.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `ip1`…`ip4` | config | float | 0 | Peer IPv4 address, one octet each (0–255) |
+| `remId` | config | float | −1 | Object **id** on the peer (−1 = unbound) |
+| `remIdx` | config | float | −1 | **Slot index** on that peer object (−1 = unbound) |
+| `pollMs` | config | float | 1000 | Refresh cadence hint (ms) |
+| `out` | out | float / **bool** | — | The peer slot's live value (bool for `RemoteBinaryInput`) |
+| `online` | out | bool | — | True while the peer is reachable |
+
+### RemoteAnalogOutput / RemoteBinaryOutput — write a peer's slot
+Writes `in` to the chosen slot on the peer while `enable` is true (on change, with a
+periodic refresh so it survives a peer reboot).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `ip1`…`ip4` | config | float | 0 | Peer IPv4 address, one octet each (0–255) |
+| `remId` | config | float | −1 | Object **id** on the peer (−1 = unbound) |
+| `remIdx` | config | float | −1 | **Slot index** on that peer object (−1 = unbound) |
+| `writeMs` | config | float | 1000 | Periodic refresh cadence (ms) |
+| `in` | in | float / **bool** | 0 | Value to write (bool for `RemoteBinaryOutput`) |
+| `enable` | in | bool | true | While false, stops writing to the peer |
+| `online` | out | bool | — | True while the last write reached the peer |
+
+> The target slot on the peer must be writable (a `config` or `in` slot) — the same
+> thing a property-panel edit or `POST /api/slot` changes.
 
 ---
 

@@ -1,12 +1,14 @@
 # ESP_Engine — User Guide
 
-ESP_Engine is a small **Niagara-style control engine** for the ESP32, programmed
-from a browser **wiresheet**. You drag function-block *objects* onto a sheet,
-wire their slots together, press **Program**, and the device runs that logic on a
-fixed scan — standalone, straight from flash, with no PC or browser attached
-afterward. It also exposes its points over **BACnet/IP** so a building-management
-system can read and command them, and a built-in **dashboard** gives operators a
-configurable screen to watch and control those points from any phone, tablet or PC.
+ESP_Engine is a small **Niagara-style control engine** for the ESP32, configured
+from a browser **wiresheet**. You drag function-block *objects* onto a sheet and
+wire their slots together — each change applies to the running engine immediately —
+and the device keeps running that logic on a fixed scan, standalone and straight
+from flash, with no PC or browser attached afterward. It also exposes its points
+over **BACnet/IP** so a building-management system can read and command them, can
+share live values with **other ESP_Engine units** on the network, and a built-in
+**dashboard** gives operators a configurable screen to watch and control those
+points from any phone, tablet or PC.
 
 This guide covers installing, setting up, and operating the device. For the
 details of every function block, see the companion **[Object Guide](OBJECT_GUIDE.md)**.
@@ -122,7 +124,7 @@ assets are embedded in flash.
 The window has a **library** (left), a **canvas** (centre), and a **property
 panel** (right, appears when something is selected). The toolbar across the top
 shows the firmware **version** next to the `ESP_Engine` name, and has the scan
-controls and the **Program / Clear / Backup / Restore** buttons.
+controls and the **Clear / Undo / Redo / Backup / Restore** buttons.
 
 ### Add objects
 - **Drag** a type from the library onto the canvas, **or**
@@ -149,41 +151,44 @@ chip, read from `/api/meta`).
 > SequenceLinear) clamp out-of-range inputs, and any non-finite result
 > (overflow, `0/0`) is forced to `0` before it reaches a link, the UI or BACnet.
 
-### Edit properties — and the key distinction
+### Edit properties
 
 Select an object to open the property panel. You can edit its **name** and its
 **config/in slot** values (pins are dropdowns of valid GPIOs for your chip).
 
-There are **two different ways a value reaches the device**, and they behave
-differently:
+**Every edit is live.** Changing a value in the property panel is written to the
+running engine **immediately** (`POST /api/slot`), and so are **structural** changes
+— adding or deleting an object or link, moving, renaming, and changing the scan rate
+(`POST /api/edit`). There is **no Program step**: the sheet always reflects what the
+device is running, and each change is validated and persisted to NVS as it happens.
+A rejected change (e.g. a pin invalid on this chip) is reported on the status line
+and leaves the device unchanged. To take back a mistake, use **Undo** (below).
 
-| Action | What happens | Program button |
-| --- | --- | --- |
-| **Live slot edit** — change a value in the property panel | Written to the running engine **immediately** (`POST /api/slot`); takes effect on the next scan and is persisted | **stays disabled** — no re-program needed |
-| **Structural edit** — add/delete an object, add/delete a link, move an object, rename, change scan rate, Clear, Restore | Changes the *sheet* but not yet the device | **enables** — press **Program** to push |
+### Cut, copy, paste & duplicate
+- **Rubber-band** drag selects several objects; click one to select it.
+- **Right-click** the canvas for **Cut / Copy / Paste / Duplicate**, plus the
+  **Objects** and **My Library** submenus (add a new object, or stamp a saved
+  group). These act on the whole current selection.
+- Keyboard: **Ctrl+X** cut · **Ctrl+C** copy · **Ctrl+V** paste · **Del** delete.
+  Pasted or duplicated objects get unique names, and an input/output object comes
+  in with its pin **unset (−1)** so a duplicate pin or BACnet instance never blocks
+  the paste — set the pin afterwards. A pin of **−1 disables** that object.
 
-So tuning a setpoint, a pin, or a gain is instant; changing the *shape* of the
-logic requires a **Program**. The Program button is **greyed out whenever the
-sheet matches the device**, which is your at-a-glance "saved?" indicator.
-
-One exception: an object you have **just added but not yet Programmed** doesn't
-exist in the running engine, so a slot edit on it isn't written live (that would
-hit *object not found*). The value is held on the sheet — the status shows
-*edit saved · Program to apply* — and pushed to the device the next time you
-press **Program**. Once the object is Programmed, its slot edits are live again.
+### Undo / redo
+- **Undo** (**Ctrl+Z**) and **Redo** (**Ctrl+Y** or **Ctrl+Shift+Z**), or the two
+  toolbar buttons, reverse recent changes — up to **2 steps**.
+- The wiresheet and the dashboard keep **separate** undo buffers; undo always
+  applies to the view you're in. The buttons grey out when there's nothing to do.
 
 ### Scan rate and scan-time readout
-- Set the **scan period** (ms) in the toolbar (10–60000 ms, default 50). Changing
-  it is a structural edit — press Program to apply.
+- Set the **scan period** (ms) in the toolbar (10–60000 ms, default 50); the change
+  applies immediately.
 - The small **scan-time readout** next to it shows how long one real scan cycle
   actually takes, so you can tell how much headroom you have below the period.
 
-### Program / Clear
-- **Program** validates the whole sheet, persists it to NVS, and hot-swaps the
-  running logic. On success the status shows *programmed ✓* and the button greys
-  out.
-- **Clear** blanks the canvas. The device keeps running its current program until
-  you press **Program** on the empty sheet.
+### Clear
+- **Clear** blanks the sheet **and the device** (an immediate edit like any other).
+  Clear by mistake? **Undo** brings the logic back.
 
 ### Live monitor
 Slot values stream from the device over a WebSocket (`/ws`, ~4 Hz) and overlay on
@@ -197,7 +202,7 @@ link drops (a 4 s watchdog bounds any stall), so you can leave it open.
   this board** first: every object type must exist on this chip and every pin
   must be valid for it; any mismatches are listed, and the confirm prompt shows
   the source chip/version vs. this board's, so you can see before loading.
-  Restore is a structural change — review it, then press **Program**.
+  Loading a backup applies it to the device immediately — review the report first.
 
 This makes logic portable (e.g. C6 ↔ S3) with a clear "will this run here?"
 report before you commit it. Older backups without a version tag still restore
@@ -228,6 +233,32 @@ The library panel's sections collapse, and the type-list / My-Library split is
 drag-resizable; a floating **mini-map** (toggle in the toolbar) helps you navigate
 a large sheet.
 
+### Network data sharing — read or write another unit
+
+A unit can read and write a **live slot on another ESP_Engine unit** on the same
+network. In the wiresheet this is four objects:
+
+- **RemoteAnalogInput** / **RemoteBinaryInput** — pull a peer's value into local
+  logic. `out` tracks the peer's slot (float or bool); `online` shows reachability.
+- **RemoteAnalogOutput** / **RemoteBinaryOutput** — drive a point on a peer. Wire a
+  value to `in`; it's written to the peer while `enable` is true.
+
+Select a Remote object and its property panel shows a **Device → Object → Slot**
+picker instead of the raw fields:
+
+1. **Device** — pick a peer from the list, or **Add IP…** to enter one by hand.
+   Peers are discovered automatically by **mDNS**; a manually added IP is **saved on
+   the device**, so it appears on every view and browser. Picking the peer reads its
+   program to fill the next two steps.
+2. **Object** — choose one of the peer's objects.
+3. **Slot** — choose the slot to read (any) or to write (a `config`/`in` slot).
+
+The device does the talking — reads ride a persistent WebSocket to the peer's live
+stream and writes go to the peer's `/api/slot` — so it runs **off the scan**, and an
+unreachable peer never stretches your scan period (`out` holds its last value and
+`online` goes false). The binding is stored by **IP**, so if a peer's DHCP address
+changes, re-pick it. Dashboard widgets can bind to a peer the same way (see **§6**).
+
 ---
 
 ## 6. The dashboard
@@ -256,6 +287,10 @@ The dashboard toolbar has **Design**, a **theme** toggle (dark/light), and
 
 Select a widget in Design mode and set, in the properties panel:
 - **Title** — the card's label.
+- **Device** — leave as *this device*, or pick a **peer unit** to bind the widget
+  to a remote object/slot (same picker as the wiresheet). Read widgets show the
+  peer's value and write widgets send to it; the device relays both, so the browser
+  makes no cross-origin calls.
 - **Bind to object . slot** — two dropdowns: pick the **object**, then one of its
   **slots**. The slot list is filtered to the widget's value type (a slider or
   gauge lists `float` slots; a toggle lists `bool` slots).
@@ -287,8 +322,8 @@ an **out** slot is **display-only** (outputs are computed by the engine).
 - **Writes** go straight to the running engine (`POST /api/slot`) — exactly like a
   live slot edit on the wiresheet, effective on the next scan.
 - **Save** writes the whole layout to **NVS** (`POST /api/dashboard`); it survives
-  reboot and is shared by every client. Like **Program**, the **Save** button
-  greys out when the stored dashboard matches what's on screen.
+  reboot and is shared by every client. The **Save** button greys out when the
+  stored dashboard matches what's on screen.
 
 ### Responsive
 
@@ -299,9 +334,9 @@ sizes — no separate mobile layout to maintain.
 ### Backup / Restore
 
 **Backup** now saves the dashboard alongside the wiresheet in the same `.json`
-file, and **Restore** brings both back — press **Program** to apply the wiresheet
-and **Save** to persist the dashboard. Older backups with no dashboard section
-restore normally and leave the current dashboard untouched.
+file, and **Restore** brings both back — the wiresheet applies to the device
+immediately, and **Save** persists the dashboard. Older backups with no dashboard
+section restore normally and leave the current dashboard untouched.
 
 ---
 
@@ -326,8 +361,8 @@ restore normally and leave the current dashboard untouched.
 ## 8. BACnet/IP
 
 ESP_Engine includes a **BACnet/IP server** (ported pure-C stack) running on the
-same Wi-Fi station. It is **off until you add a `BACnetServer` object** and press
-Program.
+same Wi-Fi station. It is **off until you add a `BACnetServer` object** to the
+sheet.
 
 Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
 
@@ -341,7 +376,7 @@ Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
 | **BV** Binary Value | `BACnetBV` object | commandable (16-level priority) |
 
 - The **`BACnetServer`** object sets the **device instance, UDP port** (default
-  47808), and vendor id; these apply when you **Program**.
+  47808), and vendor id; these apply as soon as you edit them.
 - To publish an engine value, set the matching `*Inst` config slot on an
   input/output object (`-1` = don't publish).
 - **`BACnetAV` / `BACnetBV` / `BinaryOutput` / `AnalogOutput`** are **commandable**:
@@ -394,10 +429,16 @@ your own tools the same way. All JSON responses send `Access-Control-Allow-Origi
 | --- | --- |
 | `GET /api/meta` | Object-type catalog + valid pin lists + `chip` (drives the UI) |
 | `GET /api/program` | Current program as JSON (objects, links, scan) |
-| `POST /api/program` | Validate → persist → hot-swap a program (body ≤ 32 KB) |
-| `POST /api/slot` | Live-edit one slot `{id, slot, value}` without reprogramming |
+| `POST /api/program` | Validate → persist → hot-swap a whole program (body ≤ 32 KB) |
+| `POST /api/edit` | Apply one incremental edit: add/del object, add/del link, move, rename, scan |
+| `POST /api/slot` | Live-edit one slot `{id, slot\|idx, value}` without reprogramming |
 | `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
 | `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |
+| `GET /api/slotval` | Read one live slot: `?id=<id>&idx=<n>` or `&slot=<name>` (peer reads) |
+| `GET /api/peers` | Discovered (mDNS) + saved manual peer units on the LAN |
+| `POST /api/peers` | Add or remove a saved manual peer `{op:"add"\|"del", ip, name?}` |
+| `POST /api/peersubs` | Register the dashboard's peer subscriptions (the device fetches them) |
+| `POST /api/peerwrite` | Relay a dashboard write to a peer's slot `{ip, id, idx, value}` |
 | `GET /api/bacnet` | BACnet server status (running, ip, port, instance, objects) |
 | `GET /ws` | WebSocket stream of live slot values (~4 Hz) |
 
@@ -457,7 +498,7 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` drives no voltage on C6/S3 | Expected — only the WROOM has a DAC. On the C6/S3 it still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
-| Program rejected | The status line / `POST /api/program` error names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
+| An edit or restore is rejected | The status line (and the `POST /api/edit` / `POST /api/program` error) names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). The device is left unchanged. Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
 | Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |
 
 ---

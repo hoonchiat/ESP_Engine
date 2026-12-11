@@ -2,10 +2,11 @@
 
 A small **Niagara-style control engine** for the **ESP32** (C6, WROOM, and S3),
 configured from a browser **wiresheet**. You drag function-block objects onto a
-sheet, wire their slots together, press **Program**, and the device runs that
-logic on a fixed scan — standalone, straight from flash, with no PC or browser
-needed after. Points are also exposed over **BACnet/IP** for a building
-controller to read and command.
+sheet, and wire their slots together — each change applies to the running engine
+immediately, and the device keeps running that logic on a fixed scan straight from
+flash, with no PC or browser needed after. Points are also exposed over
+**BACnet/IP** for a building controller to read and command, and a unit can share
+live values with **other ESP_Engine units** on the same network.
 
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
 device joins your network on boot and serves the wiresheet at its IP.
@@ -16,6 +17,7 @@ device joins your network on boot and serves the wiresheet at its IP.
   editor, BACnet, console & API reference, per-board notes, troubleshooting.
 - **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
 - **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
+- **[Security](docs/SECURITY.md)** — trust model, hardening, and deployment guidance.
 - **[Changelog](CHANGELOG.md)** — version history.
 
 ## How it works
@@ -38,6 +40,7 @@ See the **[Object Guide](docs/OBJECT_GUIDE.md)** for every slot and default.
 | **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter` |
 | **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable AO on every chip; also drives a **DAC** pin on the WROOM) — outputs are **commandable** (16-level BACnet priority array) |
 | **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
+| **Remote** | `RemoteAnalogInput` / `RemoteBinaryInput` (read a live slot on another ESP_Engine unit), `RemoteAnalogOutput` / `RemoteBinaryOutput` (write one) — bound by Device → Object → Slot, with an `online` flag |
 
 All analog values are 32-bit float. The object library and pin dropdowns are
 **data-driven** from `/api/meta`, so they match whichever target you flashed:
@@ -57,11 +60,13 @@ All analog values are 32-bit float. The object library and pin dropdowns are
 - **Property panel** — edit a selected object's name and unlinked slot values;
   pins are dropdowns of valid GPIOs. Editing a value here is a **live edit** —
   applied to the running engine immediately (no re-program needed).
-- **Rubber-band** select, **Ctrl+C / Ctrl+V** to duplicate, **Del** to remove.
-  Object names are unique and positions are preserved.
-- **Program** pushes structural changes (adds, deletes, links, moves, scan rate)
-  to the engine and greys out once the sheet matches the device; **Clear** blanks
-  the canvas (the device keeps running until you Program an empty sheet).
+- **Rubber-band** select; **right-click** for Cut / Copy / Paste / Duplicate (plus
+  the Objects / My Library menus); **Ctrl+X / Ctrl+C / Ctrl+V** and **Del** to
+  remove. Object names are unique and positions are preserved.
+- **Edits are live** — adding, deleting, wiring, moving or renaming an object and
+  changing the scan rate apply to the running engine **immediately** (there is no
+  Program step). **Undo / Redo** (Ctrl+Z / Ctrl+Y, 2-level) reverses recent
+  changes; **Clear** blanks the sheet and the device.
 - **Backup / Restore** — download the sheet as JSON, or load one back (checked
   against this chip's types and pins before it loads).
 - **Live monitor** — slot values stream over a WebSocket (~4 Hz) and overlay on
@@ -80,16 +85,34 @@ layout is **stored on the device** (so every client sees the same screen) and is
 **responsive** (stacks full-width on phones). See the
 **[User Guide](docs/USER_GUIDE.md)** for building one.
 
+### Network data sharing (peer units)
+
+A unit can read and write a live slot on **another ESP_Engine unit** on the same
+network. In the wiresheet, **`RemoteAnalogInput` / `RemoteBinaryInput`** pull a
+peer's value into local logic and **`RemoteAnalogOutput` / `RemoteBinaryOutput`**
+drive a point on a peer; each is bound with a **Device → Object → Slot** picker and
+reports an `online` flag. Dashboard widgets can bind to a peer the same way. Peers
+are found by **mDNS** and can also be **added manually by IP** (saved on the device
+and shared by both views). The device does the fetching — reads ride a persistent
+WebSocket to the peer's live stream, writes go to the peer's `POST /api/slot` — so
+the browser makes no cross-origin calls at run time.
+
 ### HTTP API
 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/meta` | object-type catalog + valid pin lists + `chip` (drives the UI) |
 | `GET /api/program` | current program as JSON |
-| `POST /api/program` | validate, persist, hot-swap the program |
-| `POST /api/slot` | live-edit one slot `{id, slot, value}` (no reprogram) |
+| `POST /api/program` | validate, persist, hot-swap the whole program |
+| `POST /api/edit` | apply one incremental edit (add/del object or link, move, rename, scan) |
+| `POST /api/slot` | live-edit one slot `{id, slot\|idx, value}` (no reprogram) |
 | `GET /api/dashboard` | stored dashboard layout as JSON |
 | `POST /api/dashboard` | persist the dashboard layout to NVS |
+| `GET /api/slotval` | read one live slot `?id=&idx=\|slot=` (used for peer reads) |
+| `GET /api/peers` | discovered (mDNS) + saved manual peer units |
+| `POST /api/peers` | add/remove a saved manual peer `{op, ip, name?}` |
+| `POST /api/peersubs` | register the dashboard's peer subscriptions (device fetches them) |
+| `POST /api/peerwrite` | relay a dashboard write to a peer's slot |
 | `GET /api/bacnet` | BACnet/IP server status |
 | `GET /ws` | WebSocket stream of live slot values |
 
@@ -133,9 +156,10 @@ Prompt `engine>` on UART0 (115200 baud):
 | `main/web_api.c/.h` | `/api/*` + `/ws` handlers |
 | `main/web_server.c/.h` | HTTP server + embedded asset serving |
 | `main/bacnet_bridge.c/.h` | BACnet/IP server + engine publish/read bridge |
+| `main/net_remote.c/.h` | peer discovery + remote-slot read/write (`RemoteAnalog*`/`RemoteBinary*`) |
 | `main/wifi_manager.c/.h` | Wi-Fi STA + credential storage |
 | `main/console_cmds.c/.h` | serial REPL commands |
-| `main/index.html`, `app.js`, `style.css` | the wiresheet UI (embedded in flash) |
+| `main/index.html`, `app.js`, `dashboard.js`, `style.css` | the wiresheet + dashboard UI (embedded in flash) |
 
 ## Notes
 

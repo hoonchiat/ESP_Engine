@@ -16,8 +16,9 @@ let sel = new Set();            // selected node ids
 let selLink = null;             // selected link (for easy delete)
 let clipboard = null;           // {nodes:[...], links:[...]}
 let statusTimer = 0;
-let dirty = false;              // unsaved structural changes -> Program enabled
-let programmed = new Set();     // node ids that exist in the RUNNING engine (safe to live-edit)
+// Wiresheet edits apply LIVE to the running engine (POST /api/edit) between scan
+// cycles -- there is no Program button. The device is the source of truth; on a
+// rejected edit we revert the optimistic local change and re-sync from /api/program.
 let currentView = "wiresheet";  // "wiresheet" | "dashboard"
 const liveSubs = new Set();     // dashboard callbacks fed each /ws live frame
 const readySubs = new Set();    // callbacks fired once META is loaded
@@ -92,6 +93,11 @@ function setSnap(snap) {
 
 // ---------- rendering ----------
 let raf = 0;
+// Transient DOM handles for incremental repaint during a drag. A WeakMap keyed by the
+// model object, so JSON.stringify of nodes/links (save/clipboard/export) never sees
+// them and stale entries are GC'd when a node/link is removed.
+const nodeEls = new WeakMap();   // node obj -> its <g>
+const linkEls = new WeakMap();   // link obj -> { path, hit }
 function redraw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); }
 
 function mk(tag, attrs, parent) {
@@ -111,9 +117,10 @@ function draw() {
     const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
     const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
     const g = mk("g", {}, layerLinks);
-    mk("path", { class: "link " + slotDef(a.type, l.srcSlot).type + (l === selLink ? " sel" : ""), d }, g);
+    const pth = mk("path", { class: "link " + slotDef(a.type, l.srcSlot).type + (l === selLink ? " sel" : ""), d }, g);
     const hit = mk("path", { class: "link-hit", d }, g);
-    const del = () => { links = links.filter(x => x !== l); if (selLink === l) selLink = null; setDirty(true); redraw(); };
+    linkEls.set(l, { path: pth, hit });
+    const del = () => commitDelLink(l);
     hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); selLink = l; selectOnly(null); redraw(); });
     hit.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); del(); });
     hit.addEventListener("dblclick", (e) => { e.stopPropagation(); del(); });
@@ -125,6 +132,7 @@ function draw() {
     const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : ""),
                         transform: `translate(${n.x},${n.y})` }, layerNodes);
     g.dataset.id = n.id;
+    nodeEls.set(n, g);
     mk("rect", { class: "body", x: 0, y: 0, width: NODE_W, height: h, rx: 8 }, g);
     mk("rect", { class: "head", x: 0, y: 0, width: NODE_W, height: HEAD_H, rx: 8 }, g);
     const title = mk("text", { class: "title", x: 8, y: 16 }, g);
@@ -162,15 +170,47 @@ function draw() {
   renderMinimap();
 }
 
+// Incremental repaint used DURING a node drag: reposition only the dragged nodes'
+// groups and re-path only the links touching them, instead of tearing down and
+// rebuilding the whole SVG scene (every node + link + the minimap) each frame -- on a
+// large sheet, thousands fewer DOM ops per frame. Falls back to a full redraw() if a
+// handle is missing (a node/link added since the last full draw). The minimap's node
+// rects refresh at drag end (pointerup calls draw()); the cheap viewport-rect move
+// keeps it roughly live meanwhile.
+function moveRepaint(moving) {
+  for (const n of nodes) {
+    if (!moving.has(n.id)) continue;
+    const g = nodeEls.get(n);
+    if (!g) { redraw(); return; }
+    g.setAttribute("transform", `translate(${n.x},${n.y})`);
+  }
+  for (const l of links) {
+    if (!moving.has(l.src) && !moving.has(l.dst)) continue;
+    const le = linkEls.get(l), a = nodeById(l.src), b = nodeById(l.dst);
+    if (!le || !a || !b) { redraw(); return; }
+    const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
+    const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
+    const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+    le.path.setAttribute("d", d);
+    le.hit.setAttribute("d", d);
+  }
+  updateMinimapView();
+}
+
 // live value overlay (phase 3 feeds this)
 function applyLive(list) {
   for (const it of list) {
     if (it.id === -1 && it.slot === "scan_us") { updateScanTime(it.v); continue; }
+    const n = nodeById(it.id); if (!n) continue;   // skips scan/peer-mirror ids (-1/-2)
+    const sd = slotDef(n.type, it.slot); if (!sd) continue;
+    // Mirror the live value into the local model BEFORE painting the DOM, so a
+    // redraw() during a drag repaints the latest live value instead of the stale
+    // program-load seed. Without this, every drag frame rebuilds nodes from the
+    // seed values (prio->0, outputs->default) and only the next ~4 Hz /ws frame
+    // corrects them -- the "other objects' values change while moving" flicker.
+    n.vals[it.slot] = (sd.type === "bool") ? !!it.v : it.v;
     const el = layerNodes.querySelector(`text[data-live="${it.id}/${it.slot}"]`);
-    if (!el) continue;
-    const n = nodeById(it.id); if (!n) continue;
-    const type = slotDef(n.type, it.slot).type;
-    el.textContent = el.dataset.name + "=" + fmt(it.v, type);
+    if (el) el.textContent = el.dataset.name + "=" + fmt(it.v, sd.type);
   }
   // fan the same frame out to the dashboard (dashboard.js), if any
   for (const cb of liveSubs) { try { cb(list); } catch (e) {} }
@@ -290,7 +330,7 @@ function renderLibrary() {
       const d = document.createElement("div");
       d.className = "lib-item cat-" + g; d.draggable = true;
       d.innerHTML = `<span class="dot"></span>${t.name}`;
-      d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/type", t.name));
+      d.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/type", t.name); e.dataTransfer.effectAllowed = "copy"; });
       body.appendChild(d);
     });
     host.appendChild(sec);
@@ -345,18 +385,28 @@ function addNode(type, x, y) {
     setStatus("object limit reached (" + maxObjs() + ") — delete some to add more", "err", 4000);
     return null;
   }
+  pushUndo();
   const t = typeDef(type);
   const n = { id: nextId++, type, name: uniqueName(type), order: nodes.length,
               x: Math.round(x), y: Math.round(y), vals: {} };
   t.slots.forEach(s => { if (s.dir !== "out") n.vals[s.name] = (s.type === "bool") ? (s.def !== 0) : s.def; });
   nodes.push(n);
-  selectOnly(n.id); setDirty(true); redraw(); return n;
+  selectOnly(n.id); redraw(); commitAddObj(n); return n;   // apply live; reverts on reject
 }
 function deleteSelected() {
   if (!sel.size) return;
+  pushUndo();
+  const ids = [...sel];
   nodes = nodes.filter(n => !sel.has(n.id));
-  links = links.filter(l => !sel.has(l.src) && !sel.has(l.dst));
-  sel.clear(); setDirty(true); renderProps(); redraw();
+  links = links.filter(l => !sel.has(l.src) && !sel.has(l.dst));   // device drops these too
+  sel.clear(); renderProps(); redraw();
+  (async () => {
+    for (const id of ids) {
+      const r = await apiEdit({ op: "delObj", id });
+      if (!r.ok) { setStatus("delete failed: " + r.error, "err", 5000); await resyncFromDevice(); return; }
+    }
+    setStatus("deleted ✓", "ok", 1500);
+  })();
 }
 function addLink(src, srcSlot, dst, dstSlot) {
   const a = nodeById(src), b = nodeById(dst); if (!a || !b) return "missing node";
@@ -366,11 +416,13 @@ function addLink(src, srcSlot, dst, dstSlot) {
   if (sdS.type !== sdD.type) return "type mismatch (" + sdS.type + " → " + sdD.type + ")";
   if (inLinked(dst, dstSlot)) return "input already linked";
   if (links.length >= maxLinks()) return "link limit reached (" + maxLinks() + ")";
-  links.push({ src, srcSlot, dst, dstSlot }); setDirty(true); redraw(); return null;
+  const l = { src, srcSlot, dst, dstSlot };
+  pushUndo();
+  links.push(l); redraw(); commitAddLink(l); return null;   // apply live; reverts on reject
 }
 
 // ---------- selection ----------
-function selectOnly(id) { sel = new Set(id != null ? [id] : []); renderProps(); }
+function selectOnly(id) { sel = new Set(id != null ? [id] : []); renderProps(); redraw(); }
 function setStatus(msg, cls, autoMs) {
   statusEl.textContent = msg || "";
   statusEl.className = "status " + (cls || "");
@@ -380,15 +432,43 @@ function setStatus(msg, cls, autoMs) {
   }, autoMs);
 }
 
-// Program button reflects unsaved STRUCTURAL changes; live slot edits don't count.
-function setDirty(v) { dirty = v; const b = $("btnProgram"); if (b) b.disabled = !v; }
+// ---------- live structural edits (POST /api/edit, applied between scans) ----------
+const objForDevice = (n, order) => ({ id: n.id, type: n.type, name: n.name,
+  order: order != null ? order : n.order, x: n.x, y: n.y, slots: n.vals });
+async function apiEdit(body) {
+  try {
+    const r = await fetch("/api/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    return (r.ok && j.ok) ? { ok: true } : { ok: false, error: j.error || ("HTTP " + r.status) };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+// On a rejected edit, pull the authoritative program back so the sheet never drifts
+// from what's actually running on the device.
+async function resyncFromDevice() {
+  const p = await fetchJSON("/api/program", 3);
+  if (p) loadProgram(p);
+}
+async function commitAddObj(n) {
+  const r = await apiEdit({ op: "addObj", obj: objForDevice(n) });
+  if (r.ok) { setStatus("added " + n.name + " ✓", "ok", 1500); return; }
+  setStatus("add rejected: " + r.error, "err", 5000);
+  nodes = nodes.filter(x => x !== n); sel.delete(n.id); renderProps(); redraw();   // revert
+}
+async function commitAddLink(l) {
+  const r = await apiEdit({ op: "addLink", link: { src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot } });
+  if (r.ok) { setStatus("linked ✓", "ok", 1500); return; }
+  setStatus("link rejected: " + r.error, "err", 5000);
+  links = links.filter(x => x !== l); redraw();   // revert
+}
+async function commitDelLink(l) {
+  pushUndo();
+  links = links.filter(x => x !== l); if (selLink === l) selLink = null; redraw();
+  const r = await apiEdit({ op: "delLink", link: { dst: l.dst, dstSlot: l.dstSlot } });
+  if (!r.ok) { setStatus("unlink failed: " + r.error, "err", 5000); await resyncFromDevice(); }
+}
 
-// live-edit a slot on the device without reprogramming
+// live-edit a slot on the device (every object is live now, so always send)
 function liveSet(id, slot, value) {
-  // A newly-added object isn't in the running engine until the user Programs.
-  // Writing /api/slot for it would hit "object not found"; the value is already
-  // held locally (n.vals) and goes to the device on Program, so just skip.
-  if (!programmed.has(id)) { setStatus("edit saved · Program to apply", "", 2500); return; }
   fetch("/api/slot", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, slot, value }) })
     .then(r => r.json())
@@ -453,12 +533,24 @@ function renderProps() {
     const v = nameI.value.trim();
     if (!v) { nameI.value = n.name; return; }
     if (nodes.some(o => o !== n && o.name === v)) { setStatus("name '" + v + "' already used", "err"); nameI.value = n.name; return; }
-    n.name = v; setStatus(""); setDirty(true); p.querySelector("#pn").textContent = v; redraw();
+    const old = n.name; n.name = v; p.querySelector("#pn").textContent = v; redraw();
+    apiEdit({ op: "rename", id: n.id, name: v }).then(r => {
+      if (r.ok) setStatus("renamed ✓", "ok", 1500);
+      else { setStatus("rename rejected: " + r.error, "err", 5000); n.name = old; nameI.value = old; renderProps(); redraw(); }
+    });
   });
   p.appendChild(nameI);
 
+  // RemoteInput/RemoteOutput: a Device -> Object -> Slot picker drives the hidden
+  // ip1..4 / remId / remIdx slots, so the engineer never types raw octets.
+  const isRemote = (n.type === "RemoteAnalogInput" || n.type === "RemoteAnalogOutput" ||
+                    n.type === "RemoteBinaryInput" || n.type === "RemoteBinaryOutput");
+  if (isRemote) renderRemoteBinding(p, n);
+  const REMOTE_HIDDEN = ["ip1", "ip2", "ip3", "ip4", "remId", "remIdx"];
+
   t.slots.forEach(s => {
     if (s.dir === "out") return;
+    if (isRemote && REMOTE_HIDDEN.includes(s.name)) return;   // set via the picker above
     const lab = document.createElement("label"); lab.textContent = s.name + " (" + s.dir + ", " + s.type + ")"; p.appendChild(lab);
     if (s.dir === "in" && inLinked(n.id, s.name)) {
       const d = document.createElement("div"); d.className = "linked"; d.textContent = "driven by a link"; p.appendChild(d); return;
@@ -503,6 +595,161 @@ function renderProps() {
   p.appendChild(hint);
 }
 
+// Current peer IP for a RemoteInput/RemoteOutput object ("" when unset).
+function remoteIp(n) {
+  const o = [n.vals.ip1 | 0, n.vals.ip2 | 0, n.vals.ip3 | 0, n.vals.ip4 | 0];
+  return (o[0] || o[1] || o[2] || o[3]) ? o.join(".") : "";
+}
+// Write the hidden binding slots (octets / remId / remIdx) and push them live.
+function remoteSetBind(n, octets, remId, remIdx) {
+  const set = (slot, val) => { n.vals[slot] = val; liveSet(n.id, slot, val); };
+  if (octets) { set("ip1", octets[0] | 0); set("ip2", octets[1] | 0); set("ip3", octets[2] | 0); set("ip4", octets[3] | 0); }
+  if (remId  != null) set("remId", remId);
+  if (remIdx != null) set("remIdx", remIdx);
+  redraw();   // each slot was pushed live via liveSet (/api/slot persists)
+}
+
+// Device -> Object -> Slot picker for a RemoteInput (read) / RemoteOutput (write).
+// Builds the controls synchronously, then fills them from the peer asynchronously.
+function renderRemoteBinding(p, n) {
+  const mode = (n.type === "RemoteAnalogOutput" || n.type === "RemoteBinaryOutput") ? "write" : "read";
+  // Binary variants bind only to bool peer slots, analog only to float, so the
+  // local out/in slot type always matches the remote point (and can link cleanly).
+  const valType = (n.type === "RemoteBinaryInput" || n.type === "RemoteBinaryOutput") ? "bool" : "float";
+  const box = document.createElement("div"); box.className = "remote";
+  const title = document.createElement("div"); title.className = "rtitle";
+  title.textContent = mode === "write" ? "Remote target (write)" : "Remote source (read)";
+  box.appendChild(title);
+
+  const devLab = document.createElement("label"); devLab.textContent = "device"; box.appendChild(devLab);
+  const devSel = document.createElement("select"); box.appendChild(devSel);
+
+  const addRow = document.createElement("div"); addRow.className = "rowadd";
+  const addIp = document.createElement("input"); addIp.type = "text"; addIp.placeholder = "add IP e.g. 10.172.1.42";
+  const addBtn = document.createElement("button"); addBtn.className = "mini"; addBtn.textContent = "Add";
+  const delBtn = document.createElement("button"); delBtn.className = "mini del"; delBtn.textContent = "Forget"; delBtn.style.display = "none";
+  addRow.appendChild(addIp); addRow.appendChild(addBtn); addRow.appendChild(delBtn); box.appendChild(addRow);
+
+  const objLab = document.createElement("label"); objLab.textContent = "object"; box.appendChild(objLab);
+  const objSel = document.createElement("select"); box.appendChild(objSel);
+  const slotLab = document.createElement("label"); slotLab.textContent = "slot"; box.appendChild(slotLab);
+  const slotSel = document.createElement("select"); box.appendChild(slotSel);
+
+  const badge = document.createElement("div"); badge.className = "rbadge"; box.appendChild(badge);
+  p.appendChild(box);
+
+  let curIp = remoteIp(n);
+  let manualIps = new Set();
+  let peerProg = null;   // the peer's program (for detecting link-driven target slots)
+  let peerMeta = null;   // the peer's /api/meta (slot catalogue) -- cached per device
+
+  function addOpt(sel, value, text) { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.appendChild(o); return o; }
+
+  async function fillDevices() {
+    const peers = await ENG.listPeers();
+    manualIps = new Set(peers.filter(pr => pr.source === "manual").map(pr => pr.ip));
+    devSel.innerHTML = "";
+    addOpt(devSel, "", "(select device)");
+    let have = false;
+    peers.forEach(pr => {
+      const label = (pr.name ? pr.name + " · " : "") + pr.ip + (pr.source === "manual" ? " ⚲" : "");
+      addOpt(devSel, pr.ip, label);
+      if (pr.ip === curIp) have = true;
+    });
+    if (curIp && !have) addOpt(devSel, curIp, curIp + " (saved on object)");
+    devSel.value = curIp || "";
+    delBtn.style.display = (curIp && manualIps.has(curIp)) ? "" : "none";
+  }
+
+  async function fillObjects() {
+    objSel.innerHTML = ""; slotSel.innerHTML = "";
+    addOpt(objSel, "", "(select object)");
+    if (!curIp) { badge.textContent = "no device selected"; badge.className = "rbadge warn"; return; }
+    badge.textContent = "loading peer…"; badge.className = "rbadge";
+    // Fetch the program AND the slot catalogue up front, so picking an object fills
+    // its slots immediately instead of racing a not-yet-cached meta fetch (#7).
+    const [prog, meta] = await Promise.all([ENG.peerProgram(curIp), ENG.peerMeta(curIp)]);
+    if (!prog || !prog.objects) { badge.textContent = "peer unreachable"; badge.className = "rbadge off"; return; }
+    peerProg = prog; peerMeta = meta || null;
+    prog.objects.forEach(o => { const opt = addOpt(objSel, o.id, o.name + " · " + o.type); opt.dataset.type = o.type; });
+    objSel.value = String(n.vals.remId);
+    await fillSlots();
+  }
+
+  // Names of slots on peer object objId that already have an incoming link -> an
+  // external write to them is rejected (the link wins every scan), so for a write
+  // target we flag/disable them in the picker.
+  function linkedDstNames(objId) {
+    const s = new Set();
+    if (peerProg && peerProg.links)
+      for (const l of peerProg.links) if (l.dst === objId) s.add(l.dstSlot);
+    return s;
+  }
+
+  async function fillSlots() {
+    slotSel.innerHTML = "";
+    addOpt(slotSel, "", "(select slot)");
+    const opt = objSel.selectedOptions[0];
+    const typeName = (opt && objSel.value) ? opt.dataset.type : "";
+    if (!typeName) { updateBadge(); return; }
+    const meta = peerMeta || (peerMeta = await ENG.peerMeta(curIp));   // use the prefetched catalogue
+    if (!meta) { badge.textContent = "peer meta unavailable — reselect the device"; badge.className = "rbadge off"; return; }
+    const linked = (mode === "write") ? linkedDstNames(Number(objSel.value)) : null;
+    ENG.peerSlotsFor(meta, typeName, mode, valType).forEach(s => {
+      const linkDriven = linked && linked.has(s.name);
+      const o = addOpt(slotSel, s.idx,
+        s.name + " (" + s.dir + " " + s.type + ")" + (linkDriven ? " — link-driven" : ""));
+      o.dataset.name = s.name;
+      if (linkDriven) { o.disabled = true; o.dataset.linkDriven = "1"; }   // can't command a link-driven slot
+    });
+    slotSel.value = String(n.vals.remIdx);
+    updateBadge();
+  }
+
+  async function updateBadge() {
+    if (!curIp || objSel.value === "" || slotSel.value === "") {
+      badge.textContent = "binding incomplete"; badge.className = "rbadge warn"; return;
+    }
+    const sel = slotSel.selectedOptions[0];
+    if (mode === "write" && sel && sel.dataset.linkDriven) {
+      badge.textContent = "⚠ target is driven by a link on the peer — writes will be rejected";
+      badge.className = "rbadge off"; return;
+    }
+    const probe = await ENG.peerSlotval(curIp, Number(objSel.value), Number(slotSel.value));
+    if (probe && probe.ok) {
+      const val = probe.type === "bool" ? (probe.b ? "true" : "false") : probe.v;
+      badge.textContent = (mode === "write" ? "→ " : "✓ ") + probe.obj + "." + probe.slot + " = " + val;
+      badge.className = "rbadge ok";
+    } else { badge.textContent = "bound · peer offline"; badge.className = "rbadge off"; }
+  }
+
+  devSel.addEventListener("change", () => {
+    curIp = devSel.value;
+    remoteSetBind(n, curIp ? curIp.split(".").map(Number) : [0, 0, 0, 0], -1, -1);
+    delBtn.style.display = (curIp && manualIps.has(curIp)) ? "" : "none";
+    fillObjects();
+  });
+  addBtn.addEventListener("click", async () => {
+    const ip = addIp.value.trim();
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) { setStatus("enter a valid IPv4 address", "err"); return; }
+    if (await ENG.addPeer(ip, "")) {
+      addIp.value = ""; curIp = ip;
+      remoteSetBind(n, ip.split(".").map(Number), -1, -1);
+      await fillDevices(); devSel.value = ip; fillObjects();
+      setStatus("peer " + ip + " saved ✓", "ok");
+    } else setStatus("could not save peer", "err");
+  });
+  delBtn.addEventListener("click", async () => {
+    if (!curIp) return;
+    if (await ENG.delPeer(curIp)) { await fillDevices(); setStatus("removed from saved list", "ok"); }
+    else setStatus("could not remove peer", "err");
+  });
+  objSel.addEventListener("change", () => { remoteSetBind(n, null, Number(objSel.value) || -1, -1); fillSlots(); });
+  slotSel.addEventListener("change", () => { remoteSetBind(n, null, null, slotSel.value === "" ? -1 : Number(slotSel.value)); updateBadge(); });
+
+  fillDevices().then(fillObjects);
+}
+
 // ---------- pointer interaction ----------
 let drag = null;  // {mode, ...}
 
@@ -522,7 +769,7 @@ canvas.addEventListener("pointerdown", (e) => {
   }
   if (nodeG) {                                             // select / move node(s)
     const id = +nodeG.dataset.id;
-    if (e.shiftKey) { sel.has(id) ? sel.delete(id) : sel.add(id); renderProps(); }
+    if (e.shiftKey) { sel.has(id) ? sel.delete(id) : sel.add(id); renderProps(); redraw(); }
     else if (!sel.has(id)) selectOnly(id);
     const offs = [...sel].map(i => { const n = nodeById(i); return { n, dx: loc.x - n.x, dy: loc.y - n.y }; });
     drag = { mode: "move", offs };
@@ -541,8 +788,11 @@ canvas.addEventListener("pointermove", (e) => {
   if (!drag) return;
   const loc = toLocal(e);
   if (drag.mode === "move") {
-    for (const o of drag.offs) { o.n.x = Math.round(loc.x - o.dx); o.n.y = Math.round(loc.y - o.dy); }
-    drag.moved = true; redraw();
+    // clamp to the top-left origin so a node can't be dragged into the negative
+    // region, where the stage can't scroll to reach it (#8).
+    for (const o of drag.offs) { o.n.x = Math.max(0, Math.round(loc.x - o.dx)); o.n.y = Math.max(0, Math.round(loc.y - o.dy)); }
+    drag.moved = true;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; moveRepaint(sel); });   // incremental, not a full draw
   } else if (drag.mode === "link") {
     const pp = portPos(nodeById(drag.src), drag.srcSlot);
     const srcType = slotDef(nodeById(drag.src).type, drag.srcSlot).type;
@@ -573,8 +823,8 @@ canvas.addEventListener("pointerup", (e) => {
       if (el && el.classList.contains("pin")) tgt = { node: +el.dataset.node, slot: el.dataset.slot };
     }
     if (tgt) {
-      const err = addLink(drag.src, drag.srcSlot, tgt.node, tgt.slot);
-      setStatus(err ? ("link rejected: " + err) : "linked ✓", err ? "err" : "ok", 2000);
+      const err = addLink(drag.src, drag.srcSlot, tgt.node, tgt.slot);   // commits live; toasts on device result
+      if (err) setStatus("link rejected: " + err, "err", 2000);
     }
   } else if (drag.mode === "rubber") {
     rubber.classList.add("hidden");
@@ -587,13 +837,22 @@ canvas.addEventListener("pointerup", (e) => {
       renderProps(); redraw();
     }
   }
-  if (drag.mode === "move" && drag.moved) setDirty(true);
+  if (drag.mode === "move" && drag.moved) {  // persist the new position(s) of every moved node
+    for (const n of nodes) if (sel.has(n.id)) apiEdit({ op: "move", id: n.id, x: n.x, y: n.y });
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0; draw();                         // one full repaint (also refreshes the minimap node rects)
+  }
   drag = null;
 });
 
 // ---------- drag & drop from library ----------
-canvas.addEventListener("dragover", (e) => e.preventDefault());
-canvas.addEventListener("drop", (e) => {
+// Bind the drop target to the HTML stage (the scroll container), NOT the SVG canvas:
+// HTML5 drop onto an SVG element is unreliable across browsers, which left library
+// drags doing nothing (#1). The stage is a plain div and receives drops reliably;
+// toLocal() maps the pointer into canvas coordinates regardless of the target.
+const dropZone = $("stage") || canvas.parentElement || canvas;
+dropZone.addEventListener("dragover", (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy"; });
+dropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   const type = e.dataTransfer.getData("text/type");
   if (type && typeDef(type)) { const loc = toLocal(e); addNode(type, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); return; }
@@ -604,22 +863,65 @@ canvas.addEventListener("drop", (e) => {
   }
 });
 
-// ---------- context menu (add object) ----------
+// ---------- context menu (edit actions + add object / library) ----------
+// Two layers: clipboard actions (Cut/Copy/Paste/Duplicate) and the object + user
+// library pickers as fly-out submenus (#9a). Actions act on the whole selection.
+function mkMenuItem(label, enabled, onClick) {
+  const mi = document.createElement("div");
+  mi.className = "mi" + (enabled ? "" : " disabled");
+  mi.textContent = label;
+  if (enabled && onClick) mi.addEventListener("click", (ev) => { ev.stopPropagation(); onClick(); });
+  return mi;
+}
+function mkSubmenu(label) {
+  const mi = document.createElement("div"); mi.className = "mi has-sub"; mi.textContent = label;
+  const sub = document.createElement("div"); sub.className = "submenu"; mi.appendChild(sub);
+  // click the row to expand/collapse its items inline (the menu scrolls if long)
+  mi.addEventListener("click", (ev) => {
+    if (ev.target !== mi) return;              // a click on a child item handles itself
+    ev.stopPropagation(); mi.classList.toggle("open");
+  });
+  return { mi, sub };
+}
+// Paste the clipboard anchored at a drop point, preserving the cluster's layout.
+function pasteAt(loc) {
+  if (!clipboard || !clipboard.nodes.length) return;
+  const minX = Math.min(...clipboard.nodes.map(n => n.x)), minY = Math.min(...clipboard.nodes.map(n => n.y));
+  stampCluster(clipboard.nodes, clipboard.links, (n) => ({ x: loc.x + (n.x - minX), y: loc.y + (n.y - minY) }));
+}
 canvas.addEventListener("contextmenu", (e) => {
   if (e.target.closest(".link")) return;   // link has its own handler
   e.preventDefault();
   const loc = toLocal(e);
+  // right-clicking a node that isn't selected selects it, so the actions target it
+  const overNode = e.target.closest(".node");
+  if (overNode) { const id = +overNode.dataset.id; if (!sel.has(id)) selectOnly(id); }
+  const hasSel = sel.size > 0, hasClip = !!(clipboard && clipboard.nodes.length);
+
   ctxmenu.innerHTML = "";
+  ctxmenu.appendChild(mkMenuItem("Cut", hasSel, () => { cutSel(); hideMenu(); }));
+  ctxmenu.appendChild(mkMenuItem("Copy", hasSel, () => { copySel(); hideMenu(); }));
+  ctxmenu.appendChild(mkMenuItem("Paste", hasClip, () => { pasteAt(loc); hideMenu(); }));
+  ctxmenu.appendChild(mkMenuItem("Duplicate", hasSel, () => { duplicateSel(); hideMenu(); }));
+  const sep = document.createElement("div"); sep.className = "msep"; ctxmenu.appendChild(sep);
+
+  // Objects ▸ (grouped type palette)
+  const objs = mkSubmenu("Objects");
   for (const g in LIB_GROUPS) {
     const types = META.types.filter(t => groupOf(t) === g);
     if (!types.length) continue;
-    const h = document.createElement("div"); h.className = "mh"; h.textContent = LIB_GROUPS[g]; ctxmenu.appendChild(h);
-    types.forEach(t => {
-      const mi = document.createElement("div"); mi.className = "mi"; mi.textContent = t.name;
-      mi.addEventListener("click", () => { addNode(t.name, loc.x, loc.y); hideMenu(); });
-      ctxmenu.appendChild(mi);
-    });
+    const h = document.createElement("div"); h.className = "mh"; h.textContent = LIB_GROUPS[g]; objs.sub.appendChild(h);
+    types.forEach(t => objs.sub.appendChild(mkMenuItem(t.name, true, () => { addNode(t.name, loc.x, loc.y); hideMenu(); })));
   }
+  ctxmenu.appendChild(objs.mi);
+
+  // My Library ▸ (reusable groups)
+  const libs = mkSubmenu("My Library");
+  const groups = loadUserLib().groups;
+  if (!groups.length) libs.sub.appendChild(mkMenuItem("(empty — select objects, Ctrl+G)", false, null));
+  else groups.forEach((grp) => libs.sub.appendChild(mkMenuItem(grp.name, true, () => { instantiateGroup(grp, loc.x, loc.y); hideMenu(); })));
+  ctxmenu.appendChild(libs.mi);
+
   const stg = $("stage"), wrap = stg.getBoundingClientRect();
   ctxmenu.style.left = (e.clientX - wrap.left + stg.scrollLeft) + "px";
   ctxmenu.style.top = (e.clientY - wrap.top + stg.scrollTop) + "px";
@@ -633,12 +935,16 @@ document.addEventListener("keydown", (e) => {
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
   if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
-    if (selLink) { links = links.filter(x => x !== selLink); selLink = null; setDirty(true); redraw(); }
+    if (selLink) commitDelLink(selLink);
     else deleteSelected();
   }
-  else if ((e.ctrlKey || e.metaKey) && e.key === "c") { copySel(); }
-  else if ((e.ctrlKey || e.metaKey) && e.key === "v") { pasteClip(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") { e.preventDefault(); copySel(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") { e.preventDefault(); cutSel(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") { e.preventDefault(); pasteClip(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") { e.preventDefault(); duplicateSel(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") { e.preventDefault(); saveSelectionAsGroup(); }
+  else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); doUndo(); }
+  else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) { e.preventDefault(); doRedo(); }
 });
 function copySel() {
   if (!sel.size) return;
@@ -646,6 +952,15 @@ function copySel() {
   const ls = links.filter(l => sel.has(l.src) && sel.has(l.dst));
   clipboard = JSON.parse(JSON.stringify({ nodes: ns, links: ls }));
   setStatus(ns.length + " copied", "");
+}
+// Cut = copy the selection then delete it (Ctrl+X / menu). Works on a group.
+function cutSel() { if (!sel.size) return; copySel(); deleteSelected(); }
+// Duplicate = copy + paste in one action (Ctrl+D / menu), offset slightly. Works on a group.
+function duplicateSel() {
+  if (!sel.size) return;
+  const ns = nodes.filter(n => sel.has(n.id));
+  const ls = links.filter(l => sel.has(l.src) && sel.has(l.dst));
+  stampCluster(ns, ls, (n) => ({ x: n.x + 24, y: n.y + 24 }));
 }
 // Clone a cluster (nodes + the links whose both ends are in the cluster) onto the
 // sheet with fresh ids, unique names and remapped links. `place(srcNode)` returns
@@ -658,16 +973,33 @@ function stampCluster(srcNodes, srcLinks, place) {
   if (links.length + srcLinks.length > maxLinks()) {
     setStatus("would exceed the link limit (" + maxLinks() + ")", "err", 4000); return false;
   }
+  pushUndo();
   const idMap = {}; sel = new Set();
+  const newNodes = [], newLinks = [];
   for (const c of srcNodes) {
     const pos = place(c);
+    const vals = JSON.parse(JSON.stringify(c.vals));
+    // A clone must not inherit the source's hardware/BACnet identity, or the device
+    // rejects it as a duplicate pin / instance. Reset those to -1 (= unassigned /
+    // disabled); the user picks a free pin or instance after pasting (#12).
+    for (const k of ["pin", "inst", "aiInst", "biInst", "boInst", "aoInst"]) if (k in vals) vals[k] = -1;
     const n = { id: nextId++, type: c.type, name: uniqueName(c.name), order: nodes.length,
-                x: Math.round(pos.x), y: Math.round(pos.y), vals: JSON.parse(JSON.stringify(c.vals)) };
-    idMap[c.id] = n.id; nodes.push(n); sel.add(n.id);
+                x: Math.round(pos.x), y: Math.round(pos.y), vals };
+    idMap[c.id] = n.id; nodes.push(n); newNodes.push(n); sel.add(n.id);
   }
   for (const l of srcLinks)
-    if (idMap[l.src] && idMap[l.dst]) links.push({ src: idMap[l.src], srcSlot: l.srcSlot, dst: idMap[l.dst], dstSlot: l.dstSlot });
-  setDirty(true); renderProps(); redraw();
+    if (idMap[l.src] && idMap[l.dst]) {
+      const nl = { src: idMap[l.src], srcSlot: l.srcSlot, dst: idMap[l.dst], dstSlot: l.dstSlot };
+      links.push(nl); newLinks.push(nl);
+    }
+  renderProps(); redraw();
+  // Commit the cluster to the device one object then one link at a time (objects
+  // first so the links resolve); on any rejection, re-sync from the device.
+  (async () => {
+    for (const n of newNodes) { const r = await apiEdit({ op: "addObj", obj: objForDevice(n) }); if (!r.ok) { setStatus("paste failed: " + r.error, "err", 5000); return resyncFromDevice(); } }
+    for (const l of newLinks) { const r = await apiEdit({ op: "addLink", link: l }); if (!r.ok) { setStatus("paste link failed: " + r.error, "err", 5000); return resyncFromDevice(); } }
+    setStatus(newNodes.length + " pasted ✓", "ok", 1500);
+  })();
   return true;
 }
 function pasteClip() {
@@ -683,27 +1015,83 @@ function serialize() {
     links: links.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
   };
 }
-$("btnProgram").addEventListener("click", async () => {
-  setStatus("programming…", "");
-  try {
-    const r = await fetch("/api/program", { method: "POST", headers: { "Content-Type": "application/json" },
-                                             body: JSON.stringify(serialize()) });
-    const j = await r.json().catch(() => ({}));
-    if (r.ok && j.ok) {
-      setStatus("programmed ✓", "ok", 5000); setDirty(false);
-      programmed = new Set(nodes.map(n => n.id));   // these objects are now in the engine
-    }
-    else setStatus("rejected: " + (j.error || r.status), "err");
-  } catch (e) { setStatus("error: " + e.message, "err"); }
-});
-$("btnClear").addEventListener("click", () => {
-  if (!nodes.length || confirm("Clear the wiresheet? (the device keeps running until you Program)")) {
-    nodes = []; links = []; sel.clear(); nextId = 1; programmed = new Set(); setDirty(true); renderProps(); redraw(); setStatus("cleared", "");
+// Bulk-apply the whole sheet at once (used by Clear and Restore). Individual edits
+// go live via /api/edit; this atomic path is only for wholesale replacement.
+async function applyWholeProgram() {
+  const r = await fetch("/api/program", { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify(serialize()) });
+  const j = await r.json().catch(() => ({}));
+  return (r.ok && j.ok) ? { ok: true } : { ok: false, error: j.error || r.status };
+}
+
+// ---------- undo / redo (wiresheet; depth 2. The dashboard keeps its own buffer.) ----------
+// A snapshot is the whole serialized sheet; undo/redo restore one with a single atomic
+// bulk apply (the same path Restore uses). pushUndo() runs BEFORE each structural change
+// (add/delete an object or link, paste, clear), so Ctrl+Z reverses the last two of them.
+const WS_UNDO_MAX = 2;
+let wsUndo = [], wsRedo = [];
+const wsSnap = () => JSON.stringify(serialize());
+function pushUndo() { wsUndo.push(wsSnap()); if (wsUndo.length > WS_UNDO_MAX) wsUndo.shift(); wsRedo = []; refreshUndoBtns(); }
+// Restore a snapshot by applying only the DIFF via the lightweight /api/edit path.
+// A full POST /api/program makes the device build a ~40 KB program_t (calloc), which
+// OOMs on a heap-tight unit at steady state. The snapshots we take only ever add or
+// remove whole objects and links (never edit an existing object's slots), so a diff
+// of adds + removes restores them exactly while staying cheap.
+async function wsRestore(json, label) {
+  let t; try { t = JSON.parse(json); } catch (e) { return; }
+  const curO = new Map(nodes.map(n => [n.id, n]));
+  const tgtO = new Map((t.objects || []).map(o => [o.id, o]));
+  const lk = l => l.src + ">" + l.srcSlot + ">" + l.dst + ">" + l.dstSlot;
+  const curL = new Map(links.map(l => [lk(l), l]));
+  const tgtL = new Map((t.links || []).map(l => [lk(l), l]));
+  const ops = [];
+  for (const [k, l] of curL) if (!tgtL.has(k)) ops.push({ op: "delLink", link: { dst: l.dst, dstSlot: l.dstSlot } });
+  for (const [id] of curO) if (!tgtO.has(id)) ops.push({ op: "delObj", id });
+  for (const [id, o] of tgtO) if (!curO.has(id)) ops.push({ op: "addObj", obj: { id: o.id, type: o.type, name: o.name, order: o.order, x: o.x, y: o.y, slots: o.slots } });
+  for (const [k, l] of tgtL) if (!curL.has(k)) ops.push({ op: "addLink", link: { src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot } });
+  if ((Number(t.scan_ms) || 50) !== (Number($("scanMs").value) || 50)) ops.push({ op: "scan", ms: Number(t.scan_ms) || 50 });
+  loadProgram(t);                                  // optimistic local model = the snapshot
+  for (const op of ops) {
+    const r = await apiEdit(op);
+    if (!r.ok) { setStatus(label + " failed: " + r.error, "err", 5000); await resyncFromDevice(); refreshUndoBtns(); return; }
+  }
+  setStatus(label + " ✓", "ok", 1200);
+  refreshUndoBtns();
+}
+async function wsDoUndo() {
+  if (!wsUndo.length) { setStatus("nothing to undo", "", 1200); return; }
+  wsRedo.push(wsSnap()); if (wsRedo.length > WS_UNDO_MAX) wsRedo.shift();
+  await wsRestore(wsUndo.pop(), "undo");
+}
+async function wsDoRedo() {
+  if (!wsRedo.length) { setStatus("nothing to redo", "", 1200); return; }
+  wsUndo.push(wsSnap()); if (wsUndo.length > WS_UNDO_MAX) wsUndo.shift();
+  await wsRestore(wsRedo.pop(), "redo");
+}
+// Toolbar/keyboard undo-redo routes to whichever view is active; each has its own buffer.
+function doUndo() { if (currentView === "dashboard" && window.DASH && window.DASH.undo) window.DASH.undo(); else wsDoUndo(); }
+function doRedo() { if (currentView === "dashboard" && window.DASH && window.DASH.redo) window.DASH.redo(); else wsDoRedo(); }
+function refreshUndoBtns() {
+  const u = $("btnUndo"), r = $("btnRedo"); if (!u || !r) return;
+  let cu = wsUndo.length > 0, cr = wsRedo.length > 0;
+  if (currentView === "dashboard" && window.DASH && window.DASH.undoState) { const s = window.DASH.undoState(); cu = s.canUndo; cr = s.canRedo; }
+  u.disabled = !cu; r.disabled = !cr;
+}
+if ($("btnUndo")) $("btnUndo").addEventListener("click", doUndo);
+if ($("btnRedo")) $("btnRedo").addEventListener("click", doRedo);
+
+$("btnClear").addEventListener("click", async () => {
+  if (!nodes.length || confirm("Clear the wiresheet? This stops and removes all logic on the device.")) {
+    if (nodes.length) pushUndo();
+    nodes = []; links = []; sel.clear(); nextId = 1; renderProps(); redraw();
+    const r = await applyWholeProgram();
+    setStatus(r.ok ? "cleared ✓" : ("clear failed: " + r.error), r.ok ? "ok" : "err", r.ok ? 2000 : 5000);
   }
 });
-$("scanMs").addEventListener("change", () => {
+$("scanMs").addEventListener("change", async () => {
   let v = Number($("scanMs").value); if (v < 10) v = 10; if (v > 60000) v = 60000; $("scanMs").value = v;
-  setDirty(true);
+  const r = await apiEdit({ op: "scan", ms: v });
+  setStatus(r.ok ? ("scan " + v + " ms ✓") : ("scan rejected: " + r.error), r.ok ? "ok" : "err", r.ok ? 1500 : 5000);
 });
 
 // ---------- backup / restore ----------
@@ -734,11 +1122,16 @@ function restoreFrom(text) {
   let msg = "Restore this logic (saved from " + src + srcVer + ") onto this " +
     META.chip + " v" + (META.version || "?") + "?";
   if (issues.length) msg += "\n\nNot supported here:\n- " + issues.slice(0, 12).join("\n- ") +
-    (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (fix before Program)?";
+    (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (unsupported objects are dropped)?";
   if (!confirm(msg)) return;
-  loadProgram(p, true);
+  loadProgram(p);                       // load into the sheet, then apply it to the device atomically
+  (async () => {
+    const r = await applyWholeProgram();
+    setStatus(r.ok ? (issues.length ? ("restored, " + issues.length + " issue(s)") : "restored ✓") : ("restore failed: " + r.error),
+              (r.ok && !issues.length) ? "ok" : "err", 5000);
+    if (!r.ok) resyncFromDevice();
+  })();
   if (p.dashboard) ensureDashboard().then(() => { if (window.DASH && window.DASH.load) window.DASH.load(p.dashboard); });
-  setStatus(issues.length ? ("restored, " + issues.length + " issue(s)") : "restored ✓", issues.length ? "err" : "ok", 5000);
 }
 $("btnBackup").addEventListener("click", doBackup);
 $("btnRestore").addEventListener("click", () => $("restoreFile").click());
@@ -911,7 +1304,7 @@ function renderUserLib() {
     const nm = document.createElement("span"); nm.className = "glabel"; nm.textContent = g.name;
     const x = document.createElement("span"); x.className = "gdel"; x.textContent = "✕"; x.title = "Delete this group";
     d.appendChild(nm); d.appendChild(x);
-    d.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/group", String(idx)));
+    d.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/group", String(idx)); e.dataTransfer.effectAllowed = "copy"; });
     d.addEventListener("dblclick", (e) => { if (e.target === x) return; renameGroup(idx); });
     x.addEventListener("click", (e) => { e.stopPropagation(); deleteGroup(idx); });
     body.appendChild(d);
@@ -920,7 +1313,7 @@ function renderUserLib() {
 }
 
 // ---------- load ----------
-function loadProgram(p, markDirty) {
+function loadProgram(p) {
   nodes = []; links = [];
   $("scanMs").value = p.scan_ms || 50;
   for (const o of (p.objects || [])) {
@@ -935,10 +1328,7 @@ function loadProgram(p, markDirty) {
   }
   for (const l of (p.links || [])) links.push({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot });
   nextId = nodes.reduce((m, n) => Math.max(m, n.id), 0) + 1;
-  // Loaded from the device (markDirty falsy) => these objects are live in the
-  // engine. A restore (markDirty true) is not applied until the user Programs.
-  programmed = markDirty ? new Set() : new Set(nodes.map(n => n.id));
-  sel.clear(); setDirty(!!markDirty); renderProps(); redraw();
+  sel.clear(); renderProps(); redraw();
 }
 
 // ---------- view switch (wiresheet <-> dashboard) ----------
@@ -973,11 +1363,13 @@ function setView(v) {
   if (v === "dashboard") ensureDashboard().then((ok) => {
     if (ok && window.DASH) window.DASH.activate();
     else { const e = $("dashEmpty"); if (e) { e.classList.remove("hidden"); e.textContent = "Couldn't load the dashboard — check the connection and open it again."; } }
+    refreshUndoBtns();                    // reflect the dashboard's own undo buffer
   });
   // redraw the canvas and refresh the property panel so any slot a dashboard
   // widget changed while we were away shows its current value on return.
   if (v === "wiresheet") { redraw(); renderProps(); }
   applyMinimap();                         // hide on dashboard, restore on wiresheet
+  refreshUndoBtns();                      // enable/disable undo-redo for the active view
 }
 function initViewSwitch() {
   document.querySelectorAll("#viewSwitch .seg").forEach(b =>
@@ -985,6 +1377,80 @@ function initViewSwitch() {
   let last = "wiresheet";
   try { last = localStorage.getItem("eng_view") || "wiresheet"; } catch (e) {}
   setView(last);
+}
+
+// ---------- peer units (v1.6.0 network data sharing) ----------
+// Read/write a slot on ANOTHER ESP_Engine unit over HTTP. Used by both the
+// wiresheet (RemoteInput/RemoteOutput panels) and the dashboard. The manual-IP
+// list lives on THIS device (NVS, /api/peers) so it's entered once and shared by
+// both views. Peer meta/program are cached briefly so clicking through the
+// pickers doesn't hammer the peer.
+const peerCache = new Map();   // ip -> { meta, metaAt, prog, progAt }
+function pcell(ip) { let c = peerCache.get(ip); if (!c) { c = {}; peerCache.set(ip, c); } return c; }
+
+async function peerListPeers() {
+  try { const r = await fetch("/api/peers"); if (r.ok) return await r.json(); } catch (e) {}
+  return [];
+}
+async function peerAdd(ip, name) {
+  try { const r = await fetch("/api/peers", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op: "add", ip, name: name || "" }) });
+    return r.ok && (await r.json()).ok; } catch (e) { return false; }
+}
+async function peerDel(ip) {
+  try { const r = await fetch("/api/peers", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op: "del", ip }) });
+    return r.ok && (await r.json()).ok; } catch (e) { return false; }
+}
+async function peerMeta(ip) {
+  const c = pcell(ip), now = Date.now();
+  if (c.meta && now - c.metaAt < 15000) return c.meta;
+  try { const r = await fetch("http://" + ip + "/api/meta"); if (r.ok) { c.meta = await r.json(); c.metaAt = now; } } catch (e) {}
+  return c.meta || null;
+}
+async function peerProgram(ip) {
+  const c = pcell(ip), now = Date.now();
+  if (c.prog && now - c.progAt < 8000) return c.prog;
+  try { const r = await fetch("http://" + ip + "/api/program"); if (r.ok) { c.prog = await r.json(); c.progAt = now; } } catch (e) {}
+  return c.prog || null;
+}
+async function peerSlotval(ip, id, idx, slot) {
+  let u = "http://" + ip + "/api/slotval?id=" + encodeURIComponent(id);
+  if (idx != null && idx >= 0) u += "&idx=" + idx;
+  else if (slot)              u += "&slot=" + encodeURIComponent(slot);
+  try { const r = await fetch(u); if (r.ok) return await r.json(); } catch (e) {}
+  return null;
+}
+// WRITE a peer slot by RELAYING through THIS device (same-origin): the browser
+// makes no cross-origin request and the peer only ever talks to this unit (Phase 2).
+async function peerWrite(ip, id, idx, value) {
+  try {
+    const r = await fetch("/api/peerwrite", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ip, id, idx, value }) });
+    return r.ok && (await r.json()).ok;
+  } catch (e) { return false; }
+}
+// Tell THIS device which peer slots the dashboard needs; it subscribes to those
+// peers (one WS each) and mirrors their live values onto its own /ws, so the
+// dashboard reads them same-origin instead of polling peers. list = [{ip,id,idx}].
+async function setPeerSubs(list) {
+  try {
+    const r = await fetch("/api/peersubs", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subs: list || [] }) });
+    return r.ok;
+  } catch (e) { return false; }
+}
+// Slots a peer object offers for a mode ("read" | "write"); write lists only the
+// settable (config/in) slots. Returns [{idx,name,dir,type}] (idx = slot position).
+function peerSlotsFor(meta, typeName, mode, valType) {
+  if (!meta) return [];
+  const td = (meta.types || []).find(t => t.name === typeName);
+  if (!td) return [];
+  return td.slots.map((s, i) => ({ idx: i, name: s.name, dir: s.dir, type: s.type }))
+    .filter(s => mode === "write" ? (s.dir === "config" || s.dir === "in") : true)
+    .filter(s => !valType || s.type === valType);   // binary variants -> bool, analog -> float
 }
 
 // ---------- bridge consumed by the dashboard (dashboard.js) ----------
@@ -997,13 +1463,24 @@ window.ENG = {
                            return td ? td.slots.find(x => x.name === s) : null; },
   nodes:       () => nodes.map(n => ({ id: n.id, name: n.name, type: n.type })),
   nodeById:    (id) => nodeById(id),
-  isProgrammed:(id) => programmed.has(id),
+  isProgrammed:() => true,   // every wiresheet object is applied live now
   slotWrite:   (id, slot, value) => { syncVal(id, slot, value); liveSet(id, slot, value); },
   onLive:      (cb) => liveSubs.add(cb),
   offLive:     (cb) => liveSubs.delete(cb),
   onReady:     (cb) => { if (META) { try { cb(); } catch (e) {} } else readySubs.add(cb); },
   setView:     (v) => setView(v),
   getView:     () => currentView,
+  // peer helpers (shared with the dashboard's remote-bind UI)
+  listPeers:   () => peerListPeers(),
+  addPeer:     (ip, name) => peerAdd(ip, name),
+  delPeer:     (ip) => peerDel(ip),
+  peerMeta:    (ip) => peerMeta(ip),
+  peerProgram: (ip) => peerProgram(ip),
+  peerSlotval: (ip, id, idx, slot) => peerSlotval(ip, id, idx, slot),
+  peerWrite:   (ip, id, idx, v) => peerWrite(ip, id, idx, v),
+  setPeerSubs: (list) => setPeerSubs(list),
+  peerSlotsFor:(meta, typeName, mode, valType) => peerSlotsFor(meta, typeName, mode, valType),
+  refreshUndo: () => refreshUndoBtns(),   // dashboard tells us to re-evaluate the undo-redo buttons
 };
 
 async function fetchJSON(url, tries) {
@@ -1026,15 +1503,25 @@ async function finishInit() {
   initViewSwitch();
   setTimeout(ensureDashboard, 1500);      // warm dashboard.js once the load burst is over
 }
+// Meta drives the whole UI. The device can briefly answer /api/meta with an empty
+// {} (a large response built under heap pressure), which is HTTP-200 valid JSON but
+// has no types -- accepting it blanks the library. So require a non-empty types[]
+// and keep retrying until a complete meta arrives.
+async function fetchMeta(tries) {
+  for (let i = 0; i < tries; i++) {
+    const m = await fetchJSON("/api/meta", 1);
+    if (m && Array.isArray(m.types) && m.types.length) return m;
+    await new Promise(r => setTimeout(r, 600));
+  }
+  return null;
+}
 async function init() {
-  // Meta drives the whole UI; a transient failure (e.g. a fetch that races a
-  // Program apply) must not leave a blank page -- retry, then keep healing.
-  META = await fetchJSON("/api/meta", 6);
+  META = await fetchMeta(6);
   if (META) { finishInit(); return; }
   setStatus("cannot reach device API — retrying…", "err");
   const t = setInterval(async () => {
-    META = await fetchJSON("/api/meta", 1);
-    if (META) { clearInterval(t); setStatus("", ""); finishInit(); }
+    const m = await fetchMeta(1);
+    if (m) { META = m; clearInterval(t); setStatus("", ""); finishInit(); }
   }, 2000);
 }
 
