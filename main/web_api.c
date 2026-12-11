@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_system.h"        // esp_get_free_heap_size() for the meta-cache build log
+#include "esp_timer.h"         // esp_timer_get_time() for the write rate-limit
 #include "lwip/sockets.h"      // close() for the WS socket-close hook
 #include "cJSON.h"
 
@@ -18,6 +19,7 @@
 #include "dash_store.h"
 #include "net_remote.h"  // peer discovery + manual-IP store (network data sharing)
 #include "app_cores.h"   // CORE_NET task affinity (no-op on single-core)
+#include "auth_store.h"  // shared bearer / cluster token (v1.7)
 
 static const char *TAG = "web_api";
 #define MAX_BODY 65536   // a full 128-obj / 300-link program JSON is ~45 KB
@@ -62,6 +64,53 @@ static bool csrf_blocked(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"cross-site request blocked\"}");
     return true;
+}
+
+// --- v1.7 auth -------------------------------------------------------------
+// Bearer-token gate for state-changing endpoints. OPEN until a token is
+// provisioned (auth_enabled() == false); once set, a write must carry
+// "Authorization: Bearer <token>" (the shared cluster key). Peer units send the
+// same header on device-to-device writes. Returns true (and sends 401) if blocked.
+static bool auth_blocked(httpd_req_t *req) {
+    if (!auth_enabled()) return false;
+    char hdr[AUTH_TOKEN_MAXLEN + 16];
+    const char *tok = NULL;
+    if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof hdr) == ESP_OK &&
+        strncasecmp(hdr, "Bearer ", 7) == 0)
+        tok = hdr + 7;
+    if (auth_match(tok)) return false;
+    httpd_resp_set_status(req, "401 Unauthorized");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"auth required\"}");
+    return true;
+}
+
+// --- v1.7 write rate-limit -------------------------------------------------
+// Global token bucket across all write endpoints. Generous enough that normal UI
+// bursts never hit it, but a tight abuse loop (flash wear / httpd-task DoS) is
+// capped. Returns true (and sends 429) when over budget.
+#define RL_BURST  120.0f
+#define RL_RATE    60.0f   // tokens refilled per second
+static portMUX_TYPE s_rl_mux = portMUX_INITIALIZER_UNLOCKED;
+static float   s_rl_tokens  = RL_BURST;
+static int64_t s_rl_last_us = 0;
+static bool rate_limited(httpd_req_t *req) {
+    int64_t now = esp_timer_get_time();
+    bool limited = false;
+    portENTER_CRITICAL(&s_rl_mux);
+    if (s_rl_last_us == 0) s_rl_last_us = now;
+    s_rl_tokens += ((float)(now - s_rl_last_us) / 1e6f) * RL_RATE;
+    s_rl_last_us = now;
+    if (s_rl_tokens > RL_BURST) s_rl_tokens = RL_BURST;
+    if (s_rl_tokens >= 1.0f) s_rl_tokens -= 1.0f;
+    else limited = true;
+    portEXIT_CRITICAL(&s_rl_mux);
+    if (limited) {
+        httpd_resp_set_status(req, "429 Too Many Requests");
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"rate limited\"}");
+    }
+    return limited;
 }
 
 // GET /api/meta -> object-type catalog + valid pin lists.
@@ -132,6 +181,8 @@ static esp_err_t program_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     sec_headers(req);
     if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
 
     int total = req->content_len;
     if (total <= 0 || total > MAX_BODY) {
@@ -207,6 +258,8 @@ static esp_err_t dashboard_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     sec_headers(req);
     if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > MAX_BODY) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -237,6 +290,8 @@ static esp_err_t slot_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     sec_headers(req);
     if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 512) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -287,6 +342,8 @@ static esp_err_t edit_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     sec_headers(req);
     if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 2048) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -537,6 +594,8 @@ static esp_err_t peers_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     sec_headers(req);
     if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 256) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -583,6 +642,8 @@ static esp_err_t peersubs_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     sec_headers(req);
     if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total < 0 || total > 8192) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -608,6 +669,8 @@ static esp_err_t peerwrite_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     sec_headers(req);
     if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 256) {
         httpd_resp_set_status(req, "400 Bad Request");

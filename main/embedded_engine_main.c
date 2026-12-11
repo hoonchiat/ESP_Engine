@@ -18,6 +18,7 @@
 #include "console_cmds.h"
 #include "engine.h"
 #include "bacnet_bridge.h"
+#include "auth_store.h"
 
 static const char *TAG = "engine";
 
@@ -51,6 +52,7 @@ static void start_console(void)
 void app_main(void)
 {
     init_nvs();
+    auth_store_init();   // load the shared bearer token (writes are open until one is set)
     wifi_manager_init();
     ESP_ERROR_CHECK(web_server_start());
     bacnet_bridge_init();   // BACnet object store + manager task (server off until enabled)

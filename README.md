@@ -18,6 +18,8 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
 - **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
 - **[Security](docs/SECURITY.md)** — trust model, hardening, and deployment guidance.
+- **[Device Token Guide](docs/DEVICE_TOKEN_GUIDE.md)** — plain-language, step-by-step
+  setup for locking a unit with a shared token.
 - **[Changelog](CHANGELOG.md)** — version history.
 
 ## How it works

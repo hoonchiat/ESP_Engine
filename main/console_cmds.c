@@ -16,6 +16,7 @@
 #include "wifi_manager.h"
 #include "engine.h"
 #include "bacnet_bridge.h"
+#include "auth_store.h"
 
 // ---- wifi_set <ssid> [password] -------------------------------------------
 static struct {
@@ -227,6 +228,47 @@ static int cmd_wifi_erase(int argc, char **argv)
     return 0;
 }
 
+// ---- host (non-interactive get/set hostname; used by the batch flasher) ----
+// `host`        -> prints "hostname: <name>" (one parseable line)
+// `host <name>` -> set the hostname (e.g. ESP32_XX), prints the result
+static int cmd_host(int argc, char **argv)
+{
+    if (argc >= 2) {
+        esp_err_t e = wifi_manager_set_hostname(argv[1]);
+        if (e == ESP_OK) printf("hostname: %s\n", argv[1]);
+        else             printf("host error: %s\n", esp_err_to_name(e));
+        return 0;
+    }
+    char host[WIFI_HOST_MAXLEN + 1];
+    wifi_manager_get_hostname(host, sizeof host);
+    printf("hostname: %s\n", host);
+    return 0;
+}
+
+// ---- auth (shared bearer / cluster token) ----------------------------------
+// `auth`              -> "auth: set" | "auth: none"
+// `auth set <token>`  -> store the token (required on writes once set)
+// `auth clear`        -> remove it (API open again)
+static int cmd_auth(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "set") == 0) {
+        if (argc < 3) { printf("usage: auth set <token>\n"); return 0; }
+        const char *why = auth_weak_reason(argv[2]);
+        if (why) { printf("auth: rejected - token %s\n", why); return 0; }
+        esp_err_t e = auth_set(argv[2]);
+        if (e == ESP_OK) printf("auth: token set\n");
+        else             printf("auth error: %s\n", esp_err_to_name(e));
+        return 0;
+    }
+    if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
+        auth_clear();
+        printf("auth: cleared\n");
+        return 0;
+    }
+    printf("auth: %s\n", auth_enabled() ? "set" : "none");
+    return 0;
+}
+
 // ---- engine test commands --------------------------------------------------
 static int cmd_prog_show(int argc, char **argv) {
     (void)argc; (void)argv;
@@ -346,6 +388,9 @@ void console_register_commands(void)
                     &cmd_wifi_scan);
     register_simple("wifi_erase", "Erase stored credentials from NVS",
                     &cmd_wifi_erase);
+
+    register_simple("host", "Get/set hostname: host [name]  (e.g. host ESP32_1A)", &cmd_host);
+    register_simple("auth", "Device token: auth | auth set <token> | auth clear", &cmd_auth);
 
     register_simple("prog_show", "Dump the current control program as JSON", &cmd_prog_show);
     register_simple("prog_clear", "Clear the control program (empty sheet)", &cmd_prog_clear);

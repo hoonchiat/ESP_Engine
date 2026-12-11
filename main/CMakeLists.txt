@@ -9,6 +9,7 @@ idf_component_register(
          "bacnet_bridge.c"
          "dash_store.c"
          "net_remote.c"
+         "auth_store.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "index.html" "app.js" "dashboard.js" "style.css"
     PRIV_REQUIRES

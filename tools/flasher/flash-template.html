@@ -24,6 +24,8 @@
   button.sec{background:#26324a;color:var(--fg)}
   select{font:inherit;background:#26324a;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer}
   select:disabled{opacity:.5;cursor:not-allowed}
+  input[type=text],input[type=password]{font:inherit;background:#26324a;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  input[type=checkbox]{width:16px;height:16px;accent-color:var(--acc)}
   label.lbl{color:var(--mut);font-size:13px;font-weight:600}
   .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
   .status{margin-top:12px;font-size:14px;min-height:20px}
@@ -44,7 +46,7 @@
   <h1>ESP_Engine Firmware Flasher</h1>
   <div class="sub">Flashes <b>ESP_Engine</b> — the control engine + wiresheet + BACnet/IP server — onto an <b>ESP32-C6</b>, <b>ESP32-WROOM</b> or <b>ESP32-S3</b>, over USB from your browser. It reads the connected chip and flashes the matching build. Firmware is embedded here — no downloads, works offline.</div>
 
-  <div class="note info" style="margin-top:14px">After flashing, set Wi-Fi on the serial console (<code>wifi_set &lt;ssid&gt; &lt;pass&gt;</code>), then open the device's IP to build logic in the wiresheet.</div>
+  <div class="note info" style="margin-top:14px">Fill in <b>Provisioning</b> (step 2) to auto-apply the same Wi-Fi and one shared access token to every board right after it flashes — each gets a unique hostname <code>ESP32_&lt;MAC&gt;</code>, and the whole fleet can then talk to each other. Leave it off to just flash.</div>
 
   <div id="unsupported" class="note warn hide"><b>Web Serial not available.</b> Open this file in <b>desktop Chrome or Edge</b>. Firefox, Safari, and mobile browsers can't talk to USB serial.</div>
 
@@ -58,7 +60,31 @@
   </div>
 
   <div class="card">
-    <div class="step">2 · Connect &amp; verify chip</div>
+    <div class="step">2 · Provisioning (optional)</div>
+    <div class="sub">Set these once; they're applied to every board you flash in this session. Same Wi-Fi + one shared token means the units can read and write each other. Each board gets a unique hostname <code>ESP32_&lt;MAC&gt;</code> from its own MAC.</div>
+    <label style="display:flex;gap:10px;align-items:center;margin-top:12px;cursor:pointer">
+      <input type="checkbox" id="provEn" checked> <span>Provision over the serial console after flashing</span>
+    </label>
+    <div id="provFields">
+      <div class="row" style="margin-top:12px">
+        <label class="lbl" for="provSsid" style="min-width:104px">Wi-Fi SSID</label>
+        <input id="provSsid" type="text" autocomplete="off" placeholder="network name" style="flex:1;min-width:180px">
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="lbl" for="provPass" style="min-width:104px">Wi-Fi password</label>
+        <input id="provPass" type="password" autocomplete="off" placeholder="(blank = open network)" style="flex:1;min-width:180px">
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="lbl" for="provTok" style="min-width:104px">Cluster token</label>
+        <input id="provTok" type="text" autocomplete="off" placeholder="shared token (min 8 chars)" style="flex:1;min-width:150px">
+        <button class="act sec" id="provGen" type="button">Generate</button>
+      </div>
+      <div class="note info">The token is required in each unit's web UI (the lock icon) for any change, and is shared so the units can write to each other. <b>Save it</b> — you'll paste it into the UI to make changes. If a board already has a custom hostname, you'll be asked whether to keep it or switch to the new one.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="step">3 · Connect &amp; verify chip</div>
     <div class="sub">Plug the board into USB, click connect, and pick its serial port. I'll read the chip and confirm it matches your choice.</div>
     <div class="row" style="margin-top:12px">
       <button class="act" id="connectBtn">Select port &amp; connect</button>
@@ -68,7 +94,7 @@
   </div>
 
   <div class="card">
-    <div class="step">3 · Erase &amp; flash</div>
+    <div class="step">4 · Erase &amp; flash</div>
     <div class="sub">Full-chip erase, then writes the selected firmware. <b>Don't unplug</b> until it says done.</div>
     <div class="row" style="margin-top:12px">
       <button class="act" id="flashBtn" disabled>Erase &amp; Flash</button>
@@ -97,7 +123,7 @@
   let ver = VERSIONS[0] || null;
   let chosen = Object.keys(buildsFor(ver))[0] || null;
   const cur = () => buildsFor(ver)[chosen] || null;
-  let transport = null, esploader = null, detected = null, busy = false;
+  let transport = null, esploader = null, detected = null, busy = false, port = null, mac = "";
 
   // ---------- firmware selector ----------
   const b64bytes = b64 => Math.floor(b64.length * 3 / 4);
@@ -161,7 +187,7 @@
     if(!esptool || !esptool.ESPLoader){ setConn('Flasher engine failed to load.', 'err'); return; }
     try{
       setConn('Requesting serial port…');
-      const port = await navigator.serial.requestPort();
+      port = await navigator.serial.requestPort();
       transport = new esptool.Transport(port, false);
       esploader = new esptool.ESPLoader({ transport, baudrate: 460800, romBaudrate: 115200, terminal });
       setConn('Connecting &amp; detecting chip… (the board will reset)');
@@ -169,6 +195,7 @@
       await esploader.main();
       detected = esploader.chip.CHIP_NAME;
       log('Detected chip: ' + detected);
+      try{ mac = await esploader.chip.readMac(esploader); log('MAC: ' + mac); }catch(e){ mac = ''; }
       autoPickForDetected(); renderFw();   // jump to the matching chip's build in the chosen version
       $('#connectBtn').classList.add('hide');
       $('#disconnectBtn').classList.remove('hide');
@@ -183,7 +210,8 @@
   $('#disconnectBtn').onclick = () => { if(!busy) cleanup(); };
   async function cleanup(){
     try{ if(transport) await transport.disconnect(); }catch(e){}
-    transport = null; esploader = null; detected = null;
+    try{ if(port && port.readable) await port.close(); }catch(e){}
+    transport = null; esploader = null; detected = null; port = null; mac = "";
     $('#connectBtn').classList.remove('hide');
     $('#disconnectBtn').classList.add('hide');
     $('#flashBtn').disabled = true;
@@ -196,6 +224,10 @@
     if(!esploader || busy || !f) return;
     if(detected && detected !== f.chip){
       if(!confirm(`The connected chip is ${detected}, but the selected firmware targets ${f.chip}.\n\nFlashing mismatched firmware can make the board unbootable.\n\nProceed anyway?`)) return;
+    }
+    if(provEnabled()){
+      const tw = tokenWeakReason($('#provTok').value.trim());
+      if(tw){ alert('Cluster token ' + tw + '.\n\nChoose a stronger token in step 2 (or click Generate), then flash.'); return; }
     }
     busy = true;
     $('#flashBtn').disabled = true; $('#connectBtn').disabled = true; $('#disconnectBtn').disabled = true;
@@ -219,16 +251,119 @@
       try{ await esploader.hardReset(); }catch(e){}
       setFlash(`Done — ${f.label} flashed. The board is rebooting. <span class="ok">&#10003;</span>`, 'ok');
       log('\n✓ Flash complete.');
+      if(provEnabled()){
+        setFlash('Flashed OK — provisioning over the serial console…');
+        try{
+          await transport.disconnect();          // hand the port to the text console
+          const r = await provision();
+          setFlash(`Done — ${f.label} flashed &amp; provisioned as <b>${r.target}</b>. Unplug this board and connect the next. <span class="ok">&#10003;</span>`, 'ok');
+          log('✓ Provisioned as ' + r.target);
+        }catch(e){
+          setFlash('Flashed OK, but provisioning failed: ' + (e && e.message ? e.message : e) + ' — set Wi-Fi/token on the serial console manually (host / wifi_set / auth set).', 'warnc');
+          log('✗ provisioning: ' + (e && e.stack ? e.stack : e));
+        }
+        await cleanup();   // the port is closed now; reset the UI for the next board
+      }
     }catch(e){
       setFlash('Flash failed: ' + (e && e.message ? e.message : e) + ' — unplug/replug and try again.', 'err');
       log('\n✗ ' + (e && e.stack ? e.stack : e));
     }finally{
       busy = false;
       $('#connectBtn').disabled = false; $('#disconnectBtn').disabled = false;
-      $('#flashBtn').disabled = false;
+      $('#flashBtn').disabled = !(esploader && detected);
       renderFw();
     }
   };
+
+  // ---------- batch provisioning over the serial console ----------
+  const PKEY_SSID = 'esp_prov_ssid', PKEY_TOK = 'esp_prov_tok';
+  const q = s => '"' + String(s).replace(/([\\"])/g, '\\$1') + '"';   // esp_console-safe quoting
+  const delay = ms => new Promise(r => setTimeout(r, ms));
+  const provEnabled = () => { const el = $('#provEn'); return !!(el && el.checked); };
+  function genToken(){
+    const a = new Uint8Array(18); crypto.getRandomValues(a);   // 18 bytes -> 24 base64url chars
+    return btoa(String.fromCharCode.apply(null, a)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+  // Mirror the firmware rule (main/auth_store.c auth_weak_reason): a non-empty cluster
+  // token must be 8..64 chars with >= 4 distinct characters. Returns a reason or ''.
+  function tokenWeakReason(t){
+    if(!t) return '';
+    if(t.length > 64) return 'is too long (max 64 characters)';
+    if(t.length < 8)  return 'is too short (minimum 8 characters)';
+    if(new Set(t.split('')).size < 4) return 'is too simple (needs at least 4 different characters)';
+    return '';
+  }
+  function hostFromMac(m){
+    const p = (m || '').split(':');
+    const suf = p.length >= 2 ? (p[p.length-2] + p[p.length-1]).toUpperCase() : '0000';
+    return 'ESP32_' + suf;
+  }
+  // Drive the device REPL on the already-granted port (after esptool releases it).
+  // A background pump accumulates all console text; the steps just send + wait +
+  // inspect the buffer (reopening readers per-read trips Web Serial's pending-read guard).
+  async function provision(){
+    const want = hostFromMac(mac);
+    log('\n— Provisioning over serial (115200) —');
+    await port.open({ baudRate: 115200 });
+    const reader = port.readable.getReader();
+    const writer = port.writable.getWriter();
+    const dec = new TextDecoder(), enc = new TextEncoder();
+    let buf = '', reading = true;
+    const pump = (async () => {
+      try{ while(reading){ const {value, done} = await reader.read(); if(done) break; if(value) buf += dec.decode(value); } }
+      catch(e){}
+    })();
+    const send = async line => { await writer.write(enc.encode(line + '\r')); };
+    try{
+      await delay(2200);                 // let it boot into the REPL
+      await send(''); await delay(300);
+      buf = '';                          // drop the boot banner before the host query
+      await send('host'); await delay(800);
+      const m = buf.match(/hostname:\s*([A-Za-z0-9_\-]+)/i);
+      const curHost = m ? m[1] : '';
+      let target = want;
+      const isDefault = !curHost || /^esp32$/i.test(curHost);
+      if(!isDefault){
+        const keep = confirm('This board already has hostname "' + curHost + '".\n\n' +
+                             'OK = keep "' + curHost + '".\nCancel = change to the new unique "' + want + '".');
+        if(keep) target = curHost;
+      }
+      const ssid = $('#provSsid').value.trim(), pass = $('#provPass').value, tok = $('#provTok').value.trim();
+      if(ssid){ await send('wifi_set ' + q(ssid) + ' ' + q(pass)); await delay(500); }
+      if(target && target !== curHost){ await send('host ' + q(target)); await delay(400); }
+      if(tok){ await send('auth set ' + q(tok)); await delay(400); }
+      await send('wifi_connect'); await delay(600);
+      log(buf.replace(/\r/g,''));        // dump the console transcript
+      return { target, curHost };
+    } finally {
+      reading = false;
+      try{ await reader.cancel(); }catch(e){}
+      try{ reader.releaseLock(); }catch(e){}
+      try{ writer.releaseLock(); }catch(e){}
+      try{ await pump; }catch(e){}
+      try{ await port.close(); }catch(e){}
+    }
+  }
+
+  // provisioning panel wiring (persist SSID + token across flashes; password stays in-memory)
+  (function initProv(){
+    const en = $('#provEn'), fields = $('#provFields'),
+          ssid = $('#provSsid'), tok = $('#provTok'), gen = $('#provGen');
+    if(!en) return;
+    try{ ssid.value = localStorage.getItem(PKEY_SSID) || ''; tok.value = localStorage.getItem(PKEY_TOK) || ''; }catch(e){}
+    const sync = () => { fields.style.opacity = en.checked ? '1' : '.45'; fields.style.pointerEvents = en.checked ? 'auto' : 'none'; };
+    en.onchange = sync; sync();
+    const markTok = () => {
+      const t = tok.value.trim(), w = tokenWeakReason(t);
+      tok.style.borderColor = (t && w) ? '#d9534f' : '';
+      tok.title = (t && w) ? ('Weak cluster token: it ' + w.replace(/^is /,'')) : '';
+    };
+    ssid.onchange = () => { try{ localStorage.setItem(PKEY_SSID, ssid.value.trim()); }catch(e){} };
+    tok.onchange  = () => { try{ localStorage.setItem(PKEY_TOK, tok.value.trim()); }catch(e){} };
+    tok.addEventListener('input', markTok);
+    gen.onclick   = () => { tok.value = genToken(); markTok(); try{ localStorage.setItem(PKEY_TOK, tok.value); }catch(e){} };
+    markTok();
+  })();
 
   renderVersions();
   renderFw();

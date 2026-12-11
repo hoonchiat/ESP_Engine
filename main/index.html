@@ -48,6 +48,9 @@
     <button id="btnRestore" class="iconbtn" title="Restore — load a .json file (checked against this ESP)" aria-label="Restore">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V9"/><path d="M7 14l5-5 5 5"/><path d="M4 3h16"/></svg>
     </button>
+    <button id="btnAuth" class="iconbtn" title="Device access token" aria-label="Access token" onclick="window.ENG&amp;&amp;ENG.login&amp;&amp;ENG.login()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.8"/></svg>
+    </button>
     <input id="restoreFile" type="file" accept=".json,application/json" hidden>
     <input id="libImportFile" type="file" accept=".json,application/json" hidden>
     <span id="status" class="status"></span>

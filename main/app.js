@@ -1,6 +1,129 @@
 // ESP_Engine wiresheet — dependency-free SVG editor.
 "use strict";
 
+// ---------- v1.7 auth: shared bearer token on same-origin writes ----------
+// Once a token is provisioned on the device (serial `auth set`, or the batch
+// flasher), state-changing requests need "Authorization: Bearer <token>". We attach
+// it to SAME-ORIGIN requests only — never to cross-origin peer reads, where a
+// non-safelisted header would force a CORS preflight the device can't answer.
+// Reads stay open, so the UI still loads without a token; a write that gets 401
+// opens the login box.
+let authToken = "";
+let authState = "open";                  // "open" | "needs" | "locked" — drives the lock icon
+try { authToken = localStorage.getItem("eng_token") || ""; } catch (e) {}
+function setAuthToken(t) {
+  authToken = (t || "").trim();
+  try { authToken ? localStorage.setItem("eng_token", authToken)
+                  : localStorage.removeItem("eng_token"); } catch (e) {}
+  verifyAuth();                          // re-check against the device and refresh the lock icon
+}
+const ORIG_FETCH = window.fetch.bind(window);   // unwrapped fetch (never auto-adds the token)
+(function wrapFetchForAuth() {
+  window.fetch = function (input, init) {
+    const url = (typeof input === "string") ? input : (input && input.url) || "";
+    const sameOrigin = url.charAt(0) === "/" || url.indexOf(location.origin + "/") === 0;
+    if (sameOrigin && authToken) {
+      init = init || {};
+      const h = new Headers(init.headers || (typeof input !== "string" && input.headers) || undefined);
+      if (!h.has("Authorization")) h.set("Authorization", "Bearer " + authToken);
+      init.headers = h;
+    }
+    return ORIG_FETCH(input, init).then((res) => {
+      if (res && res.status === 401 && sameOrigin) { authState = "needs"; updateAuthIcon(); promptForToken(); }
+      return res;
+    });
+  };
+})();
+function promptForToken() {
+  if (document.getElementById("authbox")) return;
+  const ov = document.createElement("div");
+  ov.id = "authbox";
+  ov.setAttribute("style",
+    "position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;" +
+    "justify-content:center;z-index:99999");
+  ov.innerHTML =
+    '<div style="background:#1e222b;color:#e8e8e8;padding:18px 20px;border-radius:10px;' +
+    'min-width:300px;font:14px system-ui,sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.5)">' +
+    '<div style="font-weight:600;margin-bottom:6px">Device access token</div>' +
+    '<div style="font-size:12px;opacity:.75;margin-bottom:12px">This unit requires its token ' +
+    'for changes. Reads stay visible without it.</div>' +
+    '<input id="authtok" type="password" autocomplete="off" placeholder="paste token" ' +
+    'style="width:100%;box-sizing:border-box;padding:7px 8px;border-radius:6px;border:1px solid #3a4150;' +
+    'background:#12151c;color:#e8e8e8;margin-bottom:12px">' +
+    '<div style="display:flex;justify-content:flex-end;gap:8px">' +
+    '<button id="authclear" style="padding:6px 10px">Clear</button>' +
+    '<button id="authcancel" style="padding:6px 10px">Cancel</button>' +
+    '<button id="authsave" style="padding:6px 12px;background:#3b82f6;color:#fff;border:none;' +
+    'border-radius:6px">Save</button></div></div>';
+  document.body.appendChild(ov);
+  const inp = ov.querySelector("#authtok");
+  inp.value = authToken || "";
+  inp.focus();
+  const close = () => ov.remove();
+  const save = () => { setAuthToken(inp.value); close(); };
+  ov.querySelector("#authsave").onclick = save;
+  ov.querySelector("#authcancel").onclick = close;
+  ov.querySelector("#authclear").onclick = () => { setAuthToken(""); inp.value = ""; };
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") save();
+    if (e.key === "Escape") close();
+  });
+  ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+}
+
+// ---- lock-icon state: reflect the DEVICE's auth posture, verified live --------
+// open   = device has no token (writes open)            -> open padlock (neutral)
+// needs  = device requires a token we don't hold/valid  -> open padlock (amber)
+// locked = device requires a token and ours is valid    -> closed padlock (green)
+// The token is never exposed, so we PROBE: an unauthenticated POST /api/slot with a
+// junk body is rejected by the auth gate with 401 BEFORE the body is parsed when a
+// token is set; when open it just 400s (bad body, no state change).
+function authIconSvg(open) {
+  // closed = symmetric shackle sitting on the body; open = shackle swung up and
+  // detached on the right (clearly "ajar") so the two states read very differently.
+  const shackle = open ? "M8 11V8a4 4 0 0 1 7.6-1.8" : "M8 11V7a4 4 0 0 1 8 0v4";
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+         'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+         '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="' + shackle + '"/></svg>';
+}
+function updateAuthIcon() {
+  const b = document.getElementById("btnAuth");
+  if (!b) return;
+  let open, color, title;
+  if (authState === "locked")     { open = false; color = "#34d399"; title = "Device token set — you’re authorized (click to change)"; }
+  else if (authState === "needs") { open = true;  color = "#f59e0b"; title = "Token required for changes — click to enter"; }
+  else                            { open = true;  color = "";        title = "No device token (open) — click to set one"; }
+  b.innerHTML = authIconSvg(open);
+  b.style.color = color;
+  b.title = title;
+}
+// Return the HTTP status of a junk write (0 on network error). Uses ORIG_FETCH so the
+// wrapper never auto-adds the token and never pops the login box for a probe.
+async function authProbe(withToken) {
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (withToken && authToken) headers["Authorization"] = "Bearer " + authToken;
+    const r = await ORIG_FETCH("/api/slot", { method: "POST", headers: headers, body: "{}" });
+    return r.status;
+  } catch (e) { return 0; }
+}
+let authVerifyBusy = false;
+async function verifyAuth() {
+  if (authVerifyBusy) return;
+  authVerifyBusy = true;
+  try {
+    const bare = await authProbe(false);
+    if (bare !== 401) authState = "open";                 // not enforcing (open) or unreachable
+    else if (!authToken) authState = "needs";             // enforced, but we hold no token
+    else authState = (await authProbe(true)) === 401 ? "needs" : "locked";
+  } finally {
+    authVerifyBusy = false;
+    updateAuthIcon();
+  }
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", verifyAuth, { once: true });
+else verifyAuth();
+
 const SVGNS = "http://www.w3.org/2000/svg";
 const NODE_W = 172, HEAD_H = 24, ROW_H = 20, PORT_R = 6, SNAP_R = 26;
 
@@ -1481,6 +1604,8 @@ window.ENG = {
   setPeerSubs: (list) => setPeerSubs(list),
   peerSlotsFor:(meta, typeName, mode, valType) => peerSlotsFor(meta, typeName, mode, valType),
   refreshUndo: () => refreshUndoBtns(),   // dashboard tells us to re-evaluate the undo-redo buttons
+  login:       () => promptForToken(),    // open the token box (toolbar lock button)
+  hasToken:    () => !!authToken,
 };
 
 async function fetchJSON(url, tries) {

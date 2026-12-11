@@ -12,7 +12,9 @@ points from any phone, tablet or PC.
 
 This guide covers installing, setting up, and operating the device. For the
 details of every function block, see the companion **[Object Guide](OBJECT_GUIDE.md)**.
-For the BACnet conformance statement, see **[PICS.md](PICS.md)**.
+For the BACnet conformance statement, see **[PICS.md](PICS.md)**. For a plain-language
+walkthrough of locking a unit with a password, see the
+**[Device Token Guide](DEVICE_TOKEN_GUIDE.md)**.
 
 ---
 

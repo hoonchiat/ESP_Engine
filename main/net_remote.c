@@ -35,6 +35,8 @@
 #include "nvs.h"
 #include "cJSON.h"
 
+#include "auth_store.h"   // shared cluster token presented on device-to-device writes
+
 static const char *TAG = "net_remote";
 
 #define MAX_RT     32     // RemoteInput read targets
@@ -113,6 +115,35 @@ static peer_t    s_peers[MAX_PEERS];             // owned by the CORE_NET task
 static int s_ti_remin = -1, s_ti_remout = -1;    // cached type indices
 static int s_ti_reminb = -1, s_ti_remoutb = -1;  // binary variants (same config layout)
 static volatile bool s_peers_dirty = false;      // apply asks the task to reconcile peers
+static uint32_t s_last_own_ip = 0;               // re-reconcile when our IP appears/changes (boot/DHCP)
+static uint32_t own_ip(void);                     // (defined below) current STA IPv4, 0 if none
+
+// SSRF containment (v1.7): only permit outbound peer connections to an IPv4 on the
+// device's OWN subnet. Reject loopback / multicast / reserved / link-local, and the
+// subnet network & broadcast addresses. Fails closed when we have no IP yet (nothing
+// is reachable then anyway); the net task re-reconciles once an address arrives.
+static bool ip_allowed(const uint8_t ip[4]) {
+    if (ip[0] == 0 || ip[0] == 127 || ip[0] >= 224) return false;   // 0/8, loopback, mcast/reserved
+    if (ip[0] == 169 && ip[1] == 254) return false;                 // link-local
+    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t info;
+    if (!nif || esp_netif_get_ip_info(nif, &info) != ESP_OK || info.ip.addr == 0) return false;
+    // Compare per-octet so byte order never matters: lwip stores .addr in network
+    // order (byte[0] = first octet on this little-endian target), and ip[] is the
+    // dotted quad in the same octet order.
+    uint8_t own[4], msk[4];
+    memcpy(own, &info.ip.addr, 4);
+    memcpy(msk, &info.netmask.addr, 4);
+    bool is_net = true, is_bcast = true;
+    for (int i = 0; i < 4; i++) {
+        if ((ip[i] & msk[i]) != (own[i] & msk[i])) return false;    // outside our subnet
+        uint8_t host = ip[i] & (uint8_t)~msk[i];
+        if (host != 0)               is_net   = false;
+        if (host != (uint8_t)~msk[i]) is_bcast = false;
+    }
+    if (is_net || is_bcast) return false;                           // subnet network / broadcast
+    return true;
+}
 
 // --------------------------------------------------------------------------
 // Manual-peer NVS store
@@ -310,6 +341,17 @@ static esp_http_client_handle_t peer_http(peer_t *p) {
     return p->http;
 }
 
+// Attach the shared cluster token (if provisioned) so a peer with auth enabled
+// accepts this device-to-device write. Reads (WS / slotval GET) are unauthenticated.
+static void add_bearer(esp_http_client_handle_t c) {
+    char tok[AUTH_TOKEN_MAXLEN + 1];
+    if (auth_get(tok, sizeof tok) > 0) {
+        char hdr[AUTH_TOKEN_MAXLEN + 8];
+        snprintf(hdr, sizeof hdr, "Bearer %s", tok);
+        esp_http_client_set_header(c, "Authorization", hdr);
+    }
+}
+
 // POST http://ip/api/slot {"id":,"idx":,"value":} on the peer's keep-alive handle.
 // Returns true on a 200 (written). On failure, *refused distinguishes a reachable
 // peer that rejected the write (non-200 + {error}, e.g. the target slot is
@@ -326,6 +368,7 @@ static bool http_write(peer_t *p, int remId, int remIdx, float val,
     esp_http_client_set_url(c, url);
     esp_http_client_set_method(c, HTTP_METHOD_POST);
     esp_http_client_set_header(c, "Content-Type", "application/json");
+    add_bearer(c);
     esp_http_client_set_post_field(c, body, n);
     if (esp_http_client_perform(c) != ESP_OK) return false;       // unreachable
     if (esp_http_client_get_status_code(c) == 200) return true;   // written
@@ -416,19 +459,19 @@ static void peers_reconcile(void) {
     for (int k = 0; k < s_rt_n; k++) {
         int f = -1;
         for (int j = 0; j < nwant; j++) if (memcmp(want_ip[j], s_rt[k].ip, 4) == 0) { f = j; break; }
-        if (f < 0 && nwant < MAX_PEERS) { f = nwant++; memcpy(want_ip[f], s_rt[k].ip, 4); }
+        if (f < 0 && nwant < MAX_PEERS && ip_allowed(s_rt[k].ip)) { f = nwant++; memcpy(want_ip[f], s_rt[k].ip, 4); }
         if (f >= 0) want_rd[f] = true;
     }
     for (int k = 0; k < s_wt_n; k++) {
         int f = -1;
         for (int j = 0; j < nwant; j++) if (memcmp(want_ip[j], s_wt[k].ip, 4) == 0) { f = j; break; }
-        if (f < 0 && nwant < MAX_PEERS) { f = nwant++; memcpy(want_ip[f], s_wt[k].ip, 4); }
+        if (f < 0 && nwant < MAX_PEERS && ip_allowed(s_wt[k].ip)) { f = nwant++; memcpy(want_ip[f], s_wt[k].ip, 4); }
         if (f >= 0) want_wr[f] = true;
     }
     for (int k = 0; k < s_sub_n; k++) {   // dashboard subs also need the peer's WS stream
         int f = -1;
         for (int j = 0; j < nwant; j++) if (memcmp(want_ip[j], s_sub[k].ip, 4) == 0) { f = j; break; }
-        if (f < 0 && nwant < MAX_PEERS) { f = nwant++; memcpy(want_ip[f], s_sub[k].ip, 4); }
+        if (f < 0 && nwant < MAX_PEERS && ip_allowed(s_sub[k].ip)) { f = nwant++; memcpy(want_ip[f], s_sub[k].ip, 4); }
         if (f >= 0) want_rd[f] = true;
     }
     xSemaphoreGive(s_lock);
@@ -458,6 +501,8 @@ static void peers_reconcile(void) {
 static void net_remote_task(void *arg) {
     (void)arg;
     for (;;) {
+        uint32_t oip = own_ip();                  // re-reconcile once our IP appears / changes,
+        if (oip != s_last_own_ip) { s_last_own_ip = oip; s_peers_dirty = true; }  // so SSRF-gated peers connect post-DHCP
         if (s_peers_dirty) { s_peers_dirty = false; peers_reconcile(); }
         int64_t now = esp_timer_get_time();
 
@@ -749,6 +794,7 @@ char *net_remote_subs_live_json(void) {
 // transient client -- writes are interactive, not continuous, and this avoids
 // racing the CORE_NET task's per-peer keep-alive handle.
 bool net_remote_relay_write(const uint8_t ip[4], int id, int idx, float v) {
+    if (!ip_allowed(ip)) return false;   // SSRF containment: same-subnet peers only
     char url[48], body[64];
     snprintf(url, sizeof url, "http://%u.%u.%u.%u/api/slot", ip[0], ip[1], ip[2], ip[3]);
     int n = snprintf(body, sizeof body, "{\"id\":%d,\"idx\":%d,\"value\":%g}", id, idx, (double)v);
@@ -756,6 +802,7 @@ bool net_remote_relay_write(const uint8_t ip[4], int id, int idx, float v) {
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return false;
     esp_http_client_set_header(c, "Content-Type", "application/json");
+    add_bearer(c);
     esp_http_client_set_post_field(c, body, n);
     bool ok = (esp_http_client_perform(c) == ESP_OK && esp_http_client_get_status_code(c) == 200);
     esp_http_client_cleanup(c);
