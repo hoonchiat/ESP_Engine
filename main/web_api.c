@@ -3,6 +3,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>   // strncasecmp (Origin/Host compare)
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -21,8 +22,46 @@
 static const char *TAG = "web_api";
 #define MAX_BODY 65536   // a full 128-obj / 300-link program JSON is ~45 KB
 
+// Cross-origin read access. Kept ONLY on the GETs a peer unit's design-time picker
+// reads cross-origin (/api/meta, /api/program, /api/slotval); every other endpoint
+// is same-origin and no longer advertises it (v1.6.1 hardening).
 static void cors(httpd_req_t *req) {
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+}
+
+// --- v1.6.1 hardening ------------------------------------------------------
+// Defence-in-depth headers set on every reply.
+static void sec_headers(httpd_req_t *req) {
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+}
+
+// Classify a request by its Origin header against its Host:
+//   0 = no Origin  -> non-browser client (a peer unit's esp_http_client / WS sends
+//                     none) or a top-level navigation -> allow.
+//   1 = Origin host == Host host -> same-origin browser request -> allow.
+//  -1 = Origin host != Host       -> cross-site browser request -> block.
+// Only hostnames are compared (any :port is ignored); the device serves on :80.
+static int origin_state(httpd_req_t *req) {
+    if (httpd_req_get_hdr_value_len(req, "Origin") == 0) return 0;
+    char origin[128], host[80];
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof origin) != ESP_OK) return -1;
+    if (httpd_req_get_hdr_value_str(req, "Host",   host,   sizeof host)   != ESP_OK) return -1;
+    const char *oh = strstr(origin, "://"); oh = oh ? oh + 3 : origin;
+    size_t ol = 0; while (oh[ol]   && oh[ol]   != ':' && oh[ol] != '/') ol++;
+    size_t hl = 0; while (host[hl] && host[hl] != ':')                  hl++;
+    return (ol == hl && strncasecmp(oh, host, hl) == 0) ? 1 : -1;
+}
+
+// CSRF guard for state-changing (POST) endpoints: reject a cross-site browser
+// request. The UI only ever POSTs same-origin, and device-to-device writes carry
+// no Origin, so both pass; a drive-by page on another origin is rejected. Returns
+// true if it already sent the 403 (handler should just return).
+static bool csrf_blocked(httpd_req_t *req) {
+    if (origin_state(req) != -1) return false;
+    httpd_resp_set_status(req, "403 Forbidden");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"cross-site request blocked\"}");
+    return true;
 }
 
 // GET /api/meta -> object-type catalog + valid pin lists.
@@ -74,7 +113,7 @@ static char *build_meta_json(void) {
 static esp_err_t meta_get(httpd_req_t *req) {
     if (!s_meta_cache) s_meta_cache = build_meta_json();   // cache it; NULL -> retried next call
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    cors(req); sec_headers(req);
     return httpd_resp_sendstr(req, s_meta_cache ? s_meta_cache : "{}");
 }
 
@@ -82,7 +121,7 @@ static esp_err_t meta_get(httpd_req_t *req) {
 static esp_err_t program_get(httpd_req_t *req) {
     char *s = engine_program_json();
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    cors(req); sec_headers(req);
     esp_err_t e = httpd_resp_sendstr(req, s ? s : "{}");
     free(s);
     return e;
@@ -91,7 +130,8 @@ static esp_err_t program_get(httpd_req_t *req) {
 // POST /api/program -> validate + apply + persist
 static esp_err_t program_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
 
     int total = req->content_len;
     if (total <= 0 || total > MAX_BODY) {
@@ -143,7 +183,7 @@ static esp_err_t bacnet_get(httpd_req_t *req) {
     char *s = cJSON_PrintUnformatted(r);
     cJSON_Delete(r);
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
     esp_err_t e = httpd_resp_sendstr(req, s ? s : "{}");
     free(s);
     return e;
@@ -152,7 +192,7 @@ static esp_err_t bacnet_get(httpd_req_t *req) {
 // GET /api/dashboard -> stored dashboard layout blob (opaque to the firmware)
 static esp_err_t dashboard_get(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
     char *blob = NULL; size_t len = 0;
     if (dash_load(&blob, &len) == ESP_OK && blob) {
         esp_err_t e = httpd_resp_sendstr(req, blob);
@@ -165,7 +205,8 @@ static esp_err_t dashboard_get(httpd_req_t *req) {
 // POST /api/dashboard -> persist the dashboard layout blob
 static esp_err_t dashboard_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > MAX_BODY) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -194,7 +235,8 @@ static esp_err_t dashboard_post(httpd_req_t *req) {
 // POST /api/slot {id, slot, value} -> live-edit one slot (no reprogram)
 static esp_err_t slot_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 512) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -243,7 +285,8 @@ static esp_err_t slot_post(httpd_req_t *req) {
 // engine's clear reason instead of being batched.
 static esp_err_t edit_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 2048) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -331,6 +374,7 @@ void web_api_on_sock_close(httpd_handle_t hd, int sockfd) {
 // GET /ws -> upgrade; track client fd, drain inbound frames.
 static esp_err_t ws_handler(httpd_req_t *req) {
     if (req->method == HTTP_GET) {                 // handshake completed by framework
+        if (origin_state(req) == -1) return ESP_FAIL;  // reject cross-site /ws hijack (peers send no Origin)
         int fd = httpd_req_to_sockfd(req);
         ws_drop_fd(fd);                            // clear any stale slot that reused this fd number
         int slot = -1, evicted = 0;
@@ -441,7 +485,7 @@ static void ws_push_task(void *arg) {
 // peer unit (or the dashboard) can read this unit's objects cross-origin.
 static esp_err_t slotval_get(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    cors(req); sec_headers(req);
     char q[128];
     int id = -1, idx = -1;
     char slot[OBJ_NAME_LEN] = {0};
@@ -480,7 +524,7 @@ static esp_err_t slotval_get(httpd_req_t *req) {
 // GET /api/peers -> discovered (mDNS) + saved-manual peer units on the LAN
 static esp_err_t peers_get(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
     char *j = net_remote_peers_json();
     esp_err_t re = httpd_resp_sendstr(req, j ? j : "{\"peers\":[]}");
     free(j);
@@ -491,7 +535,8 @@ static esp_err_t peers_get(httpd_req_t *req) {
 // (persisted to NVS and shared by the wiresheet + dashboard device pickers).
 static esp_err_t peers_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 256) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -522,8 +567,10 @@ static esp_err_t peers_post(httpd_req_t *req) {
 }
 
 static bool ip4_parse(const char *s, uint8_t ip[4]) {
-    int a, b, c, d;
-    if (!s || sscanf(s, "%d.%d.%d.%d", &a, &b, &c, &d) != 4) return false;
+    int a, b, c, d; char extra;
+    // %c after the quad catches trailing junk: "1.2.3.4" -> 4 fields (accept),
+    // "1.2.3.4.5"/"1.2.3.4x" -> 5 (reject).
+    if (!s || sscanf(s, "%d.%d.%d.%d%c", &a, &b, &c, &d, &extra) != 4) return false;
     if ((a | b | c | d) & ~0xff) return false;
     ip[0] = (uint8_t)a; ip[1] = (uint8_t)b; ip[2] = (uint8_t)c; ip[3] = (uint8_t)d;
     return true;
@@ -534,7 +581,8 @@ static bool ip4_parse(const char *s, uint8_t ip[4]) {
 // its own /ws (as id:-2 elements), so the browser reads peers same-origin (Phase 2).
 static esp_err_t peersubs_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total < 0 || total > 8192) {
         httpd_resp_set_status(req, "400 Bad Request");
@@ -558,7 +606,8 @@ static esp_err_t peersubs_post(httpd_req_t *req) {
 // write to a peer (same-origin from the browser; this unit forwards it).
 static esp_err_t peerwrite_post(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    cors(req);
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
     int total = req->content_len;
     if (total <= 0 || total > 256) {
         httpd_resp_set_status(req, "400 Bad Request");

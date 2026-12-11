@@ -3,6 +3,34 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.6.1] — 2026-12-10
+
+Security hardening — no new features and no change to how the device is used. Closes
+the drive-by (cross-site) attack path and tightens defaults. The device API is still
+unauthenticated on the LAN (device auth is tracked for a later release); this release
+removes the ways a *browser on another origin* could act on the unit.
+
+### Security
+- **CSRF protection on all state-changing endpoints.** Every `POST`
+  (`/api/program`, `/api/slot`, `/api/edit`, `/api/dashboard`, `/api/peers`,
+  `/api/peersubs`, `/api/peerwrite`) now rejects a request whose `Origin` is a
+  different host than the one serving it. The UI's own writes are same-origin and
+  device-to-device writes carry no `Origin`, so both still work; a malicious web
+  page the operator happens to open can no longer reprogram the unit or drive its
+  outputs. The `/ws` upgrade enforces the same check.
+- **CORS narrowed.** `Access-Control-Allow-Origin: *` is kept only on the three
+  GETs a peer's design-time picker reads cross-origin (`/api/meta`, `/api/program`,
+  `/api/slotval`) and removed everywhere else, so other sites can no longer read the
+  unit's status, dashboard, or BACnet config cross-origin.
+- **Response headers.** `X-Content-Type-Options: nosniff` on every response;
+  `X-Frame-Options: DENY` and a `Content-Security-Policy`
+  (`object-src/base-uri/frame-ancestors 'none'`) on the page (anti-clickjacking).
+- **`/api/status` no longer reads the Wi-Fi passphrase** into memory (it only ever
+  exposed the SSID); `wifi_manager_get_credentials()` accepts `NULL` for the pass.
+- Stricter dotted-quad IP parsing (rejects trailing junk) on the peer endpoints.
+
+See `docs/SECURITY.md` for the trust model and the remaining roadmap.
+
 ## [1.6.0] — 2026-12-10
 
 The networked-control release: units now share live data with each other over the

@@ -44,6 +44,37 @@ static void init_obj_slots(obj_inst_t *o) {
     }
 }
 
+// Build the per-scan link index (program_t.exec_link / exec_link_ofs). Resolves each
+// link's src/dst to object-array indices and groups link indices by the dst's exec
+// position, so run_scan pulls an object's inputs by direct array access instead of
+// scanning every link (and locating each source via find_obj) for every object every
+// scan. O(objects * links) once per edit; the scan then runs O(objects + links).
+static void build_link_index(program_t *p) {
+    uint8_t  pos_of[MAX_OBJS];               // exec position of each object-array index
+    uint16_t cnt[MAX_OBJS];                  // incoming-link count, then fill cursor, per exec pos
+    for (uint16_t k = 0; k < p->obj_count; k++) { pos_of[p->exec[k]] = (uint8_t)k; cnt[k] = 0; }
+    for (uint16_t l = 0; l < p->link_count; l++) {
+        link_t *lk = &p->links[l];
+        uint8_t si = 0xFF, di = 0xFF;
+        for (uint16_t i = 0; i < p->obj_count; i++) {
+            if (p->objs[i].id == lk->src_obj) si = (uint8_t)i;
+            if (p->objs[i].id == lk->dst_obj) di = (uint8_t)i;
+        }
+        lk->src_idx = si; lk->dst_idx = di;
+        if (si != 0xFF && di != 0xFF) cnt[pos_of[di]]++;
+    }
+    uint16_t acc = 0;
+    for (uint16_t k = 0; k < p->obj_count; k++) {
+        p->exec_link_ofs[k] = acc; acc += cnt[k]; cnt[k] = p->exec_link_ofs[k];
+    }
+    p->exec_link_ofs[p->obj_count] = acc;
+    for (uint16_t l = 0; l < p->link_count; l++) {
+        link_t *lk = &p->links[l];
+        if (lk->src_idx == 0xFF || lk->dst_idx == 0xFF) continue;
+        p->exec_link[cnt[pos_of[lk->dst_idx]]++] = l;
+    }
+}
+
 // Execution order: category INPUT -> CONTROL -> OUTPUT, then `order` within each.
 static void compute_exec(program_t *p) {
     uint16_t n = 0;
@@ -60,20 +91,20 @@ static void compute_exec(program_t *p) {
             p->exec[b+1] = key;
         }
     }
+    build_link_index(p);
 }
 
 static void run_scan(program_t *p, float dt) {
     for (uint16_t k = 0; k < p->obj_count; k++) {
         obj_inst_t *o = &p->objs[p->exec[k]];
         o->in_driven = 0;
-        for (uint16_t l = 0; l < p->link_count; l++) {       // refresh linked inputs
-            if (p->links[l].dst_obj == o->id) {
-                obj_inst_t *src = find_obj(p, p->links[l].src_obj);
-                if (src) {
-                    o->slots[p->links[l].dst_slot].v = src->slots[p->links[l].src_slot].v;
-                    o->in_driven |= (uint16_t)(1u << p->links[l].dst_slot);
-                }
-            }
+        // Refresh this object's linked inputs from the precomputed index: its incoming
+        // links are exec_link[exec_link_ofs[k] .. exec_link_ofs[k+1]). The source is
+        // reached by stored array index -- no find_obj, no full-link scan per object.
+        for (uint16_t li = p->exec_link_ofs[k]; li < p->exec_link_ofs[k + 1]; li++) {
+            const link_t *lk = &p->links[p->exec_link[li]];
+            o->slots[lk->dst_slot].v = p->objs[lk->src_idx].slots[lk->src_slot].v;
+            o->in_driven |= (uint16_t)(1u << lk->dst_slot);
         }
         const obj_type_t *t = obj_type(o->type);
         if (t && t->eval) t->eval(o, dt);
@@ -141,6 +172,29 @@ static void persist_current(void) {
         if (save_blob(c, strlen(c)) != ESP_OK) ESP_LOGW(TAG, "persist failed");
         free(c);
     }
+}
+
+// Debounced persistence. Edits are frequent -- a drag fires one "move" per selected
+// object, a dashboard slider writes per step -- and each persist_current() rebuilds
+// the whole-program JSON (~33 KB) and commits an NVS blob (a flash erase/write). So
+// instead of writing on every edit, each edit pokes this task, which writes ONCE
+// after 1 s of quiet: a burst of edits collapses to a single flash write ~1 s after
+// the last one. The in-memory program already changed synchronously under s_lock, so
+// the UI and /ws show the new value immediately -- only the flash write is deferred.
+static TaskHandle_t s_persist_task = NULL;
+static void persist_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);                       // wait for the first edit
+        while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) > 0) { }  // then for 1 s with no further edit
+        persist_current();
+    }
+}
+// Mark the program dirty: persist ~1 s after edits stop. Before the task exists (only
+// during engine_init's own boot-load) fall back to a synchronous write.
+static void persist_schedule(void) {
+    if (s_persist_task) xTaskNotifyGive(s_persist_task);
+    else                persist_current();
 }
 
 // --------------------------------------------------------------------------
@@ -566,7 +620,7 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
 
     bacnet_bridge_apply_from_program(np);   // (re)configure BACnet from BACnetServer obj
     net_remote_apply_from_program(np);      // (re)snapshot RemoteInput/RemoteOutput targets
-    persist_current();
+    persist_schedule();
     ESP_LOGI(TAG, "program applied: %u objects, %u links", np->obj_count, np->link_count);
     return ESP_OK;
 
@@ -604,7 +658,7 @@ esp_err_t engine_clear(void) {
     if (old) free(old);
     bacnet_bridge_apply_from_program(np);   // no BACnetServer -> stops the server
     net_remote_apply_from_program(np);      // no RemoteInput/Output -> clears targets
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -657,7 +711,7 @@ esp_err_t engine_set_slot(uint16_t id, const char *slot, double value, char *err
     if (lk) { link_conflict_msg(s_prog, o, t, si, lk, err, errlen); xSemaphoreGive(s_lock); return ESP_FAIL; }
     apply_slot_locked(o, t, si, value);
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -675,7 +729,7 @@ esp_err_t engine_set_slot_idx(uint16_t id, int idx, double value, char *err, siz
     if (lk) { link_conflict_msg(s_prog, o, t, idx, lk, err, errlen); xSemaphoreGive(s_lock); return ESP_FAIL; }
     apply_slot_locked(o, t, idx, value);
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -795,7 +849,7 @@ esp_err_t engine_add_object(struct cJSON *jo, char *err, size_t errlen) {
     bacnet_bridge_apply_from_program(s_prog);
     net_remote_apply_from_program(s_prog);
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -823,7 +877,7 @@ esp_err_t engine_del_object(uint16_t id, char *err, size_t errlen) {
     bacnet_bridge_apply_from_program(s_prog);
     net_remote_apply_from_program(s_prog);
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -833,9 +887,10 @@ esp_err_t engine_add_link(struct cJSON *jl, char *err, size_t errlen) {
     if (s_prog->link_count >= MAX_LINKS) { snprintf(err, errlen, "link limit reached (%d)", MAX_LINKS); xSemaphoreGive(s_lock); return ESP_FAIL; }
     const char *pe = parse_link(s_prog, jl);            // full validation (dirs, type, already-linked)
     if (pe) { snprintf(err, errlen, "%s", pe); xSemaphoreGive(s_lock); return ESP_FAIL; }
-    s_prog->link_count++;                               // links don't change exec order or the bridges
+    s_prog->link_count++;                               // exec order unchanged, but the scan link index must be rebuilt
+    compute_exec(s_prog);
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -853,8 +908,9 @@ esp_err_t engine_del_link(uint16_t dst_id, const char *dst_slot, char *err, size
     if (found < 0) { snprintf(err, errlen, "link not found"); xSemaphoreGive(s_lock); return ESP_FAIL; }
     for (uint16_t i = (uint16_t)found; i + 1 < s_prog->link_count; i++) s_prog->links[i] = s_prog->links[i + 1];
     s_prog->link_count--;
+    compute_exec(s_prog);                               // rebuild the scan link index
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -864,7 +920,7 @@ esp_err_t engine_move_object(uint16_t id, int x, int y, char *err, size_t errlen
     if (!o) { snprintf(err, errlen, "object %u not found", (unsigned)id); xSemaphoreGive(s_lock); return ESP_FAIL; }
     o->x = (int16_t)x; o->y = (int16_t)y;
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -877,7 +933,7 @@ esp_err_t engine_rename_object(uint16_t id, const char *name, char *err, size_t 
         if (&s_prog->objs[j] != o && strcmp(s_prog->objs[j].name, name) == 0) { snprintf(err, errlen, "duplicate object name '%s'", name); xSemaphoreGive(s_lock); return ESP_FAIL; }
     strlcpy(o->name, name, sizeof(o->name));
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -894,7 +950,7 @@ esp_err_t engine_set_scan_ms(uint32_t ms) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_prog) s_prog->scan_ms = ms;
     xSemaphoreGive(s_lock);
-    persist_current();
+    persist_schedule();
     return ESP_OK;
 }
 
@@ -918,6 +974,11 @@ void engine_init(void) {
     // Pin the scan to its own core on dual-core parts (no-op on the single-core
     // C6); keeps the control loop off the core running Wi-Fi / lwIP / httpd.
     xTaskCreatePinnedToCore(scan_task, "engine_scan", 4096, NULL, 5, NULL, CORE_ENGINE);
+
+    // Debounced NVS writer, created BEFORE the boot-load below so its persist_schedule()
+    // has a task to poke: coalesces a burst of edits into one flash write 1 s after they
+    // stop. Background priority on the network core; never runs on the scan core.
+    xTaskCreatePinnedToCore(persist_task, "engine_persist", 4096, NULL, 3, &s_persist_task, CORE_NET);
 
     char *json = NULL; size_t sz = 0;
     if (load_blob(&json, &sz) == ESP_OK && json) {

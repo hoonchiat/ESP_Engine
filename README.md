@@ -17,6 +17,7 @@ device joins your network on boot and serves the wiresheet at its IP.
   editor, BACnet, console & API reference, per-board notes, troubleshooting.
 - **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
 - **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
+- **[Security](docs/SECURITY.md)** — trust model, hardening, and deployment guidance.
 - **[Changelog](CHANGELOG.md)** — version history.
 
 ## How it works

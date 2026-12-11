@@ -675,8 +675,9 @@ char *net_remote_peers_json(void) {
 // --------------------------------------------------------------------------
 static bool parse_ip4(const char *s, uint8_t ip[4]) {
     if (!s) return false;
-    int a, b, c, d;
-    if (sscanf(s, "%d.%d.%d.%d", &a, &b, &c, &d) != 4) return false;
+    int a, b, c, d; char extra;
+    // %c traps trailing junk ("1.2.3.4.5" / "1.2.3.4x" -> 5 fields -> reject).
+    if (sscanf(s, "%d.%d.%d.%d%c", &a, &b, &c, &d, &extra) != 4) return false;
     if ((a | b | c | d) & ~0xff) return false;   // each octet 0..255
     ip[0] = (uint8_t)a; ip[1] = (uint8_t)b; ip[2] = (uint8_t)c; ip[3] = (uint8_t)d;
     return true;

@@ -203,7 +203,7 @@ esp_err_t wifi_manager_get_credentials(char *ssid, size_t ssid_len,
         len = pass_len;
         esp_err_t perr = nvs_get_str(h, KEY_PASS, pass, &len);
         if (perr == ESP_ERR_NVS_NOT_FOUND) {
-            pass[0] = '\0';  // open network stored without password
+            if (pass_len) pass[0] = '\0';  // open network stored without password
         } else if (perr != ESP_OK) {
             err = perr;
         }

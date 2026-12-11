@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define ESP_ENGINE_VERSION "1.6.0"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+#define ESP_ENGINE_VERSION "1.6.1"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
@@ -61,12 +61,22 @@ typedef struct obj_inst {
     uint16_t   in_driven;            // runtime: bitmask of IN slots fed by a link this scan
 } obj_inst_t;
 
-typedef struct { uint16_t src_obj, dst_obj; uint8_t src_slot, dst_slot; } link_t;
+// src_idx/dst_idx: the src/dst object's *array index* (resolved from the ids at
+// apply time by build_link_index), so the scan copies a value by direct index
+// instead of a find_obj() lookup. 0xFF until resolved / if the endpoint is missing.
+typedef struct { uint16_t src_obj, dst_obj; uint8_t src_slot, dst_slot, src_idx, dst_idx; } link_t;
 
 typedef struct {
     obj_inst_t objs[MAX_OBJS];   uint16_t obj_count;
     link_t     links[MAX_LINKS]; uint16_t link_count;
     uint8_t    exec[MAX_OBJS];               // object indices in execution order
+    // Scan link index (built by build_link_index via compute_exec on any object/link
+    // change): exec_link[] holds link indices grouped by the exec position of each
+    // link's destination; exec_link_ofs[k..k+1] bounds the incoming links of the
+    // object at exec position k. Lets the scan refresh inputs in O(objects + links)
+    // instead of O(objects * links) with a find_obj() per link.
+    uint16_t   exec_link[MAX_LINKS];
+    uint16_t   exec_link_ofs[MAX_OBJS + 1];
     uint32_t   scan_ms;
 } program_t;
 

@@ -41,10 +41,25 @@ static void json_escape(const char *in, char *out, size_t out_len)
     out[o] = '\0';
 }
 
+// Defence-in-depth header on every asset reply (v1.6.1 hardening).
+static void nosniff(httpd_req_t *req)
+{
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+}
+
 // GET / -> wiresheet page
 static esp_err_t root_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
+    nosniff(req);
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");   // legacy clickjacking defence
+    // No default-src/connect-src: the design-time peer picker fetches peers
+    // cross-origin and would break under those. These directives add real value
+    // (framing / plugin / <base> injection) with no risk to the app. A stricter
+    // script-src/style-src CSP is future work (needs inline-style refactor + a
+    // peer connect-src allowlist).
+    httpd_resp_set_hdr(req, "Content-Security-Policy",
+        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
     return httpd_resp_send(req, index_html_start, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -52,16 +67,19 @@ static esp_err_t root_handler(httpd_req_t *req)
 static esp_err_t app_js_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/javascript");
+    nosniff(req);
     return httpd_resp_send(req, app_js_start, HTTPD_RESP_USE_STRLEN);
 }
 static esp_err_t dashboard_js_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/javascript");
+    nosniff(req);
     return httpd_resp_send(req, dashboard_js_start, HTTPD_RESP_USE_STRLEN);
 }
 static esp_err_t style_css_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/css");
+    nosniff(req);
     return httpd_resp_send(req, style_css_start, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -69,8 +87,9 @@ static esp_err_t style_css_handler(httpd_req_t *req)
 static esp_err_t status_handler(httpd_req_t *req)
 {
     char ssid[WIFI_SSID_MAXLEN + 1];
-    char pass[WIFI_PASS_MAXLEN + 1];
-    wifi_manager_get_credentials(ssid, sizeof(ssid), pass, sizeof(pass));
+    // Only the SSID is exposed here; pass NULL for the passphrase so this handler
+    // never reads it into memory (v1.6.1 hardening, defence in depth).
+    wifi_manager_get_credentials(ssid, sizeof(ssid), NULL, 0);
 
     char ssid_esc[WIFI_SSID_MAXLEN * 2 + 1];
     json_escape(ssid, ssid_esc, sizeof(ssid_esc));
@@ -98,7 +117,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         uptime_s, ci.cores);
 
     httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    nosniff(req);   // same-origin only now -> no Access-Control-Allow-Origin
     return httpd_resp_send(req, buf, n);
 }
 

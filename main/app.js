@@ -93,6 +93,11 @@ function setSnap(snap) {
 
 // ---------- rendering ----------
 let raf = 0;
+// Transient DOM handles for incremental repaint during a drag. A WeakMap keyed by the
+// model object, so JSON.stringify of nodes/links (save/clipboard/export) never sees
+// them and stale entries are GC'd when a node/link is removed.
+const nodeEls = new WeakMap();   // node obj -> its <g>
+const linkEls = new WeakMap();   // link obj -> { path, hit }
 function redraw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); }
 
 function mk(tag, attrs, parent) {
@@ -112,8 +117,9 @@ function draw() {
     const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
     const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
     const g = mk("g", {}, layerLinks);
-    mk("path", { class: "link " + slotDef(a.type, l.srcSlot).type + (l === selLink ? " sel" : ""), d }, g);
+    const pth = mk("path", { class: "link " + slotDef(a.type, l.srcSlot).type + (l === selLink ? " sel" : ""), d }, g);
     const hit = mk("path", { class: "link-hit", d }, g);
+    linkEls.set(l, { path: pth, hit });
     const del = () => commitDelLink(l);
     hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); selLink = l; selectOnly(null); redraw(); });
     hit.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); del(); });
@@ -126,6 +132,7 @@ function draw() {
     const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : ""),
                         transform: `translate(${n.x},${n.y})` }, layerNodes);
     g.dataset.id = n.id;
+    nodeEls.set(n, g);
     mk("rect", { class: "body", x: 0, y: 0, width: NODE_W, height: h, rx: 8 }, g);
     mk("rect", { class: "head", x: 0, y: 0, width: NODE_W, height: HEAD_H, rx: 8 }, g);
     const title = mk("text", { class: "title", x: 8, y: 16 }, g);
@@ -161,6 +168,33 @@ function draw() {
   const bg = $("bg"); if (bg) { bg.setAttribute("width", w); bg.setAttribute("height", h); }
   updateCounts();
   renderMinimap();
+}
+
+// Incremental repaint used DURING a node drag: reposition only the dragged nodes'
+// groups and re-path only the links touching them, instead of tearing down and
+// rebuilding the whole SVG scene (every node + link + the minimap) each frame -- on a
+// large sheet, thousands fewer DOM ops per frame. Falls back to a full redraw() if a
+// handle is missing (a node/link added since the last full draw). The minimap's node
+// rects refresh at drag end (pointerup calls draw()); the cheap viewport-rect move
+// keeps it roughly live meanwhile.
+function moveRepaint(moving) {
+  for (const n of nodes) {
+    if (!moving.has(n.id)) continue;
+    const g = nodeEls.get(n);
+    if (!g) { redraw(); return; }
+    g.setAttribute("transform", `translate(${n.x},${n.y})`);
+  }
+  for (const l of links) {
+    if (!moving.has(l.src) && !moving.has(l.dst)) continue;
+    const le = linkEls.get(l), a = nodeById(l.src), b = nodeById(l.dst);
+    if (!le || !a || !b) { redraw(); return; }
+    const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
+    const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
+    const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+    le.path.setAttribute("d", d);
+    le.hit.setAttribute("d", d);
+  }
+  updateMinimapView();
 }
 
 // live value overlay (phase 3 feeds this)
@@ -757,7 +791,8 @@ canvas.addEventListener("pointermove", (e) => {
     // clamp to the top-left origin so a node can't be dragged into the negative
     // region, where the stage can't scroll to reach it (#8).
     for (const o of drag.offs) { o.n.x = Math.max(0, Math.round(loc.x - o.dx)); o.n.y = Math.max(0, Math.round(loc.y - o.dy)); }
-    drag.moved = true; redraw();
+    drag.moved = true;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; moveRepaint(sel); });   // incremental, not a full draw
   } else if (drag.mode === "link") {
     const pp = portPos(nodeById(drag.src), drag.srcSlot);
     const srcType = slotDef(nodeById(drag.src).type, drag.srcSlot).type;
@@ -802,8 +837,11 @@ canvas.addEventListener("pointerup", (e) => {
       renderProps(); redraw();
     }
   }
-  if (drag.mode === "move" && drag.moved)   // persist the new position(s) of every moved node
+  if (drag.mode === "move" && drag.moved) {  // persist the new position(s) of every moved node
     for (const n of nodes) if (sel.has(n.id)) apiEdit({ op: "move", id: n.id, x: n.x, y: n.y });
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0; draw();                         // one full repaint (also refreshes the minimap node rects)
+  }
   drag = null;
 });
 
