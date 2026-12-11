@@ -83,7 +83,7 @@ static bool host_valid(const char *s)
     for (size_t i = 0; i < n; i++) {
         char c = s[i];
         bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                  (c >= '0' && c <= '9') || c == '-';
+                  (c >= '0' && c <= '9') || c == '-' || c == '_';
         if (!ok) return false;
     }
     return s[0] != '-' && s[n - 1] != '-';               // no leading/trailing hyphen
