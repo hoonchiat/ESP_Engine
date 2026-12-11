@@ -27,8 +27,11 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **Objects** have named **slots** (`config`, `in`, `out`). **Links** copy one
   object's `out` into another's `in`.
 - A FreeRTOS **scan task** runs every object once per cycle (default **50 ms**,
-  adjustable) in the order **inputs → control → outputs**. A value propagates one
-  link-hop per scan; feedback loops are allowed.
+  adjustable) in a **deterministic topological order** — each object runs after the
+  objects that feed it, so a feed-forward chain settles in **one scan** (not one
+  link-hop per scan). Feedback loops are still allowed: the back-edge simply carries
+  the previous scan's value. `GET /api/exec` reports the resolved order and any
+  back-edges.
 - The whole program (objects + links + values + names + positions) is saved to
   **NVS** and **auto-runs on boot**.
 
@@ -105,6 +108,7 @@ the browser makes no cross-origin calls at run time.
 | --- | --- |
 | `GET /api/meta` | object-type catalog + valid pin lists + `chip` (drives the UI) |
 | `GET /api/program` | current program as JSON |
+| `GET /api/exec` | resolved per-scan execution order + any feedback back-edges |
 | `POST /api/program` | validate, persist, hot-swap the whole program |
 | `POST /api/edit` | apply one incremental edit (add/del object or link, move, rename, scan) |
 | `POST /api/slot` | live-edit one slot `{id, slot\|idx, value}` (no reprogram) |

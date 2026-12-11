@@ -16,6 +16,7 @@
 #include "nvs.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"   // heap_caps_calloc: pin the program to internal RAM (see below)
 #include "cJSON.h"
 
 static const char *TAG = "engine";
@@ -75,22 +76,63 @@ static void build_link_index(program_t *p) {
     }
 }
 
-// Execution order: category INPUT -> CONTROL -> OUTPUT, then `order` within each.
-static void compute_exec(program_t *p) {
-    uint16_t n = 0;
-    for (int cat = CAT_INPUT; cat <= CAT_OUTPUT; cat++) {
-        uint16_t start = n;
-        for (uint16_t i = 0; i < p->obj_count; i++) {
-            const obj_type_t *t = obj_type(p->objs[i].type);
-            if (t && (int)t->category == cat) p->exec[n++] = (uint8_t)i;
+// Deterministic ordering key for two objects that have NO dependency between them:
+// (category, order, id) -- inputs before control before outputs, then the UI `order`
+// field, then id. The old category/`order` intent survives purely as a tie-break;
+// actual data dependencies (the topological constraint below) dominate.
+static int exec_key_less(const program_t *p, int a, int b) {
+    const obj_type_t *ta = obj_type(p->objs[a].type), *tb = obj_type(p->objs[b].type);
+    int ca = ta ? (int)ta->category : 0x7fff, cb = tb ? (int)tb->category : 0x7fff;
+    if (ca != cb)                               return ca < cb;
+    if (p->objs[a].order != p->objs[b].order)   return p->objs[a].order < p->objs[b].order;
+    return p->objs[a].id < p->objs[b].id;
+}
+
+// Execution order = a topological sort of the link graph: every object runs AFTER all
+// objects whose outputs feed its inputs. Then run_scan's "pull current source value,
+// then eval" carries a change along any acyclic path in a SINGLE scan, regardless of
+// how the blocks are arranged on the wiresheet (the old category+`order` scheme let a
+// reversed chain take up to N scans). Kahn's algorithm, emitting the smallest-key ready
+// object each step so the result is reproducible (independent of link/object insertion
+// order). A feedback cycle -- no ready object but some left -- is broken by emitting the
+// smallest-key remaining object anyway; its still-pending incoming links then read last
+// scan's value = a well-defined 1-scan unit delay (the only delay anywhere). run_scan()
+// and build_link_index() are unchanged: the behaviour falls out of the ordering alone.
+static void topo_order(program_t *p) {
+    uint16_t n = p->obj_count;
+    uint8_t  lsrc[MAX_LINKS], ldst[MAX_LINKS];   // each link's src/dst object-array index (0xFF=unresolved)
+    uint16_t indeg[MAX_OBJS];                    // unmet prerequisites per object
+    uint8_t  placed[MAX_OBJS];
+    for (uint16_t i = 0; i < n; i++) { indeg[i] = 0; placed[i] = 0; }
+    for (uint16_t l = 0; l < p->link_count; l++) {
+        uint8_t si = 0xFF, di = 0xFF;
+        for (uint16_t i = 0; i < n; i++) {
+            if (p->objs[i].id == p->links[l].src_obj) si = (uint8_t)i;
+            if (p->objs[i].id == p->links[l].dst_obj) di = (uint8_t)i;
         }
-        for (uint16_t a = start + 1; a < n; a++) {           // insertion sort by order
-            uint8_t key = p->exec[a], ko = p->objs[key].order;
-            int b = (int)a - 1;
-            while (b >= (int)start && p->objs[p->exec[b]].order > ko) { p->exec[b+1] = p->exec[b]; b--; }
-            p->exec[b+1] = key;
-        }
+        lsrc[l] = si; ldst[l] = di;
+        if (si != 0xFF && di != 0xFF && si != di) indeg[di]++;   // self-loop is a cycle edge, not a prerequisite
     }
+    for (uint16_t placed_n = 0; placed_n < n; placed_n++) {
+        int best = -1;
+        // phase 0: objects with no unmet prerequisite (ready). phase 1: cycle break -- any left.
+        for (int phase = 0; phase < 2 && best < 0; phase++)
+            for (uint16_t i = 0; i < n; i++) {
+                if (placed[i]) continue;
+                if (phase == 0 && indeg[i] != 0) continue;
+                if (best < 0 || exec_key_less(p, (int)i, best)) best = (int)i;
+            }
+        placed[best] = 1;
+        p->exec[placed_n] = (uint8_t)best;
+        for (uint16_t l = 0; l < p->link_count; l++)             // release this object's successors
+            if (lsrc[l] == best && ldst[l] != 0xFF && ldst[l] != best &&
+                !placed[ldst[l]] && indeg[ldst[l]] > 0)
+                indeg[ldst[l]]--;
+    }
+}
+
+static void compute_exec(program_t *p) {
+    topo_order(p);
     build_link_index(p);
 }
 
@@ -350,6 +392,46 @@ char *engine_live_json(void) {
     return s.ok ? s.b : NULL;
 }
 
+// GET /api/exec support: the computed execution order (the order objects run each scan)
+// plus "back-edges" -- links whose destination runs at/before its source, i.e. the
+// feedback links that carry the 1-scan unit delay. Makes the deterministic topological
+// order observable and lets the UI flag feedback loops. Caller frees. Read under s_lock
+// (exec[] is only stable while the program isn't being hot-swapped).
+char *engine_exec_json(void) {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    program_t *p = s_prog;
+    if (!p) { xSemaphoreGive(s_lock); return strdup("{\"order\":[],\"backEdges\":[]}"); }
+    uint8_t pos[MAX_OBJS];
+    for (uint16_t k = 0; k < p->obj_count; k++) pos[p->exec[k]] = (uint8_t)k;
+    sbuf_t s;
+    sb_init(&s, 48 + (size_t)p->obj_count * 40 + (size_t)p->link_count * 28);
+    sb_cstr(&s, "{\"order\":[");
+    for (uint16_t k = 0; k < p->obj_count; k++) {
+        obj_inst_t *o = &p->objs[p->exec[k]];
+        if (k) sb_raw(&s, ",", 1);
+        sb_cstr(&s, "{\"id\":");   sb_int(&s, o->id);
+        sb_cstr(&s, ",\"name\":"); sb_qstr(&s, o->name);
+        sb_raw(&s, "}", 1);
+    }
+    sb_cstr(&s, "],\"backEdges\":[");
+    int first = 1;
+    for (uint16_t l = 0; l < p->link_count; l++) {
+        link_t *lk = &p->links[l];
+        if (lk->src_idx == 0xFF || lk->dst_idx == 0xFF) continue;
+        if (pos[lk->dst_idx] <= pos[lk->src_idx]) {        // dst runs at/before src -> 1-scan unit delay
+            if (!first) sb_raw(&s, ",", 1);
+            first = 0;
+            sb_cstr(&s, "{\"src\":"); sb_int(&s, lk->src_obj);
+            sb_cstr(&s, ",\"dst\":"); sb_int(&s, lk->dst_obj);
+            sb_raw(&s, "}", 1);
+        }
+    }
+    sb_cstr(&s, "]}");
+    char *out = s.ok ? s.b : NULL;
+    xSemaphoreGive(s_lock);
+    return out;
+}
+
 // --------------------------------------------------------------------------
 // apply (parse + validate + persist + hot-swap)
 //
@@ -486,7 +568,12 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
     const char *root = sk_ws(json, end);
     if (root >= end || *root != '{') { if (err) snprintf(err, errlen, "invalid JSON"); return ESP_FAIL; }
 
-    program_t *np = calloc(1, sizeof(program_t));
+    // Pin the program to INTERNAL SRAM. With PSRAM enabled (S3 N16R8) the default
+    // allocator would place this >32 KB struct in slow PSRAM, and the scan reads/
+    // writes it every cycle -- keep the real-time path on fast on-chip RAM. On
+    // targets without PSRAM, MALLOC_CAP_INTERNAL is simply the normal heap.
+    program_t *np = heap_caps_calloc(1, sizeof(program_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!np) np = calloc(1, sizeof(program_t));   // internal full (e.g. a near-max program being double-buffered during apply): fall back to any RAM (incl. PSRAM) so the edit still succeeds
     if (!np) { if (err) snprintf(err, errlen, "out of memory"); return ESP_ERR_NO_MEM; }
     np->scan_ms = 50;
 
@@ -495,8 +582,12 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
 
     // objects: parse each array element on its own to bound peak memory
     const char *objs = top_value(json, end, "objects");
-    if (objs) {
-        if (*objs != '[') { emsg = "invalid JSON"; goto fail; }
+    // Harden: a body with no (or malformed) "objects" array is corrupt/truncated JSON.
+    // Without this the lenient scanner would treat it as an empty program and silently
+    // WIPE the running program while returning 200 -- a partial/garbled POST = data loss.
+    // A real program (and the UI's Clear = empty "objects":[]) always carries the key.
+    if (!objs || *objs != '[') { emsg = "invalid JSON: missing or malformed \"objects\" array"; goto fail; }
+    {
         const char *p = objs + 1;
         while (1) {
             p = sk_ws(p, end);
@@ -646,7 +737,12 @@ fail:
 // clear / scan period / console
 // --------------------------------------------------------------------------
 esp_err_t engine_clear(void) {
-    program_t *np = calloc(1, sizeof(program_t));
+    // Pin the program to INTERNAL SRAM. With PSRAM enabled (S3 N16R8) the default
+    // allocator would place this >32 KB struct in slow PSRAM, and the scan reads/
+    // writes it every cycle -- keep the real-time path on fast on-chip RAM. On
+    // targets without PSRAM, MALLOC_CAP_INTERNAL is simply the normal heap.
+    program_t *np = heap_caps_calloc(1, sizeof(program_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!np) np = calloc(1, sizeof(program_t));   // internal full (e.g. a near-max program being double-buffered during apply): fall back to any RAM (incl. PSRAM) so the edit still succeeds
     if (!np) return ESP_ERR_NO_MEM;
     np->scan_ms = engine_get_scan_ms();
     compute_exec(np);

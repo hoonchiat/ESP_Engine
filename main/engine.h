@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define ESP_ENGINE_VERSION "1.7.0"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+#define ESP_ENGINE_VERSION "1.7.1"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
@@ -117,6 +117,7 @@ bool engine_read_slot(uint16_t id, int idx, const char *name,
 // Serialization (caller frees the returned malloc'd string, or NULL on error)
 char     *engine_program_json(void);         // objects + links + scan (config/in)
 char     *engine_live_json(void);            // live slot values for monitoring
+char     *engine_exec_json(void);            // execution order + feedback back-edges (GET /api/exec)
 
 uint32_t  engine_get_scan_ms(void);
 esp_err_t engine_set_scan_ms(uint32_t ms);   // persists

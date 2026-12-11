@@ -3,6 +3,36 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.7.1] — 2026-12-11
+
+Deterministic execution and bigger headroom on the S3. The scan now runs objects in a
+true dependency order, the ESP32-S3's 8 MB PSRAM is enabled, and a malformed-program
+POST can no longer silently wipe the running program.
+
+### Changed
+- **Deterministic topological scan order.** `compute_exec` now orders objects by a
+  topological sort (Kahn's algorithm) with a stable tiebreak (category, then `order`,
+  then id): every object runs after the objects that feed it, so a feed-forward chain
+  settles in **one scan** instead of one link-hop per scan. Feedback loops remain legal
+  — each cycle's back-edge carries the previous scan's value — and the resolved order is
+  reproducible regardless of the order the objects and links were created in.
+
+### Added
+- **ESP32-S3 PSRAM (N16R8).** The S3 build enables its 8 MB Octal (OPI) PSRAM
+  (`SPIRAM`, OCT mode, 80 MHz), taking free heap from ~180 KB to ~8.1 MB. The real-time
+  program is pinned to internal SRAM (with a graceful PSRAM fallback if internal is
+  momentarily full while an apply double-buffers) so the scan stays on fast on-chip RAM
+  — the measured scan time is unchanged by enabling PSRAM.
+- **`GET /api/exec`** — returns the resolved per-scan execution order (object id + name)
+  and any feedback back-edges, so the engine's sequencing of a program is visible and
+  verifiable.
+
+### Fixed
+- **A malformed program POST no longer wipes the program.** A `POST /api/program` body
+  with no (or a malformed) `"objects"` array is now rejected with `400` instead of being
+  treated as an empty program, so a truncated or corrupt request leaves the running
+  program untouched. A valid empty program (`"objects":[]`) still clears it as before.
+
 ## [1.7.0] — 2026-12-11
 
 Device access control. v1.6.1/1.6.2 closed the cross-site (drive-by) attack without

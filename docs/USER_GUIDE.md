@@ -344,10 +344,14 @@ section restore normally and leave the current dashboard untouched.
 
 ## 7. How the engine runs
 
-- A FreeRTOS **scan task** runs **every object once per cycle** (default 50 ms)
-  in the order **inputs → control → outputs**.
-- A value propagates **one link-hop per scan**. **Feedback loops are allowed** —
-  a value simply advances one stage each cycle.
+- A FreeRTOS **scan task** runs **every object once per cycle** (default 50 ms) in a
+  **deterministic topological order** — each object runs *after* the objects that feed
+  it. A feed-forward chain therefore settles in **one scan** (not one link-hop per
+  scan), and the order is reproducible, independent of the order you added the objects
+  and links.
+- **Feedback loops are allowed.** The engine detects the cycle and carries the
+  back-edge's value over from the previous scan. `GET /api/exec` shows the resolved
+  execution order and any back-edges.
 - The **whole program** (objects, links, values, names, positions, scan period)
   is saved to **NVS** and **auto-runs on boot** — no browser needed to run.
 - Capacity: up to **128 objects** and **300 links**. NVS is sized (~152 KB) so a
@@ -431,6 +435,7 @@ your own tools the same way. All JSON responses send `Access-Control-Allow-Origi
 | --- | --- |
 | `GET /api/meta` | Object-type catalog + valid pin lists + `chip` (drives the UI) |
 | `GET /api/program` | Current program as JSON (objects, links, scan) |
+| `GET /api/exec` | Resolved per-scan execution order (id + name) + any feedback back-edges |
 | `POST /api/program` | Validate → persist → hot-swap a whole program (body ≤ 32 KB) |
 | `POST /api/edit` | Apply one incremental edit: add/del object, add/del link, move, rename, scan |
 | `POST /api/slot` | Live-edit one slot `{id, slot\|idx, value}` without reprogramming |
