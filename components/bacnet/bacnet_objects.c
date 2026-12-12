@@ -34,11 +34,13 @@ typedef struct {
     float    prio_val[16];
     bool     prio_null[16];
     float    relinquish_default;
+    float    cov_increment;      /* analog only: COV significant-change threshold */
 } obj_t;
 
 static obj_t g_objs[N_OBJS];
 static bool  g_ready;
 static bacnet_output_observer_t g_output_observer;   /* firmware hardware hook */
+static volatile uint32_t g_cov_gen;                  /* bumps on any effective-PV / OOS change (see header) */
 
 static bool cls_analog(uint16_t t)
 { return t == BACNET_OBJ_ANALOG_INPUT || t == BACNET_OBJ_ANALOG_OUTPUT || t == BACNET_OBJ_ANALOG_VALUE; }
@@ -105,6 +107,18 @@ static float effective(const obj_t *o)
     return o->pv;
 }
 
+/* COV change tracking. Call after mutating an object with the effective value
+ * and Out_Of_Service captured *before* the mutation; bumps the global
+ * change-generation iff COV-relevant state actually moved. Driven from every
+ * value/priority/OOS write so the bridge can detect changes at scan rate
+ * instead of a 1 Hz poll, without missing changes. */
+static void cov_track(const obj_t *o, float eff_before, bool oos_before)
+{
+    if (effective(o) != eff_before || o->out_of_service != oos_before) g_cov_gen++;
+}
+
+uint32_t bacnet_objects_cov_gen(void) { return g_cov_gen; }
+
 /* clamp/validate a candidate value for the class; returns 0 ok, 1 out-of-range */
 static int check_range(uint16_t type, uint16_t num_states, float v)
 {
@@ -136,6 +150,7 @@ void bacnet_objects_init(void)
             /* commandable defaults: all slots NULL, sensible relinquish default */
             for (int s = 0; s < 16; ++s) { o->prio_val[s] = 0.0f; o->prio_null[s] = true; }
             o->relinquish_default = cls_multistate(o->type) ? 1.0f : 0.0f;
+            o->cov_increment = cls_analog(o->type) ? 0.1f : 0.0f;   /* analog COV threshold */
             /* non-output initial present value */
             o->pv = cls_multistate(o->type) ? 1.0f : 0.0f;
         }
@@ -180,7 +195,9 @@ static int io_set(uint16_t type, uint32_t inst, float value)
     if (cls_commandable(type)) return 2;            /* commandables go via set_priority */
     if (cls_input(type) && !o->out_of_service) return 2;   /* read-only unless overridden */
     if (check_range(type, o->num_states, value)) return 1;
+    float eb = effective(o); bool ob = o->out_of_service;
     o->pv = value;
+    cov_track(o, eb, ob);
     return 0;
 }
 
@@ -194,7 +211,9 @@ static int io_set_oos(uint16_t type, uint32_t inst, bool oos)
 {
     obj_t *o = find(type, inst);
     if (!o) return 2;
+    float eb = effective(o); bool ob = o->out_of_service;
     o->out_of_service = oos;
+    cov_track(o, eb, ob);
     return 0;
 }
 
@@ -220,6 +239,7 @@ static int io_set_priority(uint16_t type, uint32_t inst, float val, uint8_t prio
     obj_t *o = find(type, inst);
     if (!o || !cls_commandable(type)) return 2;
     if (prio < 1 || prio > 16) return 1;
+    float eb = effective(o); bool ob = o->out_of_service;
     if (relinquish) {
         o->prio_null[prio - 1] = true;
     } else {
@@ -229,6 +249,24 @@ static int io_set_priority(uint16_t type, uint32_t inst, float val, uint8_t prio
     }
     o->pv = effective(o);                           /* refresh cache */
     notify_output(o);                               /* drive hardware (LED, ...) */
+    cov_track(o, eb, ob);
+    return 0;
+}
+
+static bool io_get_cov_increment(uint16_t type, uint32_t inst, float *val)
+{
+    obj_t *o = find(type, inst);
+    if (!o || !cls_analog(type)) return false;
+    if (val) *val = o->cov_increment;
+    return true;
+}
+
+static int io_set_cov_increment(uint16_t type, uint32_t inst, float val)
+{
+    obj_t *o = find(type, inst);
+    if (!o || !cls_analog(type)) return 2;          /* not analog -> denied */
+    if (!isfinite(val) || val < 0.0f) return 1;     /* COV_Increment is a non-negative REAL */
+    o->cov_increment = val;
     return 0;
 }
 
@@ -236,6 +274,7 @@ static const bacnet_object_io_t IO = {
     io_count, io_at, io_info, io_get, io_set,
     io_get_oos, io_set_oos,
     io_get_priority, io_get_relinquish_default, io_set_priority,
+    io_get_cov_increment, io_set_cov_increment,
 };
 
 const bacnet_object_io_t *bacnet_objects_io(void)
@@ -248,9 +287,11 @@ void bacnet_objects_sim_set(uint16_t type, uint32_t inst, float value)
 {
     obj_t *o = find(type, inst);
     if (!o) return;
+    float eb = effective(o); bool ob = o->out_of_service;
     if (cls_commandable(type)) { o->relinquish_default = value; o->pv = effective(o); notify_output(o); }
     else                       { o->pv = value; }
     o->valid = true;
+    cov_track(o, eb, ob);
 }
 
 bool bacnet_objects_effective(uint16_t type, uint32_t inst, float *out)

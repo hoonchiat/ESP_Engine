@@ -30,6 +30,8 @@
 /* Services. */
 #define SVC_I_AM           0
 #define SVC_I_HAVE         1
+#define SVC_UNCONF_COV_NOTIF 2 /* UnconfirmedCOVNotification (DS-COV-B) */
+#define SVC_SUBSCRIBE_COV  5   /* DS-COV-B */
 #define SVC_TIME_SYNC      6
 #define SVC_WHO_HAS        7
 #define SVC_WHO_IS         8
@@ -56,6 +58,7 @@
 #define PROP_OUT_OF_SERVICE   81
 #define PROP_POLARITY         84
 #define PROP_PRESENT_VALUE    85
+#define PROP_COV_INCREMENT    22
 #define PROP_PRIORITY_ARRAY   87
 #define PROP_PROTO_OBJ_TYPES  96
 #define PROP_PROTO_SERVICES   97
@@ -87,7 +90,7 @@
 #define ECLASS_DEVICE   0
 #define ECLASS_OBJECT   1
 #define ECLASS_PROPERTY 2
-#define ECLASS_SECURITY 3
+#define ECLASS_SECURITY 4   /* ASHRAE 135: SECURITY error class is 4 */
 #define ECLASS_SERVICES 5
 #define ECODE_PASSWORD_FAILURE 26
 #define ECODE_OTHER 0
@@ -99,6 +102,11 @@
 #define ECODE_INVALID_DATA_TYPE   9
 #define ECODE_OPT_NOT_SUPPORTED   45
 #define ECODE_NOT_ARRAY           50   /* property-is-not-an-array */
+/* Resources class, for a SubscribeCOV that can't be stored (table full). Per
+ * ASHRAE 135 the SECURITY error class is 4 and RESOURCES is 3 (ECLASS_SECURITY
+ * above carries 4, used by the DCC/RD password-failure path). */
+#define ECLASS_RESOURCES 3
+#define ECODE_NO_SPACE_TO_ADD_LIST_ELEMENT 19
 #define REJECT_UNRECOGNIZED_SERVICE 9
 #define ABORT_SEGMENTATION_NOT_SUPPORTED 4
 
@@ -182,7 +190,7 @@ static int property_list_ids(uint16_t otype, bool is_device, uint32_t *ids)
     ids[n++] = PROP_STATUS_FLAGS;
     ids[n++] = PROP_EVENT_STATE;
     ids[n++] = PROP_OUT_OF_SERVICE;
-    if (is_analog(otype))     ids[n++] = PROP_UNITS;
+    if (is_analog(otype))     { ids[n++] = PROP_UNITS; ids[n++] = PROP_COV_INCREMENT; }
     if (has_polarity(otype))  ids[n++] = PROP_POLARITY;
     if (is_multistate(otype)) ids[n++] = PROP_NUMBER_OF_STATES;
     if (is_commandable(otype)) { ids[n++] = PROP_PRIORITY_ARRAY; ids[n++] = PROP_RELINQUISH_DEF; }
@@ -304,9 +312,11 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
         }
         case PROP_PROTO_SERVICES: {
             uint8_t b[5] = {0};        /* 40-bit BACnetServicesSupported */
+            set_bit(b, 5);                                    /* subscribeCOV (DS-COV-B) */
             set_bit(b, 12); set_bit(b, 14); set_bit(b, 15);   /* RP / RPM / WP */
             set_bit(b, 17); set_bit(b, 20);                   /* DCC / ReinitializeDevice */
             set_bit(b, 26); set_bit(b, 27);                   /* i-Am / i-Have */
+            set_bit(b, 28);                                   /* unconfirmedCOVNotification (DS-COV-B) */
             set_bit(b, 32); set_bit(b, 33); set_bit(b, 34);   /* timeSync / who-Has / who-Is */
             set_bit(b, 36);                                   /* utcTimeSync */
             return bacnet_encode_bitstring(v, b, 40);
@@ -361,6 +371,12 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
     case PROP_UNITS:
         if (!is_analog(otype)) return EP_UNKNOWN_PROPERTY;
         return bacnet_encode_enumerated(v, units);
+    case PROP_COV_INCREMENT: {
+        if (!is_analog(otype)) return EP_UNKNOWN_PROPERTY;
+        float inc = 0.1f;
+        if (io->get_cov_increment) io->get_cov_increment(otype, oinst, &inc);
+        return bacnet_encode_real(v, inc);
+    }
     case PROP_NUMBER_OF_STATES:
         if (!is_multistate(otype)) return EP_UNKNOWN_PROPERTY;
         return bacnet_encode_unsigned(v, num_states);
@@ -624,6 +640,25 @@ static int handle_write_property(const uint8_t *p, int rem, uint8_t invoke,
         return n;
     }
 
+    /* COV_Increment (REAL, analog objects) -- client-writable per DS-COV-B. */
+    if (propid == PROP_COV_INCREMENT) {
+        if (!is_analog(otype))
+            return error_pdu(out, SVC_WRITE_PROPERTY, invoke, ECLASS_PROPERTY, ECODE_UNKNOWN_PROPERTY);
+        if (rem < 1 || p[0] != OPENING_TAG(3)) return 0;
+        uint8_t tn; bool ctx; uint32_t lvt;
+        int c = bacnet_decode_tag(p + 1, rem - 1, &tn, &ctx, &lvt);
+        if (c <= 0 || ctx || tn != BACNET_TAG_REAL || lvt != 4)
+            return error_pdu(out, SVC_WRITE_PROPERTY, invoke, ECLASS_PROPERTY, ECODE_INVALID_DATA_TYPE);
+        float inc;
+        if (bacnet_decode_real(p + 1 + c, rem - 1 - c, &inc) < 0)
+            return error_pdu(out, SVC_WRITE_PROPERTY, invoke, ECLASS_PROPERTY, ECODE_INVALID_DATA_TYPE);
+        int r = io->set_cov_increment ? io->set_cov_increment(otype, oinst, inc) : 2;
+        if (r == 1) return error_pdu(out, SVC_WRITE_PROPERTY, invoke, ECLASS_PROPERTY, ECODE_VALUE_OUT_OF_RANGE);
+        if (r != 0) return error_pdu(out, SVC_WRITE_PROPERTY, invoke, ECLASS_PROPERTY, ECODE_WRITE_ACCESS_DENIED);
+        int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_WRITE_PROPERTY;
+        return n;
+    }
+
     if (propid != PROP_PRESENT_VALUE) {
         /* known-but-read-only -> write-access-denied; otherwise unknown-property. */
         uint32_t co = prop_in_object(otype, false, propid)
@@ -729,6 +764,57 @@ static int handle_rd(const uint8_t *p, int rem, uint8_t invoke,
         return error_pdu(out, SVC_RD, invoke, ECLASS_SECURITY, ECODE_PASSWORD_FAILURE);
     if (rt) rt->reinit_request = true;
     int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_RD;
+    return n;
+}
+
+/* ---- SubscribeCOV (DS-COV-B, v1.7.2) ------------------------------------- */
+/* Decode a SubscribeCOV (clause 13.14) and hand it to the transport's
+ * subscription sink (rt->cov). The APDU layer validates the request shape and
+ * that the monitored object exists; the sink owns the table, lifetimes and the
+ * addressed notification path. Replies SimpleACK on success, else Error. */
+static int handle_subscribe_cov(const uint8_t *p, int rem, uint8_t invoke,
+                                const bacnet_object_io_t *io, bacnet_runtime_t *rt,
+                                uint8_t *out)
+{
+    /* [0] subscriberProcessIdentifier (Unsigned), [1] monitoredObjectIdentifier
+     * (ObjectId), [2] issueConfirmedNotifications (Boolean, opt),
+     * [3] lifetime (Unsigned seconds, opt). Tags 2 AND 3 both absent => cancel. */
+    bacnet_cov_sub_t s; memset(&s, 0, sizeof s);
+    bool have_proc = false, have_obj = false, have_conf = false, have_life = false;
+    while (rem > 0) {
+        uint8_t tn; bool ctx; uint32_t lvt;
+        int c = bacnet_decode_tag(p, rem, &tn, &ctx, &lvt);
+        if (c <= 0 || !ctx) break;
+        if ((uint32_t)(rem - c) < lvt) break;           /* value runs past the buffer */
+        if (tn == 0) {
+            if (bacnet_decode_unsigned(p + c, rem - c, lvt, &s.process_id) >= 0) have_proc = true;
+        } else if (tn == 1) {
+            if (lvt == 4 && bacnet_decode_object_id(p + c, rem - c, &s.obj_type, &s.obj_inst) >= 0)
+                have_obj = true;
+        } else if (tn == 2) {                           /* context boolean: 1 value octet */
+            uint32_t b = 0;
+            if (bacnet_decode_unsigned(p + c, rem - c, lvt, &b) >= 0) { s.confirmed = (b != 0); have_conf = true; }
+        } else if (tn == 3) {
+            if (bacnet_decode_unsigned(p + c, rem - c, lvt, &s.lifetime_s) >= 0) have_life = true;
+        }
+        p += c + lvt; rem -= c + lvt;                   /* in-bounds (guarded above) */
+    }
+    if (!have_proc || !have_obj)                        /* mandatory fields missing */
+        return error_pdu(out, SVC_SUBSCRIBE_COV, invoke, ECLASS_SERVICES, ECODE_OTHER);
+    s.cancel = (!have_conf && !have_life);
+
+    /* The monitored object must exist (the Device object has no Present_Value and
+     * is not in the io store, so a Device subscription falls through to here). */
+    const char *nm; bool w; uint16_t u, ns;
+    if (!io->info(s.obj_type, s.obj_inst, &nm, &w, &u, &ns))
+        return error_pdu(out, SVC_SUBSCRIBE_COV, invoke, ECLASS_OBJECT, ECODE_UNKNOWN_OBJECT);
+
+    if (!rt || !rt->cov)                                /* COV not wired/available */
+        return error_pdu(out, SVC_SUBSCRIBE_COV, invoke, ECLASS_SERVICES, ECODE_OTHER);
+    if (rt->cov->subscribe(rt->cov_src_addr, rt->cov_src_port, &s) != 0)
+        return error_pdu(out, SVC_SUBSCRIBE_COV, invoke, ECLASS_RESOURCES, ECODE_NO_SPACE_TO_ADD_LIST_ELEMENT);
+
+    int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_SUBSCRIBE_COV;
     return n;
 }
 
@@ -854,6 +940,42 @@ static bool whois_selects(const uint8_t *p, int rem, uint32_t inst)
     return inst >= lo && inst <= hi;
 }
 
+/* ---- COV notification encoder (DS-COV-B, v1.7.2) ------------------------- */
+/* Encode an UnconfirmedCOVNotification (clause 13.7) for one monitored object.
+ * Wire shape: [0] subscriberProcessIdentifier, [1] initiatingDeviceIdentifier,
+ * [2] monitoredObjectIdentifier, [3] timeRemaining, [4] listOfValues -- the
+ * standard COV pair Present_Value (encoded by object class) + Status_Flags. */
+int bacnet_apdu_encode_unconf_cov(uint8_t *out, uint16_t out_cap,
+                                  uint32_t process_id, uint32_t device_instance,
+                                  uint16_t obj_type, uint32_t obj_inst,
+                                  uint32_t time_remaining, float present_value,
+                                  bool in_alarm, bool fault,
+                                  bool overridden, bool out_of_service)
+{
+    /* The notification is bounded and tiny (<~48 bytes); one up-front guard. */
+    if (!out || out_cap < 64) return 0;
+    int n = 0;
+    out[n++] = PDU_UNCONFIRMED;
+    out[n++] = SVC_UNCONF_COV_NOTIF;
+    n += bacnet_encode_context_unsigned(out + n, 0, process_id);
+    n += put_context_object_id(out + n, 1, BACNET_OBJ_DEVICE, device_instance);
+    n += put_context_object_id(out + n, 2, obj_type, obj_inst);
+    n += bacnet_encode_context_unsigned(out + n, 3, time_remaining);
+    n += bacnet_encode_opening_tag(out + n, 4);                 /* listOfValues */
+        /* Present_Value */
+        n += bacnet_encode_context_unsigned(out + n, 0, PROP_PRESENT_VALUE);
+        n += bacnet_encode_opening_tag(out + n, 2);
+        n += encode_pv(out + n, obj_type, present_value);
+        n += bacnet_encode_closing_tag(out + n, 2);
+        /* Status_Flags {in-alarm, fault, overridden, out-of-service} */
+        n += bacnet_encode_context_unsigned(out + n, 0, PROP_STATUS_FLAGS);
+        n += bacnet_encode_opening_tag(out + n, 2);
+        n += bacnet_encode_status_flags(out + n, in_alarm, fault, overridden, out_of_service);
+        n += bacnet_encode_closing_tag(out + n, 2);
+    n += bacnet_encode_closing_tag(out + n, 4);
+    return n;
+}
+
 int bacnet_apdu_discovery(const uint8_t *apdu, uint16_t len,
                           const bacnet_device_info_t *dev,
                           uint8_t *out, uint16_t out_cap)
@@ -904,6 +1026,7 @@ int bacnet_apdu_process(const uint8_t *apdu, uint16_t len,
         /* communication disabled: answer only DCC / ReinitializeDevice */
         if (comms == BACNET_COMMS_DISABLED && svc != SVC_DCC && svc != SVC_RD)
             return 0;
+        if (svc == SVC_SUBSCRIBE_COV)  return handle_subscribe_cov(p, rem, invoke, io, rt, out);
         if (svc == SVC_READ_PROPERTY)  return handle_read_property(p, rem, invoke, dev, io, out, out_cap);
         if (svc == SVC_READ_PROP_MULT) return handle_read_property_multiple(p, rem, invoke, dev, io, out, out_cap);
         if (svc == SVC_WRITE_PROPERTY) return handle_write_property(p, rem, invoke, io, out);

@@ -84,19 +84,20 @@ static void adc_ensure(void) {
 // priority -- or a BMS write at another level (e.g. operator priority 8), or the
 // relinquish-default -- takes over.
 //
-//     active(P) = en wired ? en-value : in wired
+//     active(P) = inP wired AND enP
 //
-// So wiring enP to a condition lets logic RELEASE that priority at runtime
-// (enP=false) -- something a plain value link can't express, since a boolean
-// link only ever commands true/false, never null. Leaving enP unwired falls
-// back to the legacy rule "wired input commands, unwired relinquishes", so
-// existing programs are unchanged. i*/e* are slot indices; in_driven (set each
-// scan by the engine) says which are wired. Returns the effective value in *eff
-// and the active priority (1..16, or 0 = relinquished to default) in *actprio.
+// The enable is honoured whether it is wired (a live gate from logic) or left as
+// a property literal; enP defaults to true, so wiring an input alone still
+// commands, while setting enP=false RELEASES that priority -- something a plain
+// value link can't express, since a boolean link only ever commands true/false,
+// never null. An unwired input never commands (its literal would be a stuck 0).
+// i*/e* are slot indices; in_driven (set each scan by the engine) says which are
+// wired. Returns the effective value in *eff and the active priority (1..16, or
+// 0 = relinquished to default) in *actprio.
 // --------------------------------------------------------------------------
 static bool prio_active(obj_inst_t *o, int i_in, int i_en) {
-    if (o->in_driven & (1u << i_en)) return o->slots[i_en].v.b;   // explicit gate from logic
-    return (o->in_driven & (1u << i_in)) != 0;                     // legacy: a wired value commands
+    // input must be wired AND the enable (wired value or property literal) true
+    return (o->in_driven & (1u << i_in)) != 0 && o->slots[i_en].v.b;
 }
 static void bac_drive(obj_inst_t *o, bac_pt_t pt, int inst,
                       int i1, int i5, int i16, int e1, int e5, int e16,
@@ -456,9 +457,9 @@ static void ub_rgb(obj_inst_t *o) {
 // DAC write exists only where there is a DAC (ESP32-WROOM). On the C6/S3 the pin
 // slot is inert and `out` carries the effective command (not a 0..255 DAC code).
 static const slot_def_t sd_anaout[] = {{"pin",DIR_CONFIG,VT_FLOAT,25},{"aoInst",DIR_CONFIG,VT_FLOAT,-1},
-                                       {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,0},
-                                       {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,0},
-                                       {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,0},
+                                       {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,1},
+                                       {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,1},
+                                       {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,1},
                                        {"relinqDef",DIR_CONFIG,VT_FLOAT,0},
                                        {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
@@ -562,9 +563,9 @@ static const slot_def_t sd_curve[] = {{"in",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT
                                       {"x14",DIR_CONFIG,VT_FLOAT,0}, {"y14",DIR_CONFIG,VT_FLOAT,0},
                                       {"x15",DIR_CONFIG,VT_FLOAT,0}, {"y15",DIR_CONFIG,VT_FLOAT,0}};
 static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
-                                      {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,0},
-                                      {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,0},
-                                      {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,0},
+                                      {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,1},
+                                      {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,1},
+                                      {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,1},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
                                       {"out",DIR_OUT,VT_BOOL,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 // Onboard addressable-LED GPIO default: S3 DevKitC-1 = 48, C6 = 8 (WROOM has
@@ -580,15 +581,15 @@ static const slot_def_t sd_bacsrv[]= {{"instance",DIR_CONFIG,VT_FLOAT,100},{"por
                                       {"vendor",DIR_CONFIG,VT_FLOAT,0},{"enabled",DIR_CONFIG,VT_BOOL,1},
                                       {"online",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_bacav[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
-                                      {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,0},
-                                      {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,0},
-                                      {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,0},
+                                      {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,1},
+                                      {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,1},
+                                      {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,1},
                                       {"relinqDef",DIR_CONFIG,VT_FLOAT,0},
                                       {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
-                                      {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,0},
-                                      {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,0},
-                                      {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,0},
+                                      {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,1},
+                                      {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,1},
+                                      {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,1},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
                                       {"out",DIR_OUT,VT_BOOL,0},{"prio",DIR_OUT,VT_FLOAT,0}};
 // Network data sharing (v1.6.0). Peer is addressed by IPv4 octets (0-255) +

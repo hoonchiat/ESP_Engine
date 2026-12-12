@@ -5,8 +5,9 @@ configured from a browser **wiresheet**. You drag function-block objects onto a
 sheet, and wire their slots together — each change applies to the running engine
 immediately, and the device keeps running that logic on a fixed scan straight from
 flash, with no PC or browser needed after. Points are also exposed over
-**BACnet/IP** for a building controller to read and command, and a unit can share
-live values with **other ESP_Engine units** on the same network.
+**BACnet/IP** for a building controller to read, command, and **subscribe to for
+change-of-value (COV)** updates, and a unit can share live values with **other
+ESP_Engine units** on the same network.
 
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
 device joins your network on boot and serves the wiresheet at its IP.

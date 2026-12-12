@@ -57,6 +57,13 @@ bool bacnet_objects_active_priority(uint16_t type, uint32_t instance, int *prio)
 typedef void (*bacnet_output_observer_t)(uint16_t type, uint32_t instance, float effective);
 void bacnet_objects_set_output_observer(bacnet_output_observer_t cb);
 
+/* COV change-generation: a monotonic counter bumped whenever any object's
+ * COV-relevant state (effective Present_Value or Out_Of_Service) changes. The
+ * BACnet bridge gates change-of-value detection on it — when the counter is
+ * unchanged no point has moved, so the per-subscription scan can be skipped.
+ * A single word, read without locking (naturally atomic on the 32-bit MCU). */
+uint32_t bacnet_objects_cov_gen(void);
+
 #ifdef __cplusplus
 }
 #endif

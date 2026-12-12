@@ -387,13 +387,25 @@ Points exposed (instances **0–7** each, plus **AO 0–1** on WROOM):
   input/output object (`-1` = don't publish).
 - **`BACnetAV` / `BACnetBV` / `BinaryOutput` / `AnalogOutput`** are **commandable**:
   each has a 16-level BACnet priority array. Wire **`in1`/`in5`/`in16`** to command
-  priorities 1/5/16 from the engine (an unwired input relinquishes that level, so a
-  BMS write at e.g. priority 8 takes over). Each has a boolean **enable gate**
-  **`en1`/`en5`/`en16`**: wire it to a condition to **release that priority at
-  runtime** (gate false ⇒ NULL/relinquish) — something a value link alone can't do;
-  leave it unwired and the priority behaves as before. `out` is the arbitrated
-  effective value and `prio` shows which priority is driving it (0 = relinquished to
-  `relinqDef`).
+  priorities 1/5/16 from the engine. A priority commands only when its input is
+  **wired** *and* its **enable gate** **`en1`/`en5`/`en16`** is **true** — the gates
+  **default true**, so wiring an input commands as you'd expect. Drive an enable gate
+  from a condition to **release that priority at runtime** (gate false ⇒
+  NULL/relinquish) — something a value link alone can't do; a BMS write at e.g.
+  priority 8 then takes over. `out` is the arbitrated effective value and `prio`
+  shows which priority is driving it (0 = relinquished to `relinqDef`).
+
+### Change-of-Value (COV)
+
+A BMS can **subscribe** to any point (`SubscribeCOV`) and the unit **pushes an
+`UnconfirmedCOVNotification`** rather than making the client poll: one immediately on
+subscribe, then one whenever the value changes significantly — for analog points by
+at least the point's **`COV_Increment`** (a writable BACnet property, default
+**0.1**), for binary points on any change, plus any status-flag change. The
+subscription's lifetime counts down (capped at 24 h; a 0/absent lifetime defaults to
+1 h), and subscribing again with neither a confirmed flag nor a lifetime **cancels**
+it. Up to **16** subscriptions at once, and notifications run on the network core so
+they don't stretch the control scan.
 
 Check status over serial with **`bacnet_status`** (running state, device id,
 ip:port, object count) or over HTTP at `GET /api/bacnet`. See

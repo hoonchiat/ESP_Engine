@@ -1,12 +1,12 @@
 # BACnet Protocol Implementation Conformance Statement (PICS)
 
-**Date:** 2026-12-11
+**Date:** 2026-12-12
 **Vendor Name:** DIY Open BAS
 **Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
 **Product Name:** ESP_Engine
 **Product Model Number:** ESP32-C6 / ESP32-WROOM / ESP32-S3
-**Application Software Version:** 1.7.1
-**Firmware Revision:** 1.7.1 (built on ESP-IDF v5.4.4)
+**Application Software Version:** 1.7.2
+**Firmware Revision:** 1.7.2 (built on ESP-IDF v5.4.4)
 **BACnet Protocol Revision:** 23
 
 > Format follows ASHRAE Standard 135 Annex A. The identity fields the Device
@@ -50,6 +50,7 @@ effective value.
 | DS-RP-B   | Data Sharing — ReadProperty             | B (executes) |
 | DS-RPM-B  | Data Sharing — ReadPropertyMultiple     | B (executes) |
 | DS-WP-B   | Data Sharing — WriteProperty            | B (executes) |
+| DS-COV-B  | Data Sharing — Change of Value (SubscribeCOV execute, COVNotification initiate) | B |
 | DM-DDB-B  | Device Management — Dynamic Device Binding (Who-Is / I-Am) | B |
 | DM-DOB-B  | Device Management — Dynamic Object Binding (Who-Has / I-Have) | B |
 | DM-DCC-B  | Device Management — DeviceCommunicationControl | B (executes) |
@@ -64,6 +65,8 @@ effective value.
 | ReadProperty                 |   | ✔ |
 | ReadPropertyMultiple (incl. the `all` property reference) |   | ✔ |
 | WriteProperty (commandable outputs via 16-level priority array) |   | ✔ |
+| SubscribeCOV (change-of-value subscription) |   | ✔ |
+| UnconfirmedCOVNotification (initial + on significant change) | ✔ |   |
 | DeviceCommunicationControl (with timed re-enable) |   | ✔ |
 | ReinitializeDevice (cold/warm restart) |   | ✔ |
 | Who-Is / I-Am                | ✔ (I-Am) | ✔ (Who-Is) |
@@ -73,9 +76,22 @@ effective value.
 
 I-Am is transmitted unsolicited at power-up and in response to a matching
 Who-Is. The advertised `Protocol_Services_Supported` bit string sets:
-readProperty(12), readPropertyMultiple(14), writeProperty(15),
+subscribeCOV(5), readProperty(12), readPropertyMultiple(14), writeProperty(15),
 deviceCommunicationControl(17), reinitializeDevice(20), i-Am(26), i-Have(27),
-timeSynchronization(32), who-Has(33), who-Is(34), utcTimeSynchronization(36).
+unconfirmedCOVNotification(28), timeSynchronization(32), who-Has(33), who-Is(34),
+utcTimeSynchronization(36).
+
+### Change-of-Value (DS-COV-B)
+
+A client may `SubscribeCOV` to any Analog/Binary Input, Output or Value object. The
+device replies SimpleACK and sends an **UnconfirmedCOVNotification** immediately
+(current `Present_Value` + `Status_Flags`), then on every **significant change** —
+analog: `|new − last| ≥ COV_Increment`; binary: any `Present_Value` change; plus any
+`Status_Flags` change — with `timeRemaining` counting down. The subscription
+`lifetime` is honoured and **capped at 24 h** (a 0/absent lifetime defaults to 1 h);
+a SubscribeCOV with neither the confirmed nor the lifetime field **cancels** it. Up
+to **16** concurrent subscriptions. A client requesting *confirmed* notifications is
+sent *unconfirmed* ones (ConfirmedCOVNotification is not initiated).
 
 ## 4. Segmentation Capability
 
@@ -95,9 +111,9 @@ Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
 | Object Type | Count | Instances | Dynamically Creatable/Deletable | Writable properties |
 |-------------|:-----:|:---------:|:-------------------------------:|---------------------|
 | Device            | 1 | per `BACnetServer` | No | (none) |
-| Analog Input      | 8 | 0–7 | No | Present_Value¹, Out_Of_Service |
-| Analog Output     | 2 | 0–1 | No | Present_Value² (commandable), Out_Of_Service |
-| Analog Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
+| Analog Input      | 8 | 0–7 | No | Present_Value¹, Out_Of_Service, COV_Increment |
+| Analog Output     | 2 | 0–1 | No | Present_Value² (commandable), Out_Of_Service, COV_Increment |
+| Analog Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service, COV_Increment |
 | Binary Input      | 8 | 0–7 | No | Present_Value¹, Out_Of_Service |
 | Binary Output     | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
 | Binary Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |

@@ -196,8 +196,17 @@ static void manual_save(void) {
     free(s);
 }
 
+// Validate a dotted-quad string (4 octets 0-255, no trailing junk) before we
+// store it. Rejects malformed input like "999.1.1.1" or "1.2.3.4x" at the door
+// rather than persisting junk that pollutes the picker and the NVS list.
+static bool valid_ipv4(const char *s) {
+    int a, b, c, d; char extra;
+    if (!s || sscanf(s, "%d.%d.%d.%d%c", &a, &b, &c, &d, &extra) != 4) return false;
+    return !((a | b | c | d) & ~0xff);
+}
+
 esp_err_t net_remote_manual_add(const char *ip, const char *name) {
-    if (!ip || !ip[0]) return ESP_ERR_INVALID_ARG;
+    if (!valid_ipv4(ip)) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int found = -1;
     for (int i = 0; i < s_manual_n; i++) if (strcmp(s_manual[i].ip, ip) == 0) { found = i; break; }
@@ -290,8 +299,8 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t ev, void *data) {
         if (d->op_code != 0x01 && d->op_code != 0x00) break;
         if (d->payload_len <= 0 || d->data_len < 0) break;
         int total = d->payload_len;
+        if (total > WS_ACC_MAX - 1) { p->acc_len = 0; break; }   // runaway frame: drop (also guards total+1)
         if (total + 1 > p->acc_cap) {
-            if (total + 1 > WS_ACC_MAX) { p->acc_len = 0; break; }   // runaway frame: drop
             char *nb = realloc(p->acc, total + 1);
             if (!nb) { p->acc_len = 0; break; }
             p->acc = nb; p->acc_cap = total + 1;
@@ -770,7 +779,7 @@ char *net_remote_subs_live_json(void) {
     int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_sub_n == 0) { xSemaphoreGive(s_lock); return NULL; }
-    size_t cap = (size_t)s_sub_n * 80 + 8;
+    size_t cap = (size_t)s_sub_n * 96 + 8;   // worst-case entry ~91 bytes
     char *buf = malloc(cap);
     if (!buf) { xSemaphoreGive(s_lock); return NULL; }
     int len = 0;
