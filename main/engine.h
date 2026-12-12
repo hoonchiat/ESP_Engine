@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define ESP_ENGINE_VERSION "1.7.2"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+#define ESP_ENGINE_VERSION "1.8.0-dev"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
@@ -59,6 +59,9 @@ typedef struct obj_inst {
     void      *hw, *hw2;             // runtime HW handles (not persisted)
     int        hw_aux;               // runtime HW aux (e.g. ADC channel)
     uint16_t   in_driven;            // runtime: bitmask of IN slots fed by a link this scan
+    char      *expr;                 // Formula source string (heap; persisted in JSON, NOT the struct).
+                                     // Lifecycle: strdup'd in parse_object, compiled to RPN in o->hw by
+                                     // bd_formula, freed by ub_formula + the apply/add_object error paths.
 } obj_inst_t;
 
 // src_idx/dst_idx: the src/dst object's *array index* (resolved from the ids at
@@ -94,6 +97,10 @@ esp_err_t engine_clear(void);                // empty program + persist
 esp_err_t engine_set_slot(uint16_t id, const char *slot, double value, char *err, size_t errlen);
 // Same, addressing the slot by index (RemoteOutput writes reach a peer this way).
 esp_err_t engine_set_slot_idx(uint16_t id, int idx, double value, char *err, size_t errlen);
+// Live-edit a Formula object's expression (no reprogram): validates+recompiles the
+// RPN under the scan lock, forces a recompute next scan, and persists. id must be a
+// Formula object; an invalid expression is rejected with a columned reason in err.
+esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errlen);
 
 // Live incremental structural edits (wiresheet add/delete between scans, no full
 // reprogram -- other objects keep their runtime state + HW). Each validates, mutates

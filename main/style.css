@@ -155,6 +155,11 @@ body{
 #props .del:hover{border-color:var(--bad)}
 .hint{color:var(--mut);font-size:11px;margin-top:14px;line-height:1.6}
 .hint code{background:var(--panel2);padding:1px 4px;border-radius:4px}
+/* Formula object: expression input + validity badge */
+#props input.formula{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+#props .fbadge{font-size:11px;margin-top:4px;min-height:14px}
+#props .fbadge.ok{color:var(--good)}
+#props .fbadge.err{color:var(--bad)}
 
 /* RemoteInput/RemoteOutput binding picker (v1.6.0 network data sharing) */
 #props .remote{margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}

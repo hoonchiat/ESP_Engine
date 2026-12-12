@@ -5,6 +5,7 @@ idf_component_register(
          "console_cmds.c"
          "engine.c"
          "objects.c"
+         "expr.c"
          "web_api.c"
          "bacnet_bridge.c"
          "dash_store.c"

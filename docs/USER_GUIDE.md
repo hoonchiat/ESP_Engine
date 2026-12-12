@@ -166,6 +166,28 @@ device is running, and each change is validated and persisted to NVS as it happe
 A rejected change (e.g. a pin invalid on this chip) is reported on the status line
 and leaves the device unchanged. To take back a mistake, use **Undo** (below).
 
+### Formula object — type a math expression
+
+Add a **Formula** object (Control group) to compute `out = f(X, Y, Z)` from three
+float inputs. Wire `X`, `Y`, `Z` from other objects (or type constants into the unwired
+ones), and type the expression in the property panel's **formula** field. A badge shows
+`compiled ✓` when it's accepted, or the reason and the **column** of the error when it
+isn't — a rejected expression leaves the previously accepted one running.
+
+- **Variables** `X Y Z` (case-insensitive), **constants** `pi` `e`.
+- **Operators** `+ - * / % ^` and unary `-`; **comparisons** `< > <= >= == !=` give
+  `1`/`0`, so they pair with `if(...)`.
+- **Functions:** `abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round
+  sign` (1 arg), `min max pow atan2 mod` (2 args), `clamp(v,lo,hi)` and `if(cond,a,b)`
+  (3 args). Trig is in **radians**.
+- Examples: `X*Y + Z` · `(X+Y+Z)/3` · `clamp(X,0,100)` · `if(X>Y,X,Y)` · `X*9/5+32` ·
+  `sqrt(X*X + Y*Y)`.
+
+The expression is **compiled once** and re-evaluated only when an input changes, so it
+adds almost nothing to the scan. Division or `mod` by zero gives `0`, and other math
+edge cases are guarded so a formula can never fault the scan. See **OBJECT_GUIDE** →
+*Formula* for the full syntax and the limit-guard table.
+
 ### Cut, copy, paste & duplicate
 - **Rubber-band** drag selects several objects; click one to select it.
 - **Right-click** the canvas for **Cut / Copy / Paste / Duplicate**, plus the

@@ -344,6 +344,50 @@ static esp_err_t slot_post(httpd_req_t *req) {
     return re;
 }
 
+// POST /api/expr {id, expr} -> live-edit a Formula object's expression (no reprogram).
+// A bad expression is rejected with the engine's columned reason.
+static esp_err_t expr_post(httpd_req_t *req) {
+    httpd_resp_set_type(req, "application/json");
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
+    int total = req->content_len;
+    if (total <= 0 || total > 512) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
+    }
+    char buf[513];
+    int got = 0;
+    while (got < total) {
+        int r = httpd_req_recv(req, buf + got, total - got);
+        if (r <= 0) { httpd_resp_set_status(req, "400 Bad Request");
+                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
+        got += r;
+    }
+    buf[total] = '\0';
+    cJSON *j = cJSON_ParseWithLength(buf, total);
+    if (!j) { httpd_resp_set_status(req, "400 Bad Request");
+              return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"invalid JSON\"}"); }
+    cJSON *jid = cJSON_GetObjectItem(j, "id");
+    const char *expr = cJSON_GetStringValue(cJSON_GetObjectItem(j, "expr"));
+    char err[128] = {0};
+    esp_err_t e;
+    if (cJSON_IsNumber(jid)) e = engine_set_expr((uint16_t)jid->valuedouble, expr ? expr : "", err, sizeof(err));
+    else { snprintf(err, sizeof(err), "missing id"); e = ESP_FAIL; }
+    cJSON_Delete(j);
+    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_set_status(req, "400 Bad Request");
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", false);
+    cJSON_AddStringToObject(r, "error", err[0] ? err : "failed");
+    char *s = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
+    free(s);
+    return re;
+}
+
 // POST /api/edit {"op":...} -- live incremental wiresheet edits (add/delete an object
 // or link, move, rename, scan rate) applied to the RUNNING program between scans, so
 // the Program button is no longer needed. Invalid edits are rejected here with the
@@ -725,6 +769,7 @@ void web_api_register(httpd_handle_t server) {
     static const httpd_uri_t psubs = { .uri = "/api/peersubs", .method = HTTP_POST, .handler = peersubs_post };
     static const httpd_uri_t pwr   = { .uri = "/api/peerwrite",.method = HTTP_POST, .handler = peerwrite_post };
     static const httpd_uri_t edit  = { .uri = "/api/edit",     .method = HTTP_POST, .handler = edit_post };
+    static const httpd_uri_t xpr   = { .uri = "/api/expr",     .method = HTTP_POST, .handler = expr_post };
     httpd_register_uri_handler(server, &meta);
     httpd_register_uri_handler(server, &pget);
     httpd_register_uri_handler(server, &xget);
@@ -740,6 +785,7 @@ void web_api_register(httpd_handle_t server) {
     httpd_register_uri_handler(server, &psubs);
     httpd_register_uri_handler(server, &pwr);
     httpd_register_uri_handler(server, &edit);
+    httpd_register_uri_handler(server, &xpr);
     // Pin the live-value broadcaster to the network core so its periodic JSON
     // build + async sends never land on the engine core (no-op on C6).
     xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, CORE_NET);

@@ -511,7 +511,7 @@ function addNode(type, x, y) {
   pushUndo();
   const t = typeDef(type);
   const n = { id: nextId++, type, name: uniqueName(type), order: nodes.length,
-              x: Math.round(x), y: Math.round(y), vals: {} };
+              x: Math.round(x), y: Math.round(y), vals: {}, expr: "" };
   t.slots.forEach(s => { if (s.dir !== "out") n.vals[s.name] = (s.type === "bool") ? (s.def !== 0) : s.def; });
   nodes.push(n);
   selectOnly(n.id); redraw(); commitAddObj(n); return n;   // apply live; reverts on reject
@@ -557,7 +557,8 @@ function setStatus(msg, cls, autoMs) {
 
 // ---------- live structural edits (POST /api/edit, applied between scans) ----------
 const objForDevice = (n, order) => ({ id: n.id, type: n.type, name: n.name,
-  order: order != null ? order : n.order, x: n.x, y: n.y, slots: n.vals });
+  order: order != null ? order : n.order, x: n.x, y: n.y, slots: n.vals,
+  ...(n.expr ? { expr: n.expr } : {}) });
 async function apiEdit(body) {
   try {
     const r = await fetch("/api/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -597,6 +598,16 @@ function liveSet(id, slot, value) {
     .then(r => r.json())
     .then(j => setStatus(j.ok ? ("set " + slot + " ✓") : ("set failed: " + (j.error || "")), j.ok ? "ok" : "err", j.ok ? 2000 : 4000))
     .catch(() => setStatus("set failed", "err", 4000));
+}
+
+// live-edit a Formula object's expression on the device (no reprogram). Returns the
+// device's {ok, error} so the property panel can show a validity badge + the column.
+async function liveSetExpr(id, expr) {
+  try {
+    const r = await fetch("/api/expr", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, expr }) });
+    return await r.json();
+  } catch (e) { return { ok: false, error: "network" }; }
 }
 
 // A dashboard widget just wrote a slot live (via ENG.slotWrite). Mirror the new
@@ -663,6 +674,33 @@ function renderProps() {
     });
   });
   p.appendChild(nameI);
+
+  // Formula: a free-text expression over X/Y/Z, compiled live on the device via
+  // POST /api/expr. The device keeps its last-accepted expression on a rejection,
+  // so n.expr (the model) is updated only when the device accepts the new text.
+  if (n.type === "Formula") {
+    const fl = document.createElement("label"); fl.textContent = "formula   out = f(X, Y, Z)"; p.appendChild(fl);
+    const fi = document.createElement("input"); fi.type = "text"; fi.className = "formula"; fi.value = n.expr || "";
+    fi.placeholder = "e.g.  X*Y + Z"; fi.spellcheck = false; fi.autocapitalize = "off"; fi.autocomplete = "off";
+    p.appendChild(fi);
+    const badge = document.createElement("div"); badge.className = "fbadge"; p.appendChild(badge);
+    const setBadge = (ok, msg) => { badge.textContent = msg; badge.className = "fbadge " + (ok ? "ok" : "err"); };
+    if (n.expr) setBadge(true, "compiled ✓");
+    fi.addEventListener("change", () => {
+      const v = fi.value.trim();
+      if (v === (n.expr || "")) return;
+      liveSetExpr(n.id, v).then(r => {
+        if (r.ok) { n.expr = v; setBadge(true, v ? "compiled ✓" : "cleared"); redraw(); }
+        else setBadge(false, r.error || "rejected");
+      });
+    });
+    const fh = document.createElement("div"); fh.className = "hint";
+    fh.innerHTML = "Vars <code>X Y Z</code> · ops <code>+ - * / % ^</code> · compare <code>&lt; &gt; &lt;= &gt;= == !=</code> (→1/0)<br>" +
+      "funcs: <code>abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round sign " +
+      "min max pow atan2 mod clamp(v,lo,hi) if(c,a,b)</code> · consts <code>pi e</code><br>" +
+      "guards: ÷0 and mod 0 → 0 · recomputes only when X/Y/Z change";
+    p.appendChild(fh);
+  }
 
   // RemoteInput/RemoteOutput: a Device -> Object -> Slot picker drives the hidden
   // ip1..4 / remId / remIdx slots, so the engineer never types raw octets.
@@ -1107,7 +1145,7 @@ function stampCluster(srcNodes, srcLinks, place) {
     // disabled); the user picks a free pin or instance after pasting (#12).
     for (const k of ["pin", "inst", "aiInst", "biInst", "boInst", "aoInst"]) if (k in vals) vals[k] = -1;
     const n = { id: nextId++, type: c.type, name: uniqueName(c.name), order: nodes.length,
-                x: Math.round(pos.x), y: Math.round(pos.y), vals };
+                x: Math.round(pos.x), y: Math.round(pos.y), vals, expr: c.expr || "" };
     idMap[c.id] = n.id; nodes.push(n); newNodes.push(n); sel.add(n.id);
   }
   for (const l of srcLinks)
@@ -1134,7 +1172,7 @@ function pasteClip() {
 function serialize() {
   return {
     scan_ms: Number($("scanMs").value) || 50,
-    objects: nodes.map((n, i) => ({ id: n.id, type: n.type, name: n.name, order: i, x: n.x, y: n.y, slots: n.vals })),
+    objects: nodes.map((n, i) => ({ id: n.id, type: n.type, name: n.name, order: i, x: n.x, y: n.y, slots: n.vals, ...(n.expr ? { expr: n.expr } : {}) })),
     links: links.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
   };
 }
@@ -1170,7 +1208,7 @@ async function wsRestore(json, label) {
   const ops = [];
   for (const [k, l] of curL) if (!tgtL.has(k)) ops.push({ op: "delLink", link: { dst: l.dst, dstSlot: l.dstSlot } });
   for (const [id] of curO) if (!tgtO.has(id)) ops.push({ op: "delObj", id });
-  for (const [id, o] of tgtO) if (!curO.has(id)) ops.push({ op: "addObj", obj: { id: o.id, type: o.type, name: o.name, order: o.order, x: o.x, y: o.y, slots: o.slots } });
+  for (const [id, o] of tgtO) if (!curO.has(id)) ops.push({ op: "addObj", obj: { id: o.id, type: o.type, name: o.name, order: o.order, x: o.x, y: o.y, slots: o.slots, ...(o.expr ? { expr: o.expr } : {}) } });
   for (const [k, l] of tgtL) if (!curL.has(k)) ops.push({ op: "addLink", link: { src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot } });
   if ((Number(t.scan_ms) || 50) !== (Number($("scanMs").value) || 50)) ops.push({ op: "scan", ms: Number(t.scan_ms) || 50 });
   loadProgram(t);                                  // optimistic local model = the snapshot
@@ -1296,7 +1334,7 @@ function captureGroup() {
   const ns = nodes.filter(n => sel.has(n.id));
   const ls = links.filter(l => sel.has(l.src) && sel.has(l.dst));
   return JSON.parse(JSON.stringify({
-    nodes: ns.map(n => ({ id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, vals: n.vals })),
+    nodes: ns.map(n => ({ id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, vals: n.vals, ...(n.expr ? { expr: n.expr } : {}) })),
     links: ls.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
   }));
 }
@@ -1442,7 +1480,7 @@ function loadProgram(p) {
   for (const o of (p.objects || [])) {
     if (!typeDef(o.type)) continue;
     const n = { id: o.id, type: o.type, name: o.name || o.type, order: o.order || 0,
-                x: o.x || 20, y: o.y || 20, vals: {} };
+                x: o.x || 20, y: o.y || 20, vals: {}, expr: o.expr || "" };
     typeDef(o.type).slots.forEach(s => { if (s.dir !== "out") {
       const v = o.slots ? o.slots[s.name] : undefined;
       n.vals[s.name] = (v !== undefined) ? v : (s.type === "bool" ? (s.def !== 0) : s.def);
@@ -1588,6 +1626,7 @@ window.ENG = {
   nodeById:    (id) => nodeById(id),
   isProgrammed:() => true,   // every wiresheet object is applied live now
   slotWrite:   (id, slot, value) => { syncVal(id, slot, value); liveSet(id, slot, value); },
+  setExpr:     (id, expr) => liveSetExpr(id, expr),
   onLive:      (cb) => liveSubs.add(cb),
   offLive:     (cb) => liveSubs.delete(cb),
   onReady:     (cb) => { if (META) { try { cb(); } catch (e) {} } else readySubs.add(cb); },
