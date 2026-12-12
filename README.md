@@ -45,7 +45,7 @@ See the **[Object Guide](docs/OBJECT_GUIDE.md)** for every slot and default.
 | Group | Objects |
 | --- | --- |
 | **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095) |
-| **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter` |
+| **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter`, and **`Formula`** (type a math expression `out = f(X,Y,Z)`) |
 | **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable AO on every chip; also drives a **DAC** pin on the WROOM) — outputs are **commandable** (16-level BACnet priority array) |
 | **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
 | **Remote** | `RemoteAnalogInput` / `RemoteBinaryInput` (read a live slot on another ESP_Engine unit), `RemoteAnalogOutput` / `RemoteBinaryOutput` (write one) — bound by Device → Object → Slot, with an `online` flag |
@@ -162,6 +162,7 @@ Prompt `engine>` on UART0 (115200 baud):
 | --- | --- |
 | `main/engine.c/.h` | program model, scan task, NVS persistence, JSON, validation |
 | `main/objects.c/.h` | object-type table, eval functions, GPIO/ADC/RMT binding |
+| `main/expr.c/.h` | Formula expression compiler (→ RPN) + evaluator |
 | `main/web_api.c/.h` | `/api/*` + `/ws` handlers |
 | `main/web_server.c/.h` | HTTP server + embedded asset serving |
 | `main/bacnet_bridge.c/.h` | BACnet/IP server + engine publish/read bridge |

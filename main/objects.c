@@ -2,8 +2,10 @@
 #include "objects.h"
 #include "bacnet_bridge.h"
 #include "net_remote.h"
+#include "expr.h"
 
 #include <string.h>
+#include <stdlib.h>
 
 #include "driver/gpio.h"
 #include "esp_adc/adc_oneshot.h"
@@ -496,6 +498,40 @@ static void ub_anaout(obj_inst_t *o) { if (o->hw) { dac_oneshot_del_channel((dac
 #endif
 
 // --------------------------------------------------------------------------
+// Formula: out = f(X,Y,Z) for a user-typed expression. The source string lives
+// in o->expr (strdup'd at parse); bind compiles it ONCE to an RPN program kept in
+// o->hw, so a scan never re-parses text. The eval recomputes only when an input
+// changes (state[0..2]=last X/Y/Z, state[3]=primed). A bad expression is rejected
+// at apply/live-edit; if o->hw is ever NULL here, out holds 0.
+// --------------------------------------------------------------------------
+static esp_err_t bd_formula(obj_inst_t *o) {
+    if (o->hw) { expr_free((expr_program_t *)o->hw); o->hw = NULL; }
+    if (o->expr && o->expr[0]) {
+        char eb[48]; int col = 0;
+        o->hw = expr_compile(o->expr, eb, sizeof eb, &col);   // NULL if invalid (already validated at apply)
+        if (!o->hw) ESP_LOGW(TAG, "formula compile failed for '%s': %s (col %d)", o->name, eb, col);
+    }
+    o->state[3] = 0.0f;   // force a recompute on the next scan
+    return ESP_OK;        // never fail the whole program over one formula
+}
+static void ub_formula(obj_inst_t *o) {
+    // Free ONLY the compiled program. o->expr is the source string and must survive
+    // an unbind -- apply_slot_locked() does unbind+bind on every live slot edit, and
+    // bd_formula recompiles from o->expr. The string is freed at program-destruction
+    // sites (engine.c: del_object, the apply/clear swap, and the apply error paths).
+    if (o->hw) { expr_free((expr_program_t *)o->hw); o->hw = NULL; }
+}
+static void ev_formula(obj_inst_t *o, float dt) {
+    (void)dt;
+    float x = o->slots[0].v.f, y = o->slots[1].v.f, z = o->slots[2].v.f;
+    // Recompute only when an input changed since the last eval (scope's requirement).
+    if (o->state[3] != 0.0f && x == o->state[0] && y == o->state[1] && z == o->state[2]) return;
+    o->state[0] = x; o->state[1] = y; o->state[2] = z; o->state[3] = 1.0f;
+    o->slots[3].v.f = o->hw ? expr_eval((const expr_program_t *)o->hw, x, y, z) : 0.0f;
+    // A non-finite result (e.g. ln of a negative) is zeroed by the scan-level backstop.
+}
+
+// --------------------------------------------------------------------------
 // slot definitions
 // --------------------------------------------------------------------------
 static const slot_def_t sd_binin[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"pull",DIR_CONFIG,VT_FLOAT,1},
@@ -520,6 +556,10 @@ static const slot_def_t sd_rl[]    = {{"rate",DIR_CONFIG,VT_FLOAT,10},{"target",
 // sd_add2 (a,b float -> out float), sd_cmp (a,b float -> out bool) and sd_gate2
 // (a,b bool -> out bool) are reused across the math / compare / logic families.
 static const slot_def_t sd_math1[] = {{"a",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+// Formula: three float inputs X/Y/Z -> one float out. The expression itself is not a
+// slot (slots are numeric); it lives in o->expr and is edited via the property panel.
+static const slot_def_t sd_formula[]={{"X",DIR_IN,VT_FLOAT,0},{"Y",DIR_IN,VT_FLOAT,0},
+                                      {"Z",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_delay[] = {{"delayMs",DIR_CONFIG,VT_FLOAT,1000},{"in",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_oneshot[]={{"pulseMs",DIR_CONFIG,VT_FLOAT,1000},{"in",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_srlatch[]={{"set",DIR_IN,VT_BOOL,0},{"reset",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
@@ -670,6 +710,7 @@ static const obj_type_t TYPES[] = {
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },
     {"Ramp",         CAT_CONTROL, 6, sd_ramp,   ev_ramp,   NULL,      NULL  },
     {"RateLimiter",  CAT_CONTROL, 3, sd_rl,     ev_rl,     NULL,      NULL  },
+    {"Formula",      CAT_CONTROL, 4, sd_formula,ev_formula,bd_formula,ub_formula},
     {"BinaryOutput", CAT_OUTPUT, 11, sd_binout, ev_binout, bd_binout, NULL  },
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
 #if SOC_DAC_SUPPORTED

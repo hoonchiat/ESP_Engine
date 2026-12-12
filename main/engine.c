@@ -4,6 +4,7 @@
 #include "bacnet_bridge.h"
 #include "app_cores.h"   // CORE_ENGINE / CORE_NET task affinity (no-op on single-core)
 #include "net_remote.h"  // cross-device data sharing (RemoteInput/RemoteOutput targets)
+#include "expr.h"        // Formula object: compile/validate the user expression
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -295,7 +296,7 @@ static void sb_qstr(sbuf_t *s, const char *p) {
 char *engine_program_json(void) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     sbuf_t s;
-    sb_init(&s, 64 + (s_prog ? (size_t)s_prog->obj_count * 220 + (size_t)s_prog->link_count * 52 : 0));
+    sb_init(&s, 64 + (s_prog ? (size_t)s_prog->obj_count * 360 + (size_t)s_prog->link_count * 52 : 0));
     sb_cstr(&s, "{\"scan_ms\":");
     sb_int(&s, s_prog ? s_prog->scan_ms : 50);
     sb_cstr(&s, ",\"objects\":[");
@@ -322,7 +323,9 @@ char *engine_program_json(void) {
             if (t->slots[sidx].type == VT_BOOL) sb_cstr(&s, o->slots[sidx].v.b ? "true" : "false");
             else                                sb_float(&s, o->slots[sidx].v.f);
         }
-        sb_cstr(&s, "}}");
+        sb_cstr(&s, "}");                                 // close "slots"
+        if (o->expr && o->expr[0]) { sb_cstr(&s, ",\"expr\":"); sb_qstr(&s, o->expr); }
+        sb_cstr(&s, "}");                                 // close object
     }
     sb_cstr(&s, "],\"links\":[");
     first = true;
@@ -518,6 +521,9 @@ static const char *parse_object(program_t *np, cJSON *jo) {
     cJSON *jx = cJSON_GetObjectItem(jo, "x"); o->x = cJSON_IsNumber(jx) ? (int16_t)jx->valuedouble : 0;
     cJSON *jy = cJSON_GetObjectItem(jo, "y"); o->y = cJSON_IsNumber(jy) ? (int16_t)jy->valuedouble : 0;
     o->hw = NULL; o->hw2 = NULL; o->hw_aux = -1;
+    // NB: plain assignment, never free() -- a slot vacated by del_object's tail shift
+    // can still hold a duplicate expr pointer that a live object owns.
+    o->expr = NULL;
     memset(o->state, 0, sizeof(o->state));
     init_obj_slots(o);
 
@@ -527,6 +533,15 @@ static const char *parse_object(program_t *np, cJSON *jo) {
         if (si < 0 || t->slots[si].dir == DIR_OUT) continue;
         if (t->slots[si].type == VT_BOOL) o->slots[si].v.b = cJSON_IsTrue(sv) || (cJSON_IsNumber(sv) && sv->valuedouble != 0);
         else                              o->slots[si].v.f = (float)sv->valuedouble;
+    }
+    // Formula source string (heap). Done LAST so any earlier error-return above never
+    // leaves a dangling strdup; the apply/add_object error paths free it otherwise.
+    const char *ex = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "expr"));
+    if (ex && ex[0]) {
+        size_t n = strlen(ex);
+        if (n > EXPR_MAX_SRC) n = EXPR_MAX_SRC;   // bound; validation also rejects over-long
+        o->expr = malloc(n + 1);
+        if (o->expr) { memcpy(o->expr, ex, n); o->expr[n] = 0; }
     }
     return NULL;
 }
@@ -554,6 +569,16 @@ static const char *parse_link(program_t *np, cJSON *jl) {
     return NULL;
 }
 
+// Free a retired/rejected program: each object's Formula source string (o->expr)
+// plus the struct. o->hw (compiled RPN / HW handles) is released by objects_unbind
+// before a LIVE program is retired; a never-bound program (apply error path) has
+// o->hw == NULL, so freeing expr + the struct here is sufficient and safe.
+static void free_program(program_t *p) {
+    if (!p) return;
+    for (uint16_t i = 0; i < p->obj_count; i++) if (p->objs[i].expr) free(p->objs[i].expr);
+    free(p);
+}
+
 esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen) {
     const char *emsg = "error";
     // Optional detail appended to the error so a rejection names the offending
@@ -564,6 +589,7 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
     const char *edet_slot = NULL;  // slot name, or NULL to omit the slot
     long long   edet_val  = 0;     // offending numeric value for that slot
     int         edet_hasval = 0;   // 1 if edet_val is meaningful
+    char        fbuf[96];          // holds a formatted formula-error reason for emsg
     const char *end = json + len;
     const char *root = sk_ws(json, end);
     if (root >= end || *root != '{') { if (err) snprintf(err, errlen, "invalid JSON"); return ESP_FAIL; }
@@ -627,6 +653,14 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
 #endif
             }
             else                                           { if (!pin_is_dio(pin)) { emsg = "pin is not a valid digital GPIO on this chip"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; } }
+        }
+        // Formula: the expression must compile. Validated here so a bad formula is
+        // rejected with a column BEFORE commit; bd_formula recompiles it on bind.
+        if (!strcmp(t->name, "Formula") && o->expr && o->expr[0]) {
+            char feb[48]; int fcol = 0;
+            expr_program_t *tp = expr_compile(o->expr, feb, sizeof feb, &fcol);
+            if (!tp) { snprintf(fbuf, sizeof fbuf, "formula error: %s (col %d)", feb, fcol); emsg = fbuf; edet_name = o->name; edet_id = o->id; goto fail; }
+            expr_free(tp);
         }
     }
     // duplicate pin across objects
@@ -707,7 +741,7 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
     s_prog = np;
     objects_bind(np);
     xSemaphoreGive(s_lock);
-    if (old) free(old);
+    free_program(old);                      // frees old objects' expr strings + struct
 
     bacnet_bridge_apply_from_program(np);   // (re)configure BACnet from BACnetServer obj
     net_remote_apply_from_program(np);      // (re)snapshot RemoteInput/RemoteOutput targets
@@ -729,7 +763,9 @@ fail:
         }
     }
     ESP_LOGW(TAG, "apply rejected: %s", (err && err[0]) ? err : emsg);
-    free(np);
+    // np was never bound (o->hw all NULL), but parse_object may have strdup'd o->expr
+    // on the objects it read -- free_program releases those so a rejection doesn't leak.
+    free_program(np);
     return ESP_FAIL;
 }
 
@@ -751,7 +787,7 @@ esp_err_t engine_clear(void) {
     if (old) objects_unbind(old);
     s_prog = np;
     xSemaphoreGive(s_lock);
-    if (old) free(old);
+    free_program(old);                      // frees old objects' expr strings + struct
     bacnet_bridge_apply_from_program(np);   // no BACnetServer -> stops the server
     net_remote_apply_from_program(np);      // no RemoteInput/Output -> clears targets
     persist_schedule();
@@ -829,6 +865,44 @@ esp_err_t engine_set_slot_idx(uint16_t id, int idx, double value, char *err, siz
     return ESP_OK;
 }
 
+// Live-edit a Formula object's expression. Compile + copy the string OUTSIDE the lock
+// (so a bad expression is rejected with its column and nothing mutates on failure),
+// then swap o->expr + o->hw under the scan lock -- the scan holds s_lock across
+// run_scan, so the old compiled program is never freed mid-eval on the other core.
+esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errlen) {
+    if (!expr) expr = "";
+    size_t n = strlen(expr);
+    if (n > EXPR_MAX_SRC) { if (err) snprintf(err, errlen, "formula too long (max %d)", EXPR_MAX_SRC); return ESP_FAIL; }
+    expr_program_t *tp = NULL;   // compiled program (NULL for an empty formula)
+    char           *dup = NULL;  // owned copy of the source
+    if (n > 0) {
+        char feb[48]; int fcol = 0;
+        tp = expr_compile(expr, feb, sizeof feb, &fcol);
+        if (!tp) { if (err) snprintf(err, errlen, "formula error: %s (col %d)", feb, fcol); return ESP_FAIL; }
+        dup = malloc(n + 1);
+        if (!dup) { expr_free(tp); if (err) snprintf(err, errlen, "out of memory"); return ESP_ERR_NO_MEM; }
+        memcpy(dup, expr, n); dup[n] = 0;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    obj_inst_t *o = s_prog ? find_obj(s_prog, id) : NULL;
+    const obj_type_t *t = o ? obj_type(o->type) : NULL;
+    if (!o || !t || strcmp(t->name, "Formula") != 0) {
+        xSemaphoreGive(s_lock);
+        if (tp) expr_free(tp);
+        if (dup) free(dup);
+        if (err) snprintf(err, errlen, "object %u is not a Formula", (unsigned)id);
+        return ESP_FAIL;
+    }
+    if (o->hw)   expr_free((expr_program_t *)o->hw);
+    if (o->expr) free(o->expr);
+    o->expr = dup;        // may be NULL (empty formula)
+    o->hw   = tp;         // may be NULL (empty formula -> out holds 0)
+    o->state[3] = 0.0f;   // force a recompute on the next scan
+    xSemaphoreGive(s_lock);
+    persist_schedule();
+    return ESP_OK;
+}
+
 // Read one live slot value, addressed by index (idx>=0) or by name (idx<0). Fills
 // the resolved slot + object names so a caller can surface/verify a binding.
 bool engine_read_slot(uint16_t id, int idx, const char *name,
@@ -881,6 +955,12 @@ static int bacnet_group(const obj_type_t *t, const char **slot) {
 static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, size_t errlen) {
     const obj_type_t *t = obj_type(o->type);
     if (!t) { snprintf(err, errlen, "unknown object type"); return err; }
+    if (!strcmp(t->name, "Formula") && o->expr && o->expr[0]) {
+        char feb[48]; int fcol = 0;
+        expr_program_t *tp = expr_compile(o->expr, feb, sizeof feb, &fcol);
+        if (!tp) { snprintf(err, errlen, "formula error: %s (col %d)", feb, fcol); return err; }
+        expr_free(tp);
+    }
     for (uint16_t j = 0; j < p->obj_count; j++) {
         if (strcmp(p->objs[j].name, o->name) == 0) { snprintf(err, errlen, "duplicate object name '%s'", o->name); return err; }
         if (p->objs[j].id == o->id)                { snprintf(err, errlen, "duplicate object id %u", (unsigned)o->id); return err; }
@@ -937,7 +1017,7 @@ esp_err_t engine_add_object(struct cJSON *jo, char *err, size_t errlen) {
     const char *pe = parse_object(s_prog, jo);          // writes into objs[obj_count], no increment
     if (pe) { snprintf(err, errlen, "%s", pe); xSemaphoreGive(s_lock); return ESP_FAIL; }
     obj_inst_t *o = &s_prog->objs[s_prog->obj_count];
-    if (validate_new_object(s_prog, o, err, errlen)) { xSemaphoreGive(s_lock); return ESP_FAIL; }
+    if (validate_new_object(s_prog, o, err, errlen)) { if (o->expr) { free(o->expr); o->expr = NULL; } xSemaphoreGive(s_lock); return ESP_FAIL; }
     s_prog->obj_count++;
     const obj_type_t *t = obj_type(o->type);
     if (t && t->bind) t->bind(o);                       // HW setup for just this object
@@ -958,6 +1038,7 @@ esp_err_t engine_del_object(uint16_t id, char *err, size_t errlen) {
     obj_inst_t *o = &s_prog->objs[idx];
     const obj_type_t *t = obj_type(o->type);
     if (t && t->unbind) t->unbind(o);                   // release this object's HW
+    if (o->expr) { free(o->expr); o->expr = NULL; }     // Formula source (unbind no longer frees it)
     // drop every link that touches this object (compact in place)
     uint16_t w = 0;
     for (uint16_t r = 0; r < s_prog->link_count; r++) {

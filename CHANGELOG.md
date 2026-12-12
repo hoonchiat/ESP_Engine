@@ -3,6 +3,39 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.8.0] — 2026-12-12
+
+A new **Formula** control object: type a math expression over three float inputs and
+get a float output, re-evaluated only when an input changes.
+
+### Added
+- **Formula object** (Control). Three float inputs `X`, `Y`, `Z` → one float `out`,
+  computed from an expression you type in the property panel's **formula** field
+  (e.g. `X*Y + Z`, `clamp(X,0,100)`, `if(X>Y,X,Y)`, `X*9/5+32`, `sqrt(X*X+Y*Y)`). The
+  expression is **compiled once** to a compact token program (a tiny shunting-yard
+  compiler → RPN, evaluated by a fixed-depth stack VM — the scan never re-parses
+  text) and is **re-evaluated only when `X`, `Y`, or `Z` changes**, so an idle Formula
+  costs about three float comparisons per scan; a recompute is a few µs on the
+  FPU-equipped S3/WROOM and low-tens-of-µs on the soft-float C6.
+  - Operators `+ - * / % ^` and unary `-`; comparisons `< > <= >= == !=` (→ 1/0);
+    functions `abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round sign`
+    (1-arg), `min max pow atan2 mod` (2-arg), `clamp(v,lo,hi)` and `if(c,a,b)` (3-arg);
+    constants `pi`, `e`. Variables are case-insensitive; trig is in radians.
+  - **Limit guards** so a formula can never fault the scan: `÷0` and `mod 0` → `0`,
+    `sqrt(<0)` → `0`, `asin`/`acos` clamp to `[-1,1]`, and domain errors (`ln`/`log10`
+    of `≤0`, negative base to a fractional power) resolve to NaN, which the existing
+    scan-level backstop forces to `0`. Bounds: ≤128 chars, ≤64 tokens, nesting ≤24.
+  - **Live editing:** `POST /api/expr {id, expr}` recompiles the expression on the
+    running program with no reprogram and persists it; an invalid expression is
+    rejected with the **column** of the error. The expression round-trips through
+    `/api/program` and survives reboot (NVS).
+- New firmware module `main/expr.c` / `expr.h` (the expression compiler + evaluator),
+  and `ENG.setExpr(id, expr)` on the dashboard bridge.
+
+### Notes
+- The C6 app partition is now **~4% free** — the Formula object pulls in `libm` (and
+  soft-float on the FPU-less C6). The S3/WROOM targets keep ~15–16% free.
+
 ## [1.7.2] — 2026-12-12
 
 BACnet Change-of-Value (COV). A client can now **subscribe** to a point and get

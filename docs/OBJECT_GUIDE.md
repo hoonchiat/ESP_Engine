@@ -77,6 +77,7 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
 | **RateLimiter** | Control | `target` float | `out` float | Slew-rate limiter |
+| **Formula** | Control | `X`,`Y`,`Z` float | `out` float | Evaluate a typed math expression `out = f(X,Y,Z)` |
 | **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
 | **RgbLed** | Outputs | `r`,`g`,`b` float | — | Drive a WS2812 LED/strip |
 | **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable AO; DAC output 0–255 on WROOM (16-level priority) |
@@ -232,6 +233,49 @@ soft-start block.
 | `rate` | config | float | 10 | Maximum change per second (units/s) |
 | `target` | in | float | 0 | Desired value |
 | `out` | out | float | — | Rate-limited value (reaches `target` exactly when close) |
+
+---
+
+### Formula — typed math expression `out = f(X, Y, Z)`
+Computes one float output from a math expression you type in the property panel. The
+expression is **compiled once** (when you Program it or edit it) into a compact token
+program; each scan it is only re-evaluated when one of `X`, `Y`, `Z` actually changes,
+so an idle Formula costs ~three float comparisons. The expression is edited in the
+property panel's **formula** field (it is not a wire slot) and persists with the
+program; an invalid expression is rejected with the column of the error.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `X` | in | float | 0 | First input variable |
+| `Y` | in | float | 0 | Second input variable |
+| `Z` | in | float | 0 | Third input variable |
+| `out` | out | float | — | Result of the expression (0 while the expression is empty) |
+
+**Expression syntax**
+
+- **Variables:** `X` `Y` `Z` (case-insensitive). **Constants:** `pi`, `e`.
+- **Operators:** `+ - * / % ^` (power), unary `-`. **Comparisons:** `< > <= >= == !=`
+  evaluate to `1` (true) or `0` (false), so they combine with `if(...)`.
+- **Functions:** `abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round
+  sign` (one argument); `min max pow atan2 mod` (two); `clamp(v, lo, hi)` and
+  `if(cond, a, b)` (three). Trig is in **radians**.
+- **Limit guards** (never produce a fault): division and `mod` by `0` yield `0`;
+  `sqrt` of a negative yields `0`; `asin`/`acos` clamp their argument to `[-1, 1]`;
+  `ln`/`log10` of `≤0` and a negative base to a fractional power yield NaN, which the
+  engine's scan-level backstop then forces to `0`. All math is single-precision.
+- **Bounds:** up to 128 characters, 64 compiled tokens, nesting depth 24.
+
+Examples:
+
+| Expression | Result |
+| --- | --- |
+| `X*Y + Z` | product plus offset |
+| `(X + Y + Z) / 3` | average of the three inputs |
+| `clamp(X, 0, 100)` | limit `X` to 0–100 |
+| `if(X > Y, X, Y)` | the larger of `X`, `Y` (same as `max(X, Y)`) |
+| `X * 9/5 + 32` | °C → °F |
+| `sqrt(X*X + Y*Y)` | vector magnitude |
+| `Z * sin(X)` | amplitude `Z` at angle `X` (radians) |
 
 ---
 
