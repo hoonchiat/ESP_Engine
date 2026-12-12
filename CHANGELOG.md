@@ -3,7 +3,7 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
-## [Unreleased] — 1.8.0-dev
+## [1.8.0] — 2026-12-12
 
 A new **Formula** control object: type a math expression over three float inputs and
 get a float output, re-evaluated only when an input changes.
