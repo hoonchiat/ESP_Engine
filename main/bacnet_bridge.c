@@ -62,6 +62,143 @@ static void send_to(uint32_t ip_net, uint16_t port, const uint8_t *buf, size_t n
     to.sin_family = AF_INET; to.sin_addr.s_addr = ip_net; to.sin_port = htons(port);
     sendto(s_sock, buf, n, 0, (struct sockaddr *)&to, sizeof(to));
 }
+
+// ---------------------------------------------------------------------------
+// COV (DS-COV-B): subscription table + change detection + lifetime, all on the
+// network core. cov_subscribe() runs synchronously inside handle_npdu() and the
+// poll/tick runs in the same rx_task, so the table needs no lock. Notifications
+// are UnconfirmedCOVNotification (Option A); a client that asked for confirmed
+// still gets unconfirmed. Notifications are suppressed while BACnet comms are not
+// enabled (initiation gate), resuming when re-enabled.
+// ---------------------------------------------------------------------------
+#define COV_MAX_SUBS           16
+#define COV_MAX_PER_SRC        12       // one source address can't claim the last 4 slots (anti-DoS)
+#define COV_DEFAULT_LIFETIME_S 3600u    // 0/absent lifetime -> 1 h (table stays bounded)
+#define COV_MAX_LIFETIME_S     86400u   // cap an honoured lifetime at 24 h
+#define COV_INCREMENT_DEFAULT  0.1f     // fallback when the store exposes no per-object COV_Increment
+
+typedef struct {
+    bool     in_use;
+    uint32_t addr;          // subscriber (network byte order)
+    uint16_t port;
+    uint32_t process_id;
+    uint16_t obj_type;
+    uint32_t obj_inst;
+    bool     confirmed;     // requested confirmed? (we always send unconfirmed)
+    uint32_t lifetime_s;    // remaining seconds; counts down, dropped at 0
+    bool     have_last;     // last_val/last_flags seeded yet?
+    float    last_val;
+    uint8_t  last_flags;    // packed {in-alarm, fault, overridden, out-of-service}
+} cov_sub_t;
+static cov_sub_t s_subs[COV_MAX_SUBS];
+
+static bool cov_is_analog(uint16_t t) {
+    return t == BACNET_OBJ_ANALOG_INPUT || t == BACNET_OBJ_ANALOG_OUTPUT || t == BACNET_OBJ_ANALOG_VALUE;
+}
+static void cov_read(uint16_t type, uint32_t inst, float *pv,
+                     bool *in_alarm, bool *fault, bool *overridden, bool *oos) {
+    bool valid = true;
+    *pv = s_io ? s_io->get(type, inst, &valid) : 0.0f;
+    *in_alarm   = false;                 // no intrinsic alarming on this device
+    *fault      = !valid;
+    *overridden = false;
+    *oos        = (s_io && s_io->get_oos) ? s_io->get_oos(type, inst) : false;
+}
+static uint8_t cov_pack_flags(bool a, bool f, bool o, bool s) {
+    return (uint8_t)((a ? 1 : 0) | (f ? 2 : 0) | (o ? 4 : 0) | (s ? 8 : 0));
+}
+
+// Send a notification to one subscriber when its value changed, or unconditionally
+// on `force` (the initial notification). Updates the subscriber's last snapshot.
+static void cov_send_one(cov_sub_t *c, bool force) {
+    if (s_rt.comms_state != BACNET_COMMS_ENABLED) return;   // initiation suppressed
+    float pv; bool al, fa, ov, oos;
+    cov_read(c->obj_type, c->obj_inst, &pv, &al, &fa, &ov, &oos);
+    uint8_t flags = cov_pack_flags(al, fa, ov, oos);
+    if (!force && c->have_last) {
+        float d = pv - c->last_val; if (d < 0) d = -d;
+        bool chg_val;
+        if (cov_is_analog(c->obj_type)) {
+            float incr = COV_INCREMENT_DEFAULT;            // per-object COV_Increment (property 22)
+            if (s_io && s_io->get_cov_increment) s_io->get_cov_increment(c->obj_type, c->obj_inst, &incr);
+            chg_val = (incr > 0.0f) ? (d >= incr) : (d > 0.0f);   // 0 increment => report any change
+        } else {
+            chg_val = (pv != c->last_val);                 // binary/multistate: any change
+        }
+        if (!chg_val && flags == c->last_flags) return;
+    }
+    uint8_t apdu[64];
+    int an = bacnet_apdu_encode_unconf_cov(apdu, sizeof apdu, c->process_id, s_instance,
+                                           c->obj_type, c->obj_inst, c->lifetime_s, pv,
+                                           al, fa, ov, oos);
+    if (an <= 0) return;
+    uint8_t npdu[80];
+    int nn = npdu_encode(npdu, sizeof npdu, false, NULL, apdu, (uint16_t)an);
+    if (nn <= 0) return;
+    uint8_t out[112];
+    int on = bvlc_encode_npdu(out, sizeof out, BVLC_ORIGINAL_UNICAST, npdu, (uint16_t)nn);
+    if (on <= 0) return;
+    send_to(c->addr, c->port, out, (size_t)on);
+    c->last_val = pv; c->last_flags = flags; c->have_last = true;
+}
+
+static int cov_find(uint32_t addr, uint16_t port, uint32_t proc, uint16_t ot, uint32_t oi) {
+    for (int i = 0; i < COV_MAX_SUBS; i++) {
+        cov_sub_t *c = &s_subs[i];
+        if (c->in_use && c->addr == addr && c->port == port && c->process_id == proc &&
+            c->obj_type == ot && c->obj_inst == oi) return i;
+    }
+    return -1;
+}
+
+// COV subscription sink called by the APDU layer (rx_task context). Returns
+// 0 on success, non-zero when the table is full (-> Error(resources)).
+static int cov_subscribe(uint32_t src_addr, uint16_t src_port, const bacnet_cov_sub_t *s) {
+    int idx = cov_find(src_addr, src_port, s->process_id, s->obj_type, s->obj_inst);
+    if (s->cancel) {                       // cancellation always succeeds
+        if (idx >= 0) s_subs[idx].in_use = false;
+        return 0;
+    }
+    if (idx < 0) {                         // new subscription: claim a free slot
+        int from_src = 0;                  // per-source cap: stop one address monopolising the table
+        for (int i = 0; i < COV_MAX_SUBS; i++)
+            if (s_subs[i].in_use && s_subs[i].addr == src_addr) from_src++;
+        if (from_src >= COV_MAX_PER_SRC) return 1;   // -> Error(resources); refreshes (idx>=0) are exempt
+        for (int i = 0; i < COV_MAX_SUBS && idx < 0; i++) if (!s_subs[i].in_use) idx = i;
+        if (idx < 0) return 1;             // table full
+    }
+    cov_sub_t *c = &s_subs[idx];
+    uint32_t life = s->lifetime_s ? s->lifetime_s : COV_DEFAULT_LIFETIME_S;
+    if (life > COV_MAX_LIFETIME_S) life = COV_MAX_LIFETIME_S;
+    c->in_use = true; c->addr = src_addr; c->port = src_port;
+    c->process_id = s->process_id; c->obj_type = s->obj_type; c->obj_inst = s->obj_inst;
+    c->confirmed = s->confirmed; c->lifetime_s = life; c->have_last = false;
+    cov_send_one(c, true);                 // initial notification (current value)
+    return 0;
+}
+static const bacnet_cov_io_t s_cov = { .subscribe = cov_subscribe };
+
+// 1 Hz: count each subscription's lifetime down and drop it at zero. No sending
+// here — change notification is event-gated (cov_change_scan), not time-polled.
+static void cov_lifetime_tick(void) {
+    for (int i = 0; i < COV_MAX_SUBS; i++) {
+        cov_sub_t *c = &s_subs[i];
+        if (!c->in_use) continue;
+        if (c->lifetime_s > 0 && --c->lifetime_s == 0) c->in_use = false;
+    }
+}
+// Re-evaluate every subscription and notify the ones whose value moved. Called
+// (on CORE_NET, off the real-time scan) only when bacnet_objects_cov_gen() has
+// advanced — so it runs at the control-scan rate on a change, not at all when
+// idle. Each cov_send_one applies its own COV_Increment vs its last report.
+static void cov_change_scan(void) {
+    for (int i = 0; i < COV_MAX_SUBS; i++)
+        if (s_subs[i].in_use) cov_send_one(&s_subs[i], false);
+}
+static void cov_clear_all(void) {
+    for (int i = 0; i < COV_MAX_SUBS; i++) s_subs[i].in_use = false;
+}
+
 static void broadcast_iam(void) {
     refresh_bcast();
     uint8_t apdu[32];
@@ -78,6 +215,8 @@ static void handle_npdu(const uint8_t *npdu, uint16_t npdu_len, uint32_t from_ip
     npdu_decoded_t nd;
     if (npdu_decode(npdu, npdu_len, &nd) != 0) return;
     if (nd.network_message || !nd.apdu) return;
+    s_rt.cov_src_addr = from_ip;    // where a SubscribeCOV in this APDU would be answered
+    s_rt.cov_src_port = from_port;
     static uint8_t apdu[1476];
     int an = bacnet_apdu_process(nd.apdu, nd.apdu_len, &s_dev, s_io, &s_rt, apdu, sizeof apdu);
     if (an <= 0) return;
@@ -102,9 +241,12 @@ static void rx_task(void *arg) {
     s_rx_running = true;
     broadcast_iam();
     int64_t last = esp_timer_get_time();
+    uint32_t cov_seen = bacnet_objects_cov_gen();
     uint8_t rx[RX_BUF];
     while (!s_rx_stop) {
         struct sockaddr_in from; socklen_t fl = sizeof(from);
+        // ~50 ms recv timeout (see SO_RCVTIMEO): bounds COV change latency to about
+        // one control scan while leaving the task idle between wakes.
         int n = recvfrom(s_sock, rx, sizeof(rx), 0, (struct sockaddr *)&from, &fl);
         if (n >= BVLC_HEADER_LEN) {
             bvlc_decoded_t bv;
@@ -115,8 +257,11 @@ static void rx_task(void *arg) {
                 if (s_rt.reinit_request) { vTaskDelay(pdMS_TO_TICKS(50)); esp_restart(); }
             }
         }
+        // Event-gated COV: send only when some object's effective PV / OOS moved.
+        uint32_t g = bacnet_objects_cov_gen();
+        if (g != cov_seen) { cov_seen = g; cov_change_scan(); }
         int64_t now = esp_timer_get_time();
-        if (now - last >= 1000000) { last = now; tick_dcc(); }
+        if (now - last >= 1000000) { last = now; tick_dcc(); cov_lifetime_tick(); }
     }
     s_rx_running = false;
     vTaskDelete(NULL);
@@ -132,7 +277,7 @@ static void start_transport(void) {
     int yes = 1;
     setsockopt(s_sock, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
     setsockopt(s_sock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-    struct timeval to = { .tv_sec = 1, .tv_usec = 0 };
+    struct timeval to = { .tv_sec = 0, .tv_usec = 50000 };  /* 50 ms: bounds COV change latency to ~one scan */
     setsockopt(s_sock, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof(to));
     struct sockaddr_in ba = {0};
     ba.sin_family = AF_INET; ba.sin_addr.s_addr = htonl(INADDR_ANY); ba.sin_port = htons(s_port);
@@ -151,6 +296,7 @@ static void start_transport(void) {
 static void stop_transport(void) {
     if (s_rx_running) { s_rx_stop = true; while (s_rx_running) vTaskDelay(pdMS_TO_TICKS(20)); }
     if (s_sock >= 0) { close(s_sock); s_sock = -1; }
+    cov_clear_all();   // drop subscriptions tied to the old transport/address
     s_started = false;
     ESP_LOGI(TAG, "BACnet/IP stopped");
 }
@@ -188,6 +334,7 @@ void bacnet_bridge_init(void) {
         nvs_close(h);
     }
     s_rt.dm_password = s_dm_pw;
+    s_rt.cov = &s_cov;   // DS-COV-B subscription sink (SubscribeCOV -> SimpleACK)
 
     // BACnet rx + mgr belong to the network stack -> network core (no-op on C6).
     xTaskCreatePinnedToCore(mgr_task, "bacnet_mgr", 4096, NULL, 5, NULL, CORE_NET);

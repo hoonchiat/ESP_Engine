@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define ESP_ENGINE_VERSION "1.7.1"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+#define ESP_ENGINE_VERSION "1.7.2"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300

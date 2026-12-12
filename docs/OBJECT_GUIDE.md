@@ -247,13 +247,14 @@ that command BACnet priorities **1, 5 and 16**, each paired with a boolean
 
 - A priority is **active** (commands its value every scan) or **relinquished**
   (writes **NULL**, so a lower level or a BMS write elsewhere — e.g. operator
-  priority 8 — takes over). Which one is decided per priority P by:
-  `active(P) = enP wired ? enP-value : inP wired`.
-- So: leave `enP` **unwired** and the legacy rule applies — a **wired** `inP`
-  commands, an **unwired** one relinquishes. Wire `enP` to a condition and logic
-  can **release the priority at runtime** (`enP` = false ⇒ NULL), which a plain
-  value link can't express — a boolean link only ever commands true/false, never
-  NULL. `enP` = true commands `inP`.
+  priority 8 — takes over). A priority P is active when **its input `inP` is wired
+  AND its enable `enP` is true**:  `active(P) = inP wired AND enP`.
+- `enP` is a true/false gate (its wired value, or the stored property literal when
+  unwired) that **defaults true**, so simply wiring `inP` commands that priority.
+  Drive `enP` from logic to **release the priority at runtime** (`enP` = false ⇒
+  NULL) — something a plain value link can't express, since a boolean link only
+  ever commands true/false, never NULL. An **unwired** `inP` never commands,
+  regardless of `enP`.
 - The effective value is the highest-priority (lowest-numbered) non-NULL slot; if
   all are NULL it falls back to **`relinqDef`**.
 - `out` reports the effective value; **`prio`** reports which priority is currently
@@ -277,11 +278,11 @@ Drives a digital output pin from the effective (priority-resolved) bool.
 | `pin` | config | float | −1 | GPIO to drive (−1 = unset) |
 | `boInst` | config | float | −1 | BACnet **BO** instance 0–7 (−1 = don't publish / resolve locally) |
 | `in1` | in | bool | false | Value for **priority 1** |
-| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
 | `in5` | in | bool | false | Value for **priority 5** |
-| `en5` | in | bool | false | Enable gate for priority 5 |
+| `en5` | in | bool | true | Enable gate for priority 5 |
 | `in16` | in | bool | false | Value for **priority 16** |
-| `en16` | in | bool | false | Enable gate for priority 16 |
+| `en16` | in | bool | true | Enable gate for priority 16 |
 | `relinqDef` | config | bool | false | Fallback when all priorities are relinquished |
 | `out` | out | bool | — | Effective value driving the pin |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
@@ -314,11 +315,11 @@ Commandable — see the priority model above.
 | `pin` | config | float | 25 | DAC GPIO on WROOM: **25** (DAC0) or **26** (DAC1); inert on C6/S3 |
 | `aoInst` | config | float | −1 | BACnet **AO** instance **0–1** (−1 = don't publish / resolve locally) |
 | `in1` | in | float | 0 | Value for **priority 1** (DAC code 0–255 on WROOM) |
-| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
 | `in5` | in | float | 0 | Value for **priority 5** |
-| `en5` | in | bool | false | Enable gate for priority 5 |
+| `en5` | in | bool | true | Enable gate for priority 5 |
 | `in16` | in | float | 0 | Value for **priority 16** |
-| `en16` | in | bool | false | Enable gate for priority 16 |
+| `en16` | in | bool | true | Enable gate for priority 16 |
 | `relinqDef` | config | float | 0 | Fallback value when all priorities are relinquished |
 | `out` | out | float | — | Effective value (DAC code 0–255 on WROOM; raw command on C6/S3) |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
@@ -330,6 +331,11 @@ Commandable — see the priority model above.
 ESP_Engine's BACnet/IP server is **off until a `BACnetServer` object is present**
 on the sheet. Point instances run **0–7** for AI/AV/BI/BO/BV, and **0–1** for
 AO. See **[PICS.md](PICS.md)** for the full conformance statement.
+
+Clients can **subscribe to change-of-value (COV)** on any point and receive pushed
+notifications on change instead of polling; analog points (AI/AO/AV) expose a
+writable **`COV_Increment`** property (default 0.1) that sets the significant-change
+threshold. COV is a BACnet-side feature — there is no wiresheet slot for it.
 
 ### BACnetServer — configure & enable the server
 One per program. Sets the device identity (instance, UDP port, vendor) and
@@ -352,11 +358,11 @@ any other level and read the full priority array.
 | --- | --- | --- | --- | --- |
 | `inst` | config | float | 0 | AV instance (0–7) |
 | `in1` | in | float | 0 | Value for **priority 1** |
-| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
 | `in5` | in | float | 0 | Value for **priority 5** |
-| `en5` | in | bool | false | Enable gate for priority 5 |
+| `en5` | in | bool | true | Enable gate for priority 5 |
 | `in16` | in | float | 0 | Value for **priority 16** |
-| `en16` | in | bool | false | Enable gate for priority 16 |
+| `en16` | in | bool | true | Enable gate for priority 16 |
 | `relinqDef` | config | float | 0 | Relinquish_Default (effective value when all priorities are NULL) |
 | `out` | out | float | — | Effective Present_Value (after priority arbitration, incl. BMS writes) |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished to default) |
@@ -373,11 +379,11 @@ The boolean counterpart of `BACnetAV`.
 | --- | --- | --- | --- | --- |
 | `inst` | config | float | 0 | BV instance (0–7) |
 | `in1` | in | bool | false | Value for **priority 1** |
-| `en1` | in | bool | false | Enable gate for priority 1 (unwired ⇒ wired `in1` commands; false ⇒ relinquish) |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
 | `in5` | in | bool | false | Value for **priority 5** |
-| `en5` | in | bool | false | Enable gate for priority 5 |
+| `en5` | in | bool | true | Enable gate for priority 5 |
 | `in16` | in | bool | false | Value for **priority 16** |
-| `en16` | in | bool | false | Enable gate for priority 16 |
+| `en16` | in | bool | true | Enable gate for priority 16 |
 | `relinqDef` | config | bool | false | Relinquish_Default |
 | `out` | out | bool | — | Effective Present_Value |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |

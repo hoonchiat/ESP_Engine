@@ -110,7 +110,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         "\"free_heap\":%u,"
         "\"uptime_s\":%lld,"
         "\"cores\":%d,"
-        "\"model\":\"ESP32-C6\"}",
+        "\"model\":\"" CONFIG_IDF_TARGET "\"}",   // compile-time target, matches /api/meta "chip"
         wifi_manager_is_connected() ? "true" : "false",
         ssid_esc, ip,
         (unsigned)esp_get_free_heap_size(),

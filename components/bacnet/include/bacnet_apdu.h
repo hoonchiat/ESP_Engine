@@ -45,11 +45,19 @@ enum {
 
 /* Confirmed service choices handled in Phases 2-3. */
 enum {
+    BACNET_CONF_SUBSCRIBE_COV          = 5,   /* DS-COV-B (v1.7.2) */
     BACNET_CONF_READ_PROPERTY          = 12,
     BACNET_CONF_READ_PROPERTY_MULTIPLE = 14,
     BACNET_CONF_WRITE_PROPERTY         = 15,
     BACNET_CONF_DEVICE_COMM_CONTROL    = 17,
     BACNET_CONF_REINITIALIZE_DEVICE    = 20,
+};
+
+/* COV-notification service choices (used by the notification encoder, later
+ * phase). Confirmed-1 and Unconfirmed-2 live in separate service namespaces. */
+enum {
+    BACNET_CONF_COV_NOTIFICATION   = 1,
+    BACNET_UNCONF_COV_NOTIFICATION = 2,
 };
 
 /* Unconfirmed services also handled in Phase 3. */
@@ -116,6 +124,16 @@ typedef struct {
     uint32_t    comms_timer_s;
     bool        reinit_request;
     const char *dm_password;   /* device-mgmt password (DCC/RD); NULL/"" = none set */
+    /* COV (DS-COV-B). `cov` is the subscription sink implemented by the transport
+     * (NULL => COV unsupported, so SubscribeCOV is answered with an Error).
+     * `cov_src_addr`/`cov_src_port` carry the source address of the request being
+     * processed (network byte order), set by the transport before each
+     * bacnet_apdu_process() call so a subscription can record where notifications
+     * go. The APDU layer is otherwise transport-agnostic; these are the only
+     * address-bearing fields it reads. */
+    const struct bacnet_cov_io *cov;
+    uint32_t    cov_src_addr;
+    uint16_t    cov_src_port;
 } bacnet_runtime_t;
 
 /*
@@ -143,7 +161,37 @@ typedef struct {
     bool  (*get_priority)(uint16_t type, uint32_t instance, uint8_t slot /*1..16*/, float *val); /* false = NULL slot */
     bool  (*get_relinquish_default)(uint16_t type, uint32_t instance, float *val);
     int   (*set_priority)(uint16_t type, uint32_t instance, float val, uint8_t prio /*1..16*/, bool relinquish);
+    /* COV_Increment (analog objects, property 22): the minimum Present_Value
+     * change that is "significant" for COV reporting. May be NULL on a store with
+     * no analog COV. get returns false when N/A; set returns 0 ok / 1 range / 2 denied. */
+    bool  (*get_cov_increment)(uint16_t type, uint32_t instance, float *val);
+    int   (*set_cov_increment)(uint16_t type, uint32_t instance, float val);
 } bacnet_object_io_t;
+
+/* ---- COV subscription seam (DS-COV-B, v1.7.2) ---------------------------- */
+/* A decoded SubscribeCOV request (clause 13.14). `cancel` is true when the
+ * request carried neither issueConfirmedNotifications nor lifetime -- the
+ * standard cancellation form; `confirmed` and `lifetime_s` are meaningful only
+ * when !cancel. `lifetime_s` == 0 means the request omitted a lifetime. */
+typedef struct {
+    uint32_t process_id;   /* subscriberProcessIdentifier */
+    uint16_t obj_type;     /* monitoredObjectIdentifier (object type) */
+    uint32_t obj_inst;     /* monitoredObjectIdentifier (instance) */
+    bool     cancel;
+    bool     confirmed;    /* issueConfirmedNotifications */
+    uint32_t lifetime_s;   /* seconds; 0 = absent */
+} bacnet_cov_sub_t;
+
+/* Implemented by the transport/bridge, which owns the subscription table and the
+ * addressed, asynchronous notification path. The pure APDU layer only decodes
+ * SubscribeCOV and calls this -- it has no address, timer, or TX path of its own. */
+typedef struct bacnet_cov_io {
+    /* Register/refresh (sub->cancel == false) or cancel (true) a subscription from
+     * src_addr/src_port (network byte order, as received). Returns 0 on success,
+     * non-zero when it cannot be honoured (e.g. the table is full -> the caller
+     * answers Error(resources)). Cancelling a non-existent subscription succeeds. */
+    int (*subscribe)(uint32_t src_addr, uint16_t src_port, const bacnet_cov_sub_t *sub);
+} bacnet_cov_io_t;
 
 /* ---- Phase 1 discovery (retained) ---------------------------------------- */
 int bacnet_apdu_discovery(const uint8_t *apdu, uint16_t len,
@@ -151,6 +199,21 @@ int bacnet_apdu_discovery(const uint8_t *apdu, uint16_t len,
                           uint8_t *out, uint16_t out_cap);
 int bacnet_apdu_encode_iam(const bacnet_device_info_t *dev,
                            uint8_t *out, uint16_t out_cap);
+
+/* ---- COV notification encoder (DS-COV-B, v1.7.2) ------------------------- */
+/* Encode an UnconfirmedCOVNotification (clause 13.7) for one monitored object,
+ * carrying the standard COV list-of-values: Present_Value (encoded by object
+ * class, so pass the monitored object's type) and Status_Flags. `device_instance`
+ * is this (initiating) device's instance; `time_remaining` is the subscription's
+ * remaining lifetime in seconds (0 = indefinite/none). Returns the APDU length
+ * written to `out`, or 0 if it does not fit. The caller wraps it in NPDU+BVLC and
+ * unicasts it to the subscriber -- the APDU layer has no transport. */
+int bacnet_apdu_encode_unconf_cov(uint8_t *out, uint16_t out_cap,
+                                  uint32_t process_id, uint32_t device_instance,
+                                  uint16_t obj_type, uint32_t obj_inst,
+                                  uint32_t time_remaining, float present_value,
+                                  bool in_alarm, bool fault,
+                                  bool overridden, bool out_of_service);
 
 /* ---- Phase 2-3 server ----------------------------------------------------- */
 /* Process one received APDU. Writes a response APDU to `out` and returns its

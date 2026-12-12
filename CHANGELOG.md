@@ -3,7 +3,66 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
-## [1.7.1] — 2026-12-11
+## [1.7.2] — 2026-12-12
+
+BACnet Change-of-Value (COV). A client can now **subscribe** to a point and get
+**pushed notifications** when it changes, instead of polling ReadProperty — the
+**DS-COV-B** building block. Plus a correctness fix to the priority enable gates and
+a round of robustness hardening on the BACnet and peer-sharing paths.
+
+### Added
+- **BACnet COV (DS-COV-B).** `SubscribeCOV` (confirmed service 5) is now executed and
+  the device initiates `UnconfirmedCOVNotification` (service 2): an initial
+  notification on subscribe, then one on every significant change — for analog points
+  `|new − last| ≥ COV_Increment`, for binary any change, plus any `Status_Flags`
+  change — with `timeRemaining` counting down. A subscription's lifetime is honoured
+  and **capped at 24 h** (a 0/absent lifetime becomes 1 h) so the fixed 16-slot table
+  can't be held forever; an explicit cancellation (a SubscribeCOV with no
+  confirmed/lifetime fields) drops it. Up to **16 concurrent subscriptions**.
+  Change detection is **event-driven at the control-scan rate** — a point that moves
+  is reported within about one scan (~50 ms), not on a slow poll — and runs on the
+  network core, off the real-time scan, doing no work while nothing changes.
+- **`COV_Increment` property (22)** on Analog Input/Output/Value — a writable REAL
+  (default **0.1**, rejects negatives) that sets the analog significant-change
+  threshold, readable and settable over BACnet (ReadProperty / WriteProperty).
+- **`Protocol_Services_Supported`** now advertises `subscribeCOV(5)` and
+  `unconfirmedCOVNotification(28)`; the PICS gains the **DS-COV-B** BIBB.
+
+A client that requests *confirmed* notifications is still sent *unconfirmed* ones
+(interoperable for a B-ASC); confirmed-notification delivery is a possible later
+addition.
+
+### Changed
+- **Priority enable gates now always gate.** A commandable object (`BinaryOutput`,
+  `AnalogOutput`, `BACnetAV`, `BACnetBV`) drives priority P only when its input `inP`
+  is wired **and** its enable `enP` is true — `active(P) = inP wired AND enP` — with
+  `enP` honoured whether wired or left at its property literal. The gates now
+  **default true**, so wiring an input still commands as before. **Migration:** the
+  previous rule let a wired input command when `enP` was left *unwired*; a restored
+  backup that stored an `enP` of **false** will now relinquish that priority instead
+  of commanding it. Re-save such a program (or set the enable true) to restore the
+  intended behaviour.
+
+### Fixed
+- **BACnet error class on password failure.** A DCC / ReinitializeDevice rejected for
+  a bad device-management password now returns the ASHRAE-correct **SECURITY (4)**
+  error class (was mis-numbered 3).
+- **COV_Increment write validation.** A WriteProperty carrying a REAL of the wrong
+  length is rejected (invalid-datatype) rather than decoded defensively.
+- **Peer live-stream robustness.** The peer-WebSocket frame reassembler guards its
+  size check against integer overflow on a malformed length, and the dashboard
+  peer-subscription `/ws` re-emit buffer was widened to cover its worst-case entry.
+
+### Security
+- **COV subscription table can't be monopolised.** A single source address may now
+  hold at most 12 of the 16 COV subscription slots; further new subscriptions from
+  that address are refused with `Error(resources)` (existing-subscription refreshes
+  are exempt), so one client can no longer fill the table and deny change-of-value to
+  everyone else. (A penetration test filled all 16 slots from one source.)
+- **Manual-peer address validation.** `POST /api/peers` now rejects a malformed IP
+  (dotted-quad with octets 0–255 required) instead of persisting junk like
+  `999.1.1.1` to NVS. Outbound peer traffic was already subnet-restricted
+  (`ip_allowed`); this closes the input-validation gap at the door.
 
 Deterministic execution and bigger headroom on the S3. The scan now runs objects in a
 true dependency order, the ESP32-S3's 8 MB PSRAM is enabled, and a malformed-program
