@@ -52,6 +52,9 @@ addition.
 - **Peer live-stream robustness.** The peer-WebSocket frame reassembler guards its
   size check against integer overflow on a malformed length, and the dashboard
   peer-subscription `/ws` re-emit buffer was widened to cover its worst-case entry.
+- **`/api/status` reports the real chip.** The `model` field was hardcoded
+  `"ESP32-C6"` on every target; it now reflects the build target
+  (`esp32c6` / `esp32` / `esp32s3`), matching the `chip` field in `/api/meta`.
 
 ### Security
 - **COV subscription table can't be monopolised.** A single source address may now
