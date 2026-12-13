@@ -60,6 +60,7 @@ add_executable(headless_engine
     "${CJSON_DIR}/cJSON.c"
 )
 target_include_directories(headless_engine PRIVATE "${SHIM_DIR}" "${MAIN_DIR}" "${CJSON_DIR}")
+target_link_libraries(headless_engine PRIVATE winmm)   # os_win.c raises the 1 ms timer resolution
 # Force-include sdkconfig.h (target/feature macros) and port_compat.h (strlcpy/strlcat)
 # into every translation unit, exactly as the standalone compiles did. The SHELL:
 # prefix stops CMake from de-duplicating the repeated -include flag (which would
@@ -85,7 +86,7 @@ add_executable(http_smoke
 target_include_directories(http_smoke PRIVATE "${SHIM_DIR}" "${MAIN_DIR}")
 target_compile_options(http_smoke PRIVATE
     "SHELL:-include sdkconfig.h" "SHELL:-include port_compat.h")
-target_link_libraries(http_smoke PRIVATE ws2_32)
+target_link_libraries(http_smoke PRIVATE ws2_32 winmm)
 if(NOT MSVC)
     target_compile_options(http_smoke PRIVATE -Wall)
 endif()
@@ -138,7 +139,7 @@ add_executable(web_engine
 target_include_directories(web_engine PRIVATE "${SHIM_DIR}" "${MAIN_DIR}" "${CJSON_DIR}" "${BACNET_DIR}/include")
 target_compile_options(web_engine PRIVATE
     "SHELL:-include sdkconfig.h" "SHELL:-include port_compat.h")
-target_link_libraries(web_engine PRIVATE ws2_32 iphlpapi)
+target_link_libraries(web_engine PRIVATE ws2_32 iphlpapi winmm)
 if(MSVC)
     target_compile_options(web_engine PRIVATE /W3)
     target_compile_definitions(web_engine PRIVATE _CRT_SECURE_NO_WARNINGS)

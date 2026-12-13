@@ -72,6 +72,7 @@
 #define PROP_VENDOR_ID        120
 #define PROP_VENDOR_NAME      121
 #define PROP_PROTOCOL_REV     139
+#define PROP_ACTIVE_COV_SUBS  152
 #define PROP_DATABASE_REV     155
 #define PROP_ALL              8
 #define PROP_APDU_TIMEOUT     11
@@ -118,6 +119,13 @@
 #define EP_INVALID_INDEX    (-2)
 #define EP_NOT_ARRAY        (-3)   /* array index given for a non-array property */
 
+/* Intermediate buffer for one property's encoded value. Sized for the largest
+ * property this device produces: Active_COV_Subscriptions (up to 16 entries of
+ * ~40 bytes) and Object_List (43 object-ids). The ReadProperty/RPM handlers then
+ * bound the whole response against out_cap (aborting if segmentation would be
+ * needed), so this only has to hold one property. */
+#define ENC_PROP_BUF 800
+
 /* ---- object-class helpers ------------------------------------------------ */
 static bool is_analog(uint16_t t)
 { return t == BACNET_OBJ_ANALOG_INPUT || t == BACNET_OBJ_ANALOG_OUTPUT || t == BACNET_OBJ_ANALOG_VALUE; }
@@ -148,6 +156,69 @@ static int put_context_object_id(uint8_t *b, uint8_t tag, uint16_t type, uint32_
     b[1] = (uint8_t)(v >> 24); b[2] = (uint8_t)(v >> 16);
     b[3] = (uint8_t)(v >> 8);  b[4] = (uint8_t)v;
     return 5;
+}
+
+/* ---- context-tagged primitives not in bacnet_tag (local) ----------------- */
+/* Context Boolean: context tag (length 1) + one content octet (0/1) -- matches
+ * this stack's context-boolean decode (value in the content octet). */
+static int put_context_boolean(uint8_t *b, uint8_t tag, bool val)
+{
+    b[0] = (uint8_t)((tag << 4) | 0x08 | 0x01);
+    b[1] = val ? 1 : 0;
+    return 2;
+}
+/* Context REAL: context tag (length 4) + 4 big-endian IEEE-754 octets. */
+static int put_context_real(uint8_t *b, uint8_t tag, float val)
+{
+    uint32_t u; memcpy(&u, &val, 4);
+    b[0] = (uint8_t)((tag << 4) | 0x08 | 0x04);
+    b[1] = (uint8_t)(u >> 24); b[2] = (uint8_t)(u >> 16);
+    b[3] = (uint8_t)(u >> 8);  b[4] = (uint8_t)u;
+    return 5;
+}
+/* Application OCTET STRING (tag 6): length in the nibble when <5, else one
+ * extended-length octet (callers here pass len < 254). */
+static int put_octet_string(uint8_t *b, const uint8_t *data, int len)
+{
+    int n = 0;
+    if (len < 5) b[n++] = (uint8_t)(0x60 | len);
+    else       { b[n++] = 0x65; b[n++] = (uint8_t)len; }
+    memcpy(b + n, data, (size_t)len); n += len;
+    return n;
+}
+
+/* Encode one BACnetCOVSubscription element (clause 21) for the device
+ * Active_COV_Subscriptions list. The subscriber is encoded as a BACnetRecipient
+ * `address` (BACnet/IP MAC = 4 IP octets + 2 port octets) since the transport
+ * knows the socket address, not the subscriber's Device instance. */
+static int encode_cov_subscription(uint8_t *v, const bacnet_cov_sub_view_t *s)
+{
+    int n = 0;
+    /* recipient [0] BACnetRecipientProcess */
+    n += bacnet_encode_opening_tag(v + n, 0);
+        /* recipient [0] BACnetRecipient : address [1] BACnetAddress */
+        n += bacnet_encode_opening_tag(v + n, 0);
+            n += bacnet_encode_opening_tag(v + n, 1);
+                n += bacnet_encode_unsigned(v + n, 0);         /* network-number 0 (local) */
+                uint8_t mac[6];
+                mac[0] = (uint8_t)(s->addr);       mac[1] = (uint8_t)(s->addr >> 8);
+                mac[2] = (uint8_t)(s->addr >> 16); mac[3] = (uint8_t)(s->addr >> 24);
+                mac[4] = (uint8_t)(s->port >> 8);  mac[5] = (uint8_t)(s->port);
+                n += put_octet_string(v + n, mac, 6);          /* IP(4) + port(2) */
+            n += bacnet_encode_closing_tag(v + n, 1);
+        n += bacnet_encode_closing_tag(v + n, 0);
+        n += bacnet_encode_context_unsigned(v + n, 1, s->process_id);
+    n += bacnet_encode_closing_tag(v + n, 0);
+    /* monitoredPropertyReference [1] BACnetObjectPropertyReference */
+    n += bacnet_encode_opening_tag(v + n, 1);
+        n += put_context_object_id(v + n, 0, s->obj_type, s->obj_inst);
+        n += bacnet_encode_context_unsigned(v + n, 1, PROP_PRESENT_VALUE);
+    n += bacnet_encode_closing_tag(v + n, 1);
+    /* issueConfirmedNotifications [2], timeRemaining [3], covIncrement [4] (opt) */
+    n += put_context_boolean(v + n, 2, s->confirmed);
+    n += bacnet_encode_context_unsigned(v + n, 3, s->time_remaining);
+    if (s->has_increment) n += put_context_real(v + n, 4, s->cov_increment);
+    return n;
 }
 
 static int error_pdu(uint8_t *out, uint8_t svc, uint8_t invoke, uint32_t ec, uint32_t co)
@@ -181,6 +252,7 @@ static int property_list_ids(uint16_t otype, bool is_device, uint32_t *ids)
             PROP_PROTO_SERVICES, PROP_PROTO_OBJ_TYPES, PROP_OBJECT_LIST, PROP_MAX_APDU,
             PROP_SEGMENTATION, PROP_APDU_TIMEOUT, PROP_APDU_RETRIES, PROP_DATABASE_REV,
             PROP_DEVICE_ADDR_BIND,                      /* required */
+            PROP_ACTIVE_COV_SUBS,                       /* required: device executes SubscribeCOV */
             PROP_LOCAL_DATE, PROP_LOCAL_TIME,           /* DM-TS-B */
             PROP_UTC_OFFSET, PROP_DAYLIGHT_SAVINGS };   /* DM-UTC-B */
         memcpy(ids, L, sizeof L); return (int)(sizeof L / sizeof L[0]);
@@ -292,6 +364,19 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
         case PROP_APDU_TIMEOUT:    return bacnet_encode_unsigned(v, 3000);
         case PROP_APDU_RETRIES:    return bacnet_encode_unsigned(v, 3);
         case PROP_DEVICE_ADDR_BIND: return 0;     /* Device_Address_Binding: empty list */
+        case PROP_ACTIVE_COV_SUBS: {
+            /* List of BACnetCOVSubscription (empty when none / no accessor). Bounded
+             * to what fits the intermediate buffer; the whole response is then bounded
+             * against out_cap by the RP/RPM caller (segmentation abort if too large). */
+            if (!dev->cov_sub_at) return 0;
+            int b = 0;
+            bacnet_cov_sub_view_t s1;
+            for (int i = 0; dev->cov_sub_at(i, &s1); i++) {
+                if (b + 64 > ENC_PROP_BUF) break;     /* 64 >= one encoded element */
+                b += encode_cov_subscription(v + b, &s1);
+            }
+            return b;
+        }
         case PROP_UTC_OFFSET:      return bacnet_encode_signed(v, 0);
         case PROP_DAYLIGHT_SAVINGS:return bacnet_encode_boolean(v, false);
         case PROP_LOCAL_DATE: {
@@ -322,12 +407,17 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
             return bacnet_encode_bitstring(v, b, 40);
         }
         case PROP_PROTO_OBJ_TYPES: {
-            uint8_t b[3] = {0};        /* object types supported (bits 0..19) */
+            /* Only the object types this device actually instantiates. Multistate
+             * (MSI/MSO/MSV) is deliberately NOT advertised: the point store holds
+             * no multistate objects and there is no CreateObject service, so
+             * claiming them would overstate support (BTL checks that every bit set
+             * in Protocol_Object_Types_Supported is an object type the device can
+             * contain). Length is 9 bits (through Device = bit 8). */
+            uint8_t b[2] = {0};        /* object types supported (bits 0..8) */
             set_bit(b, 0); set_bit(b, 1); set_bit(b, 2);      /* AI AO AV */
             set_bit(b, 3); set_bit(b, 4); set_bit(b, 5);      /* BI BO BV */
             set_bit(b, 8);                                    /* Device */
-            set_bit(b, 13); set_bit(b, 14); set_bit(b, 19);   /* MSI MSO MSV */
-            return bacnet_encode_bitstring(v, b, 20);
+            return bacnet_encode_bitstring(v, b, 9);
         }
         case PROP_OBJECT_LIST: {
             /* Device + up to 42 objects (AI/AO/AV/BI/BO/BV) = 43; size with headroom. */
@@ -450,7 +540,7 @@ static int handle_read_property(const uint8_t *p, int rem, uint8_t invoke,
     if (!is_device && !io->info(otype, oinst, &nm, &w, &u, &ns))
         return error_pdu(out, SVC_READ_PROPERTY, invoke, ECLASS_OBJECT, ECODE_UNKNOWN_OBJECT);
 
-    uint8_t v[512];
+    uint8_t v[ENC_PROP_BUF];
     int vn = encode_object_property(v, otype, oinst, propid, arrayidx, is_device, dev, io);
     if (vn == EP_UNKNOWN_PROPERTY)
         return error_pdu(out, SVC_READ_PROPERTY, invoke, ECLASS_PROPERTY, ECODE_UNKNOWN_PROPERTY);
@@ -482,7 +572,7 @@ static int rpm_emit_one(uint8_t *out, int n, uint16_t out_cap, uint16_t otype,
     n += bacnet_encode_context_unsigned(out + n, 2, propid);
     if (arrayidx >= 0) n += bacnet_encode_context_unsigned(out + n, 3, (uint32_t)arrayidx);
 
-    uint8_t v[512];
+    uint8_t v[ENC_PROP_BUF];
     int vn;
     if (!known)
         vn = EP_UNKNOWN_PROPERTY;                 /* mapped to unknown-object below */

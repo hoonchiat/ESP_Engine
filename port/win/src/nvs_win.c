@@ -84,6 +84,7 @@ static void store_load(void) {
         if (fread(key, 1, kl, f) != kl) break;
         key[kl] = 0;
         if (fread(&dl, 4, 1, f) != 1) break;
+        if (dl > 16u * 1024 * 1024) break;   // sanity cap: reject a corrupted/tampered store entry
         uint8_t *d = (uint8_t *)malloc(dl ? dl : 1);
         if (!d) break;
         if (dl && fread(d, 1, dl, f) != dl) { free(d); break; }

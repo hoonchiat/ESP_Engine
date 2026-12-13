@@ -4,6 +4,7 @@
 //   task notify     -> per-task CRITICAL_SECTION + CONDITION_VARIABLE counter
 //   delay / ticks   -> Sleep + esp_timer-derived millisecond tick
 #include <windows.h>
+#include <mmsystem.h>   // timeBeginPeriod/timeEndPeriod (link winmm)
 #include <process.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -12,6 +13,19 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_timer.h"
+
+// ---- timer resolution ----------------------------------------------------
+// Windows' default scheduler tick is ~15.6 ms, so Sleep()-based pacing (the scan
+// loop's vTaskDelayUntil, the ws broadcaster, net timeouts) would round to that
+// granularity -- a 50 ms scan could jitter to 47-62 ms, and periods below ~16 ms
+// could not be met at all. Raising the resolution to 1 ms makes Sleep() accurate
+// to ~1 ms, so the scan cadence stays as tight and consistent as the FreeRTOS
+// 1 kHz tick on the ESP. Done once before main (constructor); released at exit.
+static void os_win_timer_end(void) { timeEndPeriod(1); }
+static void __attribute__((constructor)) os_win_timer_begin(void) {
+    timeBeginPeriod(1);
+    atexit(os_win_timer_end);
+}
 
 // ---- mutex ---------------------------------------------------------------
 SemaphoreHandle_t xSemaphoreCreateMutex(void) {

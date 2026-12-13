@@ -199,6 +199,29 @@ static void cov_clear_all(void) {
     for (int i = 0; i < COV_MAX_SUBS; i++) s_subs[i].in_use = false;
 }
 
+// Active_COV_Subscriptions accessor (Device property 152), handed to the APDU
+// layer via s_dev.cov_sub_at. Yields the active subscription at dense `index`, or
+// false past the end. Runs in rx_task (the task that owns s_subs) -> no lock.
+static bool bridge_cov_sub_at(int index, bacnet_cov_sub_view_t *out) {
+    int seen = 0;
+    for (int i = 0; i < COV_MAX_SUBS; i++) {
+        cov_sub_t *c = &s_subs[i];
+        if (!c->in_use) continue;
+        if (seen++ != index) continue;
+        out->addr = c->addr; out->port = c->port;
+        out->process_id = c->process_id;
+        out->obj_type = c->obj_type; out->obj_inst = c->obj_inst;
+        out->confirmed = c->confirmed;
+        out->time_remaining = c->lifetime_s;
+        out->has_increment = cov_is_analog(c->obj_type);
+        out->cov_increment = COV_INCREMENT_DEFAULT;
+        if (out->has_increment && s_io && s_io->get_cov_increment)
+            s_io->get_cov_increment(c->obj_type, c->obj_inst, &out->cov_increment);
+        return true;
+    }
+    return false;
+}
+
 static void broadcast_iam(void) {
     refresh_bcast();
     uint8_t apdu[32];
@@ -324,6 +347,7 @@ void bacnet_bridge_init(void) {
     s_dev.segmentation    = BACNET_SEGMENTATION_NONE;
     s_dev.clock_set       = NULL;
     s_dev.clock_get       = NULL;
+    s_dev.cov_sub_at      = bridge_cov_sub_at;   // Active_COV_Subscriptions (prop 152)
 
     // Device-management password (DCC / ReinitializeDevice). Empty = not set.
     s_dm_pw[0] = '\0';
