@@ -294,6 +294,16 @@ void bacnet_objects_sim_set(uint16_t type, uint32_t inst, float value)
     cov_track(o, eb, ob);
 }
 
+// Set the engineering Units (property 117) of an analog object. The operator
+// configures this per point via the wiresheet; the bridge pushes it here on
+// program apply. Enum is an ASHRAE 135 EngineeringUnits value. No-op for a
+// non-analog or unknown object (binaries have no Units property).
+void bacnet_objects_set_units(uint16_t type, uint32_t inst, uint16_t units)
+{
+    obj_t *o = find(type, inst);
+    if (o && cls_analog(type)) o->units = units;
+}
+
 bool bacnet_objects_effective(uint16_t type, uint32_t inst, float *out)
 {
     obj_t *o = find(type, inst);

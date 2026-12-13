@@ -389,7 +389,42 @@ void bacnet_bridge_apply(const char *name, uint32_t instance,
     if (changed) s_restart = true;    // manager converges
 }
 
+// Push per-point engineering Units (BACnet property 117) from the program into the
+// object store. Units are config, not per-scan data, so this runs on program apply.
+// Reset-then-set: every analog point returns to the default (degrees-Celsius, 62)
+// first, so a point dropped/remapped by the new program keeps no stale unit; then each
+// mapped AnalogInput / AnalogOutput / BACnetAV pushes its configured unit.
+void bacnet_bridge_apply_units_from_program(program_t *p) {
+    const uint16_t def = 62;   // degrees-Celsius: matches the object store's init default
+    for (uint32_t i = 0; i < 8; i++) {
+        bacnet_objects_set_units(BACNET_OBJ_ANALOG_INPUT,  i, def);
+        bacnet_objects_set_units(BACNET_OBJ_ANALOG_VALUE,  i, def);
+        bacnet_objects_set_units(BACNET_OBJ_ANALOG_OUTPUT, i, def);   // AO 2..7 are no-ops
+    }
+    if (!p) return;
+    static const struct { const char *type, *inst_slot; uint16_t bac; } map[] = {
+        { "AnalogInput",  "aiInst", BACNET_OBJ_ANALOG_INPUT  },
+        { "AnalogOutput", "aoInst", BACNET_OBJ_ANALOG_OUTPUT },
+        { "BACnetAV",     "inst",   BACNET_OBJ_ANALOG_VALUE  },
+    };
+    for (int m = 0; m < 3; m++) {
+        int ti = obj_type_index(map[m].type);
+        if (ti < 0) continue;
+        const obj_type_t *t = obj_type(ti);
+        int si = slot_index(t, map[m].inst_slot), su = slot_index(t, "units");
+        if (si < 0 || su < 0) continue;
+        for (uint16_t k = 0; k < p->obj_count; k++) {
+            if (p->objs[k].type != ti) continue;
+            int inst = (int)p->objs[k].slots[si].v.f;
+            if (inst >= 0)
+                bacnet_objects_set_units(map[m].bac, (uint32_t)inst,
+                                         (uint16_t)p->objs[k].slots[su].v.f);
+        }
+    }
+}
+
 void bacnet_bridge_apply_from_program(program_t *p) {
+    bacnet_bridge_apply_units_from_program(p);   // per-point engineering Units (prop 117)
     int ti = obj_type_index("BACnetServer");
     if (ti >= 0 && p) {
         const obj_type_t *t = obj_type(ti);

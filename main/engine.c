@@ -658,7 +658,8 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
         // rejected with a column BEFORE commit; bd_formula recompiles it on bind.
         if (!strcmp(t->name, "Formula") && o->expr && o->expr[0]) {
             char feb[48]; int fcol = 0;
-            expr_program_t *tp = expr_compile(o->expr, feb, sizeof feb, &fcol);
+            const float fprm[EXPR_NPARAMS] = { o->slots[4].v.f, o->slots[5].v.f, o->slots[6].v.f, o->slots[7].v.f };
+            expr_program_t *tp = expr_compile(o->expr, fprm, feb, sizeof feb, &fcol);
             if (!tp) { snprintf(fbuf, sizeof fbuf, "formula error: %s (col %d)", feb, fcol); emsg = fbuf; edet_name = o->name; edet_id = o->id; goto fail; }
             expr_free(tp);
         }
@@ -873,11 +874,27 @@ esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errle
     if (!expr) expr = "";
     size_t n = strlen(expr);
     if (n > EXPR_MAX_SRC) { if (err) snprintf(err, errlen, "formula too long (max %d)", EXPR_MAX_SRC); return ESP_FAIL; }
+    // Fetch the object's current params (a..d) under a brief lock so the compile
+    // below (outside the scan lock) can substitute them; also verify it is a Formula.
+    float prm[EXPR_NPARAMS] = {0};
+    {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        obj_inst_t *o0 = s_prog ? find_obj(s_prog, id) : NULL;
+        const obj_type_t *t0 = o0 ? obj_type(o0->type) : NULL;
+        if (!o0 || !t0 || strcmp(t0->name, "Formula") != 0) {
+            xSemaphoreGive(s_lock);
+            if (err) snprintf(err, errlen, "object %u is not a Formula", (unsigned)id);
+            return ESP_FAIL;
+        }
+        prm[0]=o0->slots[4].v.f; prm[1]=o0->slots[5].v.f; prm[2]=o0->slots[6].v.f; prm[3]=o0->slots[7].v.f;
+        xSemaphoreGive(s_lock);
+    }
+
     expr_program_t *tp = NULL;   // compiled program (NULL for an empty formula)
     char           *dup = NULL;  // owned copy of the source
     if (n > 0) {
         char feb[48]; int fcol = 0;
-        tp = expr_compile(expr, feb, sizeof feb, &fcol);
+        tp = expr_compile(expr, prm, feb, sizeof feb, &fcol);
         if (!tp) { if (err) snprintf(err, errlen, "formula error: %s (col %d)", feb, fcol); return ESP_FAIL; }
         dup = malloc(n + 1);
         if (!dup) { expr_free(tp); if (err) snprintf(err, errlen, "out of memory"); return ESP_ERR_NO_MEM; }
@@ -897,7 +914,7 @@ esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errle
     if (o->expr) free(o->expr);
     o->expr = dup;        // may be NULL (empty formula)
     o->hw   = tp;         // may be NULL (empty formula -> out holds 0)
-    o->state[3] = 0.0f;   // force a recompute on the next scan
+    o->state[4] = 0.0f;   // force a recompute on the next scan
     xSemaphoreGive(s_lock);
     persist_schedule();
     return ESP_OK;
@@ -957,7 +974,8 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
     if (!t) { snprintf(err, errlen, "unknown object type"); return err; }
     if (!strcmp(t->name, "Formula") && o->expr && o->expr[0]) {
         char feb[48]; int fcol = 0;
-        expr_program_t *tp = expr_compile(o->expr, feb, sizeof feb, &fcol);
+        const float fprm[EXPR_NPARAMS] = { o->slots[4].v.f, o->slots[5].v.f, o->slots[6].v.f, o->slots[7].v.f };
+        expr_program_t *tp = expr_compile(o->expr, fprm, feb, sizeof feb, &fcol);
         if (!tp) { snprintf(err, errlen, "formula error: %s (col %d)", feb, fcol); return err; }
         expr_free(tp);
     }

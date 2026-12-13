@@ -15,12 +15,12 @@
 extern "C" {
 #endif
 
-#define ESP_ENGINE_VERSION "1.8.2"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+#define ESP_ENGINE_VERSION "1.8.3-dev"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
 #define MAX_SLOTS    34   // CurveFit needs 33 (in,out,nPts + 15 x/y pairs); keep IN slots at index <16 for in_driven
-#define STATE_WORDS  4
+#define STATE_WORDS  5   // Formula needs 5: last X/Y/Z/W (0..3) + primed (4)
 #define OBJ_NAME_LEN 24
 
 typedef enum { VT_BOOL, VT_FLOAT } val_type_t;

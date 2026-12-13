@@ -651,6 +651,23 @@ function updateCounts() {
 }
 
 // ---------- property panel ----------
+// BACnet engineering Units (ASHRAE 135 clause 21 EngineeringUnits) offered on the
+// AnalogInput/AnalogOutput/BACnetAV "units" slot. Grouped by domain for the dropdown
+// (HVAC / chillers / BMS, metric + imperial); the stored slot value is the numeric
+// enum. Both the metric (SI) and imperial (IP) member of each pair is listed so a site
+// can label points in whichever system it runs in.
+const BACNET_UNITS = [
+  ["Dimensionless / control", [[95,"No units"],[98,"Percent %"],[96,"ppm"],[97,"ppb"],[15,"Power factor"],[99,"%/s"]]],
+  ["Temperature", [[62,"°C"],[64,"°F"],[63,"K"],[91,"°C/hr"],[93,"°F/hr"]]],
+  ["Humidity / enthalpy", [[29,"%RH"],[28,"g-water/kg-dry-air"],[23,"J/kg-dry-air"],[24,"BTU/lb-dry-air"]]],
+  ["Pressure", [[53,"Pa"],[54,"kPa"],[55,"bar"],[56,"psi"],[58,"in. w.c."],[57,"cm-water"],[61,"in. Hg"],[59,"mm Hg"]]],
+  ["Air / water flow", [[87,"L/s"],[88,"L/min"],[135,"m³/h"],[85,"m³/s"],[84,"CFM"],[89,"GPM (US)"],[86,"GPM (imperial)"]]],
+  ["Air velocity", [[74,"m/s"],[77,"ft/min"],[76,"ft/s"]]],
+  ["Energy & power", [[47,"W"],[48,"kW"],[49,"MW"],[18,"Wh"],[19,"kWh"],[20,"BTU"],[50,"BTU/hr"],[52,"tons refrigeration"],[22,"ton-hours"],[51,"horsepower"],[17,"kJ"]]],
+  ["Electrical", [[5,"V"],[6,"kV"],[3,"A"],[2,"mA"],[27,"Hz"],[8,"VA"],[9,"kVA"],[12,"kVAR"]]],
+  ["Rotation / lighting / time", [[104,"RPM"],[37,"lux"],[38,"foot-candles"],[73,"seconds"],[72,"minutes"],[71,"hours"],[70,"days"],[90,"degrees angular"]]],
+];
+
 function renderProps() {
   const p = $("props");
   if (sel.size !== 1) { p.classList.add("hidden"); redraw(); return; }
@@ -679,7 +696,7 @@ function renderProps() {
   // POST /api/expr. The device keeps its last-accepted expression on a rejection,
   // so n.expr (the model) is updated only when the device accepts the new text.
   if (n.type === "Formula") {
-    const fl = document.createElement("label"); fl.textContent = "formula   out = f(X, Y, Z)"; p.appendChild(fl);
+    const fl = document.createElement("label"); fl.textContent = "formula   out = f(X, Y, Z, W)"; p.appendChild(fl);
     const fi = document.createElement("input"); fi.type = "text"; fi.className = "formula"; fi.value = n.expr || "";
     fi.placeholder = "e.g.  X*Y + Z"; fi.spellcheck = false; fi.autocapitalize = "off"; fi.autocomplete = "off";
     p.appendChild(fi);
@@ -695,10 +712,10 @@ function renderProps() {
       });
     });
     const fh = document.createElement("div"); fh.className = "hint";
-    fh.innerHTML = "Vars <code>X Y Z</code> · ops <code>+ - * / % ^</code> · compare <code>&lt; &gt; &lt;= &gt;= == !=</code> (→1/0)<br>" +
+    fh.innerHTML = "Vars <code>X Y Z W</code> &middot; params <code>a b c d</code> (set below) · ops <code>+ - * / % ^</code> · compare <code>&lt; &gt; &lt;= &gt;= == !=</code> (→1/0)<br>" +
       "funcs: <code>abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round sign " +
       "min max pow atan2 mod clamp(v,lo,hi) if(c,a,b)</code> · consts <code>pi e</code><br>" +
-      "guards: ÷0 and mod 0 → 0 · recomputes only when X/Y/Z change";
+      "guards: ÷0 and mod 0 → 0 · recomputes when X/Y/Z/W change";
     p.appendChild(fh);
   }
 
@@ -722,6 +739,31 @@ function renderProps() {
       [-1, ...pins].forEach(pn => { const o = document.createElement("option"); o.value = pn;
         o.textContent = pn < 0 ? "(none)" : "GPIO" + pn; selEl.appendChild(o); });
       selEl.value = n.vals[s.name];
+      selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); redraw(); });
+      p.appendChild(selEl); return;
+    }
+    if (s.name === "units") {
+      // BACnet engineering Units: a grouped dropdown over BACNET_UNITS; the stored
+      // slot value stays the numeric ASHRAE enum.
+      const selEl = document.createElement("select");
+      const cur = Number(n.vals[s.name]);
+      let found = false;
+      BACNET_UNITS.forEach(([grp, items]) => {
+        const og = document.createElement("optgroup"); og.label = grp;
+        items.forEach(([val, labtxt]) => {
+          const o = document.createElement("option"); o.value = val;
+          o.textContent = labtxt + " (" + val + ")";
+          if (val === cur) found = true;
+          og.appendChild(o);
+        });
+        selEl.appendChild(og);
+      });
+      if (!found) {   // legacy/unknown enum -> keep it as a selectable fallback
+        const og = document.createElement("optgroup"); og.label = "Other";
+        const o = document.createElement("option"); o.value = cur; o.textContent = "enum " + cur;
+        og.appendChild(o); selEl.appendChild(og);
+      }
+      selEl.value = cur;
       selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); redraw(); });
       p.appendChild(selEl); return;
     }
