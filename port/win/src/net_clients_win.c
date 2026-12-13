@@ -209,12 +209,16 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t c) {
     bool sent = send_all(s, req, rl) && (blen == 0 || send_all(s, c->post, blen));
     if (!sent) { closesocket(s); return ESP_FAIL; }
 
-    // Read the whole response (Connection: close) into a growable buffer.
+    // Read the whole response (Connection: close) into a growable buffer, capped so a
+    // malicious/spoofed peer cannot stream an endless body and exhaust memory. 2 MB is
+    // well above any legitimate peer response (a full 128-object /api/program is < ~300 KB).
+    #define HTTP_RESP_MAX (2 * 1024 * 1024)
     char *resp = NULL; int cap = 0, len = 0;
     char tmp[2048];
     for (;;) {
         int n = recv(s, tmp, sizeof tmp, 0);
         if (n <= 0) break;   // closed, or timeout -> stop
+        if ((size_t)len + (size_t)n > HTTP_RESP_MAX) { free(resp); resp = NULL; break; }  // runaway peer
         if (len + n + 1 > cap) {
             int ncap = (cap ? cap * 2 : 4096);
             while (ncap < len + n + 1) ncap *= 2;
@@ -367,8 +371,8 @@ static void ws_serve_once(struct esp_websocket_client *w) {
             if (masked) for (uint64_t k = 0; k < plen; k++) pl[k] ^= mk[k & 3];
         }
 
-        if (op == 0x9) {            // ping -> pong
-            ws_send_frame(w, 0x0A, pl, (int)plen); free(pl); continue;
+        if (op == 0x9) {            // ping -> pong (control payload is <=125 per RFC 6455)
+            ws_send_frame(w, 0x0A, pl, plen > 125 ? 125 : (int)plen); free(pl); continue;
         } else if (op == 0x0A) {    // pong
             free(pl); continue;
         } else if (op == 0x8) {     // close

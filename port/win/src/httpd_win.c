@@ -153,7 +153,7 @@ static int find_hdr(const char *block, const char *field, char *out, size_t outl
         if (llen>fl && p[fl]==':' && strncasecmp(p,field,fl)==0) {
             const char *v=p+fl+1; size_t vl=llen-fl-1;
             while (vl && (*v==' '||*v=='\t')){ v++; vl--; }
-            if (out){ size_t k = vl<outlen-1?vl:outlen-1; memcpy(out,v,k); out[k]=0; }
+            if (out && outlen){ size_t k = vl<outlen-1?vl:outlen-1; memcpy(out,v,k); out[k]=0; }  // outlen>0: avoid size_t underflow
             return (int)vl;
         }
         if (!eol) break;
@@ -209,7 +209,7 @@ static esp_err_t resp_flush(conn_t *c, const char *body, int len) {
         "HTTP/1.1 %s\r\nContent-Type: %s\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n",
         c->resp_status, c->resp_type, c->resp_hdrs ? c->resp_hdrs : "", len);
     esp_err_t r = ESP_OK;
-    if (hn<0 || send_all(c->sock, head, (size_t)hn)!=0) r=ESP_FAIL;
+    if (hn<0 || hn>=(int)cap || send_all(c->sock, head, (size_t)hn)!=0) r=ESP_FAIL;  // hn>=cap => header truncated
     else if (len>0 && send_all(c->sock, body, (size_t)len)!=0) r=ESP_FAIL;
     free(head);
     c->replied=1;
@@ -261,6 +261,7 @@ esp_err_t httpd_req_get_url_query_str(httpd_req_t *r, char *buf, size_t buf_len)
     strncpy(buf,c->query,buf_len-1); buf[buf_len-1]=0; return ESP_OK;
 }
 esp_err_t httpd_query_key_value(const char *q, const char *key, char *val, size_t val_size) {
+    if (!q || !key || !val || val_size==0) return ESP_ERR_INVALID_ARG;  // val_size>0: avoid size_t underflow below
     size_t kl=strlen(key); const char *p=q;
     while (p && *p) {
         const char *amp=strchr(p,'&'); size_t seg = amp ? (size_t)(amp-p) : strlen(p);
@@ -378,7 +379,7 @@ static int parse_request(conn_t *c, char *term) {
     else if (!strcmp(method,"PUT"))     c->method=HTTP_PUT;
     else                                c->method=-1;
     char *qm=strchr(target,'?');
-    if (qm){ *qm=0; strncpy(c->query,qm+1,sizeof c->query-1); } else c->query[0]=0;
+    if (qm){ *qm=0; strncpy(c->query,qm+1,sizeof c->query-1); c->query[sizeof c->query-1]=0; } else c->query[0]=0;
     strncpy(c->path,target,sizeof c->path-1); c->path[sizeof c->path-1]=0;
     *term=0;                                   // NUL-terminate the header block
     c->hdr_block = rl+2;
@@ -480,6 +481,13 @@ static unsigned __stdcall httpd_thread(void *arg) {
                 for (;;) {
                     SOCKET cs=accept(sv->listen_sock,NULL,NULL);
                     if (cs==INVALID_SOCKET) break;
+                    // Bound blocking recv/send on the single httpd thread: a client that
+                    // stalls mid-frame (slow-loris) can otherwise freeze the whole server
+                    // and the live ws broadcaster. Generous (loopback/LAN frames are tiny
+                    // and prompt); a wedged peer is dropped instead of hanging forever.
+                    DWORD rto=30000, sto=10000;   // ms
+                    setsockopt(cs,SOL_SOCKET,SO_RCVTIMEO,(const char*)&rto,sizeof rto);
+                    setsockopt(cs,SOL_SOCKET,SO_SNDTIMEO,(const char*)&sto,sizeof sto);
                     if (!conn_alloc(sv,cs)) closesocket(cs);   // table full
                 }
             }

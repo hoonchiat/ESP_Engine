@@ -22,7 +22,15 @@ static const char *TAG = "objects";
 // --------------------------------------------------------------------------
 // Pin capability tables (ESP32-C6, conservative defaults)
 // --------------------------------------------------------------------------
-#if CONFIG_IDF_TARGET_ESP32
+#if defined(ESP_ENGINE_HOST_PORT)
+// Host soft-controller (Windows): all peripherals are simulated, so there is no
+// physical pin map to honour. Accept the UNION of every supported board's valid
+// pins (ESP32-C6 + ESP32/WROOM + ESP32-S3) so a program or user-library group backed
+// up from ANY chip restores and runs here unchanged -- the host is chip-agnostic.
+static const int ADC_PINS[] = { 0,1,2,3,4,5,6,7,8,9,10, 32,33,34,35,36,37,38,39 };
+static const int DIO_PINS[] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,
+                                25,26,27,32,33,38,39,40,41,42,47,48 };
+#elif CONFIG_IDF_TARGET_ESP32
 // ESP32 (WROOM): ADC1 on GPIO32-39 (34-39 input-only); DAC on GPIO25/26.
 static const int ADC_PINS[] = { 32,33,34,35,36,37,38,39 };
 static const int DIO_PINS[] = { 2,4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33 };
@@ -53,7 +61,9 @@ bool pin_is_dio(int pin) {
 
 // Map an ADC-capable GPIO to its ADC1 channel.
 static int adc_channel_for(int pin) {
-#if CONFIG_IDF_TARGET_ESP32
+#if defined(ESP_ENGINE_HOST_PORT)
+    return pin_is_adc(pin) ? pin : -1;   // simulated ADC; channel == GPIO (hwsim bounds-checks the index)
+#elif CONFIG_IDF_TARGET_ESP32
     switch (pin) {
     case 36: return 0; case 37: return 1; case 38: return 2; case 39: return 3;
     case 32: return 4; case 33: return 5; case 34: return 6; case 35: return 7;
