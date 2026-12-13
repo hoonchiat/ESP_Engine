@@ -3,6 +3,50 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.8.1] — 2026-12-13
+
+A **Windows-only** release: a native **Windows 11 (x64) soft-controller**. The ESP32
+firmware is unchanged from 1.8.0 — the C6 / WROOM / S3 targets are **not** rebuilt or
+reflashed for 1.8.1 and remain on 1.8.0. The exact control engine, browser
+wiresheet/dashboard, BACnet/IP server and peer data-sharing from the ESP32 firmware,
+compiled to a Windows console executable (`ESP_Engine.exe`). The device sources in
+`main/` and `components/` are **unchanged** — a shim layer under `port/win/` maps the
+ESP-IDF / FreeRTOS APIs onto Win32 / Winsock, so the port and all three ESP32 targets
+build from one tree.
+
+### Added
+- **`port/win/` Windows port.** Builds with MinGW-w64 GCC (no admin rights, no
+  ESP-IDF) via `cmake -S port/win -B build -G Ninja && ninja -C build web_engine`.
+  GPIO / ADC / WS2812 are simulated in software (`hwsim.c`) and Wi-Fi is a stub (the
+  port uses the host's existing network).
+  - **Control engine** — the real `engine.c` / `objects.c` / `expr.c` scan loop, all
+    object types (Formula included), link resolution, and NVS persistence backed by a
+    file store at `%LOCALAPPDATA%\ESP_Engine\nvs.dat`. Same IEEE-754 single-precision
+    results as the device.
+  - **Web UI** — the full wiresheet + operator dashboard over a hand-written Winsock
+    HTTP/1.1 + WebSocket server (no third-party / GPL network code, no build-time
+    download).
+  - **BACnet/IP server** — the real stack (`main/bacnet_bridge.c` + `components/bacnet`)
+    over Winsock UDP 47808 (ReadProperty / WriteProperty / RPM / COV, commandable
+    AO/AV/BO/BV). Starts when the program contains an enabled `BACnetServer` object.
+  - **Peer data-sharing** — the real `main/net_remote.c` with native Winsock HTTP and
+    RFC 6455 WebSocket clients; RemoteInput / RemoteOutput objects and dashboard peer
+    binds work cross-device. mDNS auto-discovery is not ported — add peers by IP.
+- **Command-line options** (`ESP_Engine.exe [options]`):
+  - `--port N` — HTTP/WebSocket listen port (default **8080**).
+  - `--bind loopback|any|<ipv4>` — listen address. Default **loopback** (127.0.0.1
+    only, so Windows Firewall never prompts); **any** opens the UI to the LAN and
+    enables cross-device peer sharing; or bind a specific interface.
+  - `--help`.
+- **Console** — a stdin REPL (`help`, `ver`, `stat`, `prog`, `live`, `exec`, `peers`,
+  `scan [ms]`, `quit`) standing in for the device's UART console.
+
+### Notes
+- `ESP_ENGINE_VERSION` → `1.8.1` is the **only** change to shared firmware sources; a
+  C6 / WROOM / S3 build is otherwise byte-for-byte 1.8.0 (and those targets are not
+  released for 1.8.1 — they stay on the 1.8.0 firmware).
+- Build, run and packaging details are in **`port/win/README.md`**.
+
 ## [1.8.0] — 2026-12-12
 
 A new **Formula** control object: type a math expression over three float inputs and
