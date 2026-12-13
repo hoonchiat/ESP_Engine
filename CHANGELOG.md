@@ -3,7 +3,7 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
-## [1.8.3] — unreleased
+## [1.8.3] — 2026-12-13
 
 ### Added
 - **Formula object: 4th input `W` + four tunable constants `a`–`d`.** The Formula block
