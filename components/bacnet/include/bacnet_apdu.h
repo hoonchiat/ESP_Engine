@@ -94,6 +94,23 @@ enum {
 typedef struct { uint16_t year; uint8_t month, day, weekday; } bacnet_date_t;
 typedef struct { uint8_t hour, minute, second, hundredths; } bacnet_time_t;
 
+/* One Active_COV_Subscriptions entry (Device property 152), as the transport sees
+ * it. The subscriber is carried as its received socket address (IPv4 + UDP port,
+ * network byte order) because that is all the transport knows — it is encoded as a
+ * BACnetRecipient `address` (BACnet/IP MAC = 4 IP + 2 port). `has_increment` is set
+ * only for analog monitored objects (covIncrement is then included). */
+typedef struct {
+    uint32_t addr;            /* subscriber IPv4, network byte order */
+    uint16_t port;            /* subscriber UDP port, host order */
+    uint32_t process_id;      /* subscriberProcessIdentifier */
+    uint16_t obj_type;        /* monitored object type */
+    uint32_t obj_inst;        /* monitored object instance */
+    bool     confirmed;       /* issueConfirmedNotifications */
+    uint32_t time_remaining;  /* seconds remaining (0 = indefinite) */
+    bool     has_increment;   /* include covIncrement (analog objects) */
+    float    cov_increment;
+} bacnet_cov_sub_view_t;
+
 /* Device identity. */
 typedef struct {
     uint32_t    device_instance;   /* 0 .. 4194302 */
@@ -108,6 +125,14 @@ typedef struct {
      * `clock_get` fills the current local date/time, returning false if unset. */
     void (*clock_set)(const bacnet_date_t *date, const bacnet_time_t *time, bool utc);
     bool (*clock_get)(bacnet_date_t *date, bacnet_time_t *time);
+    /* Active_COV_Subscriptions accessor (Device property 152). Fills the entry at
+     * dense `index` (0-based over the active subscriptions) and returns true, or
+     * returns false once `index` is past the end. Leave NULL when COV is not
+     * provided; the property then reads as an empty list. Called in the
+     * APDU-processing context, so it shares the transport's COV-table thread (no
+     * locking needed there). Index-based (not bulk) to keep the encoder's stack to
+     * a single entry. */
+    bool (*cov_sub_at)(int index, bacnet_cov_sub_view_t *out);
 } bacnet_device_info_t;
 
 /* DeviceCommunicationControl state, carried across requests (owned by caller).
