@@ -77,7 +77,7 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
 | **RateLimiter** | Control | `target` float | `out` float | Slew-rate limiter |
-| **Formula** | Control | `X`,`Y`,`Z` float | `out` float | Evaluate a typed math expression `out = f(X,Y,Z)` |
+| **Formula** | Control | `X`,`Y`,`Z`,`W` float | `out` float | Evaluate a typed math expression `out = f(X,Y,Z,W)` (tunable params `a`–`d`) |
 | **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
 | **RgbLed** | Outputs | `r`,`g`,`b` float | — | Drive a WS2812 LED/strip |
 | **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable AO; DAC output 0–255 on WROOM (16-level priority) |
@@ -118,6 +118,7 @@ Reads an ADC1 channel each scan. Output is the **raw 12-bit code 0–4095** at
 | `pin` | config | float | −1 | ADC-capable GPIO (dropdown shows valid ones for your chip) |
 | `aiInst` | config | float | −1 | BACnet **AI** instance 0–7 (−1 = don't publish) |
 | `out` | out | float | — | Raw ADC reading, 0–4095 |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
 
 > Scale it yourself downstream (e.g. `Reset` for a linear map, `Subtract`/`Add`,
 > or a `RateLimiter` for smoothing). ADC GPIOs: C6 = 0–6, WROOM = 32–39, S3 = 1–10.
@@ -236,24 +237,29 @@ soft-start block.
 
 ---
 
-### Formula — typed math expression `out = f(X, Y, Z)`
-Computes one float output from a math expression you type in the property panel. The
-expression is **compiled once** (when you Program it or edit it) into a compact token
-program; each scan it is only re-evaluated when one of `X`, `Y`, `Z` actually changes,
-so an idle Formula costs ~three float comparisons. The expression is edited in the
-property panel's **formula** field (it is not a wire slot) and persists with the
-program; an invalid expression is rejected with the column of the error.
+### Formula — typed math expression `out = f(X, Y, Z, W)`
+Computes one float output from a math expression you type in the property panel, over
+four inputs `X`,`Y`,`Z`,`W` plus four tunable constants `a`–`d`. The expression is
+**compiled once** (when you Program it or edit it) into a compact token program; each
+scan it is only re-evaluated when one of `X`, `Y`, `Z`, `W` actually changes, so an
+idle Formula costs ~four float comparisons. The expression is edited in the property
+panel's **formula** field (it is not a wire slot) and persists with the program; an
+invalid expression is rejected with the column of the error.
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `X` | in | float | 0 | First input variable |
 | `Y` | in | float | 0 | Second input variable |
 | `Z` | in | float | 0 | Third input variable |
+| `W` | in | float | 0 | Fourth input variable |
+| `a`–`d` | config | float | 0 | Tunable constants, usable in the expression (set in the property panel) |
 | `out` | out | float | — | Result of the expression (0 while the expression is empty) |
 
 **Expression syntax**
 
-- **Variables:** `X` `Y` `Z` (case-insensitive). **Constants:** `pi`, `e`.
+- **Variables:** `X` `Y` `Z` `W` (case-insensitive). **Params:** `a` `b` `c` `d` —
+  tunable constants set in the property panel (default `0`), usable anywhere a number
+  can; baked in when the formula compiles. **Constants:** `pi`, `e`.
 - **Operators:** `+ - * / % ^` (power), unary `-`. **Comparisons:** `< > <= >= == !=`
   evaluate to `1` (true) or `0` (false), so they combine with `if(...)`.
 - **Functions:** `abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round
@@ -276,6 +282,9 @@ Examples:
 | `X * 9/5 + 32` | °C → °F |
 | `sqrt(X*X + Y*Y)` | vector magnitude |
 | `Z * sin(X)` | amplitude `Z` at angle `X` (radians) |
+| `X*Y + Z*W` | combine all four inputs |
+| `a*X + b` | tunable gain `a` and offset `b` |
+| `if(X > Y, a, b)` | pick tunable constant `a` or `b` |
 
 ---
 
@@ -367,6 +376,7 @@ Commandable — see the priority model above.
 | `relinqDef` | config | float | 0 | Fallback value when all priorities are relinquished |
 | `out` | out | float | — | Effective value (DAC code 0–255 on WROOM; raw command on C6/S3) |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
 
 ---
 
@@ -380,6 +390,13 @@ Clients can **subscribe to change-of-value (COV)** on any point and receive push
 notifications on change instead of polling; analog points (AI/AO/AV) expose a
 writable **`COV_Increment`** property (default 0.1) that sets the significant-change
 threshold. COV is a BACnet-side feature — there is no wiresheet slot for it.
+
+Each analog point (**AI/AO/AV**) carries a configurable **`Units`** property (BACnet
+property 117): pick the engineering unit from the point's **`units`** dropdown on the
+sheet — common HVAC / chiller / BMS units, **metric and imperial** (°C/°F, kPa/psi,
+in. w.c., L/s / CFM / GPM, m³/h, kW / BTU/hr / tons refrigeration, %RH, RPM, Hz, …). It
+defaults to **degrees-Celsius** and is **read-only over BACnet** — configure it in the
+UI, not by WriteProperty. Binary points (BI/BO/BV) have no Units property.
 
 ### BACnetServer — configure & enable the server
 One per program. Sets the device identity (instance, UDP port, vendor) and
@@ -410,6 +427,7 @@ any other level and read the full priority array.
 | `relinqDef` | config | float | 0 | Relinquish_Default (effective value when all priorities are NULL) |
 | `out` | out | float | — | Effective Present_Value (after priority arbitration, incl. BMS writes) |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished to default) |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
 
 - **Engine → BMS:** wire a priority input; the engine commands that priority and
   the resolved value is the point's Present_Value for clients to read.

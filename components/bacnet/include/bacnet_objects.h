@@ -1,13 +1,13 @@
 /*
- * bacnet_objects — the device's object store (37 objects) and the
+ * bacnet_objects — the device's object store (42 objects) and the
  * bacnet_object_io_t vtable the APDU layer reads/writes through.
  *
- * Pure C, host-testable. Holds 4 each of AI, AO, AV, BI, BO, BV, MSI, MSO, MSV
- * (36 application objects; the Device object is synthesised by bacnet_apdu from
- * the device-info struct + this store's object list). Present_Value is carried
- * as a float across classes; outputs (AO/BO/MSO) and the Analog/Binary Value
- * objects (AV/BV) are commandable (16-level priority array + Relinquish_Default),
- * MSV is plain-writable, and inputs (AI/BI/MSI) are read-only unless
+ * Pure C, host-testable. Holds 8 each of AI, AV, BI, BO, BV + 2 AO (42
+ * application objects; no multistate objects). The Device object is synthesised
+ * by bacnet_apdu from the device-info struct + this store's object list.
+ * Present_Value is carried as a float across classes; the outputs (AO/BO) and
+ * the Analog/Binary Value objects (AV/BV) are commandable (16-level priority
+ * array + Relinquish_Default), and the inputs (AI/BI) are read-only unless
  * Out_Of_Service is set.
  *
  * Backing is an in-RAM simulated point store (default build): writes to outputs
@@ -25,7 +25,7 @@ extern "C" {
 
 #define BACNET_OBJ_PER_TYPE  8       /* instances 0..7 of each class */
 
-/* Initialise all 36 application objects to defaults (idempotent). */
+/* Initialise all 42 application objects to defaults (idempotent). */
 void bacnet_objects_init(void);
 
 /* The vtable the APDU layer uses. Valid after bacnet_objects_init(). */
@@ -35,6 +35,11 @@ const bacnet_object_io_t *bacnet_objects_io(void);
  * inputs from a sensor, or to seed values) and mark it valid. Ignored for an
  * unknown object. */
 void bacnet_objects_sim_set(uint16_t type, uint32_t instance, float value);
+
+/* Set an analog object's engineering Units (property 117), an ASHRAE 135
+ * EngineeringUnits enum. No-op for a non-analog or unknown object. The bridge
+ * pushes per-point units here from the program on apply. */
+void bacnet_objects_set_units(uint16_t type, uint32_t instance, uint16_t units);
 
 /* Read the effective Present_Value (after priority resolution for commandables).
  * Returns false for an unknown object. */

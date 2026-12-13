@@ -473,7 +473,8 @@ static const slot_def_t sd_anaout[] = {{"pin",DIR_CONFIG,VT_FLOAT,25},{"aoInst",
                                        {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,1},
                                        {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,1},
                                        {"relinqDef",DIR_CONFIG,VT_FLOAT,0},
-                                       {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0}};
+                                       {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0},
+                                       {"units",DIR_CONFIG,VT_FLOAT,62}};
 static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
     int ao = (int)o->slots[1].v.f;
     float relq = o->slots[8].v.f, eff; int ap;
@@ -508,20 +509,24 @@ static void ub_anaout(obj_inst_t *o) { if (o->hw) { dac_oneshot_del_channel((dac
 #endif
 
 // --------------------------------------------------------------------------
-// Formula: out = f(X,Y,Z) for a user-typed expression. The source string lives
-// in o->expr (strdup'd at parse); bind compiles it ONCE to an RPN program kept in
-// o->hw, so a scan never re-parses text. The eval recomputes only when an input
-// changes (state[0..2]=last X/Y/Z, state[3]=primed). A bad expression is rejected
-// at apply/live-edit; if o->hw is ever NULL here, out holds 0.
+// Formula: out = f(X,Y,Z,W) for a user-typed expression, with four tunable
+// constants a,b,c,d (DIR_CONFIG slots) substituted at compile time. The source
+// string lives in o->expr (strdup'd at parse); bind compiles it ONCE to an RPN
+// program kept in o->hw, so a scan never re-parses text. The eval recomputes only
+// when an input changes (state[0..3]=last X/Y/Z/W, state[4]=primed); editing a
+// param re-binds (apply_slot_locked does unbind+bind), so it recompiles with the
+// new value. A bad expression is rejected at apply/live-edit; if o->hw is ever
+// NULL here, out holds 0.
 // --------------------------------------------------------------------------
 static esp_err_t bd_formula(obj_inst_t *o) {
     if (o->hw) { expr_free((expr_program_t *)o->hw); o->hw = NULL; }
     if (o->expr && o->expr[0]) {
         char eb[48]; int col = 0;
-        o->hw = expr_compile(o->expr, eb, sizeof eb, &col);   // NULL if invalid (already validated at apply)
+        const float prm[EXPR_NPARAMS] = { o->slots[4].v.f, o->slots[5].v.f, o->slots[6].v.f, o->slots[7].v.f };
+        o->hw = expr_compile(o->expr, prm, eb, sizeof eb, &col);   // NULL if invalid (already validated at apply)
         if (!o->hw) ESP_LOGW(TAG, "formula compile failed for '%s': %s (col %d)", o->name, eb, col);
     }
-    o->state[3] = 0.0f;   // force a recompute on the next scan
+    o->state[4] = 0.0f;   // force a recompute on the next scan (state[0..3]=last X/Y/Z/W)
     return ESP_OK;        // never fail the whole program over one formula
 }
 static void ub_formula(obj_inst_t *o) {
@@ -533,11 +538,13 @@ static void ub_formula(obj_inst_t *o) {
 }
 static void ev_formula(obj_inst_t *o, float dt) {
     (void)dt;
-    float x = o->slots[0].v.f, y = o->slots[1].v.f, z = o->slots[2].v.f;
+    float x = o->slots[0].v.f, y = o->slots[1].v.f, z = o->slots[2].v.f, w = o->slots[3].v.f;
     // Recompute only when an input changed since the last eval (scope's requirement).
-    if (o->state[3] != 0.0f && x == o->state[0] && y == o->state[1] && z == o->state[2]) return;
-    o->state[0] = x; o->state[1] = y; o->state[2] = z; o->state[3] = 1.0f;
-    o->slots[3].v.f = o->hw ? expr_eval((const expr_program_t *)o->hw, x, y, z) : 0.0f;
+    // state[0..3] = last X/Y/Z/W, state[4] = primed. Params a..d are compiled in by
+    // bd_formula, which re-primes on any slot edit, so they need no tracking here.
+    if (o->state[4] != 0.0f && x == o->state[0] && y == o->state[1] && z == o->state[2] && w == o->state[3]) return;
+    o->state[0] = x; o->state[1] = y; o->state[2] = z; o->state[3] = w; o->state[4] = 1.0f;
+    o->slots[8].v.f = o->hw ? expr_eval((const expr_program_t *)o->hw, x, y, z, w) : 0.0f;
     // A non-finite result (e.g. ln of a negative) is zeroed by the scan-level backstop.
 }
 
@@ -548,7 +555,7 @@ static const slot_def_t sd_binin[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"pull",DIR
                                       {"invert",DIR_CONFIG,VT_BOOL,0},{"biInst",DIR_CONFIG,VT_FLOAT,-1},
                                       {"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_anain[] = {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"aiInst",DIR_CONFIG,VT_FLOAT,-1},
-                                      {"out",DIR_OUT,VT_FLOAT,0}};
+                                      {"out",DIR_OUT,VT_FLOAT,0},{"units",DIR_CONFIG,VT_FLOAT,62}};
 static const slot_def_t sd_add2[]  = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_cmp[]   = {{"a",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_gate2[] = {{"a",DIR_IN,VT_BOOL,0},{"b",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
@@ -566,10 +573,15 @@ static const slot_def_t sd_rl[]    = {{"rate",DIR_CONFIG,VT_FLOAT,10},{"target",
 // sd_add2 (a,b float -> out float), sd_cmp (a,b float -> out bool) and sd_gate2
 // (a,b bool -> out bool) are reused across the math / compare / logic families.
 static const slot_def_t sd_math1[] = {{"a",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
-// Formula: three float inputs X/Y/Z -> one float out. The expression itself is not a
-// slot (slots are numeric); it lives in o->expr and is edited via the property panel.
+// Formula: four float inputs X/Y/Z/W -> one float out, plus four tunable constants
+// a/b/c/d (DIR_CONFIG) usable in the expression. The expression itself is not a slot
+// (slots are numeric); it lives in o->expr and is edited via the property panel.
+// Slot order is fixed: X0 Y1 Z2 W3 a4 b5 c6 d7 out8 (bd/ev_formula index by this).
 static const slot_def_t sd_formula[]={{"X",DIR_IN,VT_FLOAT,0},{"Y",DIR_IN,VT_FLOAT,0},
-                                      {"Z",DIR_IN,VT_FLOAT,0},{"out",DIR_OUT,VT_FLOAT,0}};
+                                      {"Z",DIR_IN,VT_FLOAT,0},{"W",DIR_IN,VT_FLOAT,0},
+                                      {"a",DIR_CONFIG,VT_FLOAT,0},{"b",DIR_CONFIG,VT_FLOAT,0},
+                                      {"c",DIR_CONFIG,VT_FLOAT,0},{"d",DIR_CONFIG,VT_FLOAT,0},
+                                      {"out",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_delay[] = {{"delayMs",DIR_CONFIG,VT_FLOAT,1000},{"in",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_oneshot[]={{"pulseMs",DIR_CONFIG,VT_FLOAT,1000},{"in",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_srlatch[]={{"set",DIR_IN,VT_BOOL,0},{"reset",DIR_IN,VT_BOOL,0},{"out",DIR_OUT,VT_BOOL,0}};
@@ -635,7 +647,8 @@ static const slot_def_t sd_bacav[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
                                       {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,1},
                                       {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,1},
                                       {"relinqDef",DIR_CONFIG,VT_FLOAT,0},
-                                      {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0}};
+                                      {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0},
+                                      {"units",DIR_CONFIG,VT_FLOAT,62}};
 static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
                                       {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,1},
                                       {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,1},
@@ -675,7 +688,7 @@ static const slot_def_t sd_remoteout_b[]={{"ip1",DIR_CONFIG,VT_FLOAT,0},{"ip2",D
 // --------------------------------------------------------------------------
 static const obj_type_t TYPES[] = {
     {"BinaryInput",  CAT_INPUT,   5, sd_binin,  ev_binin,  bd_binin,  NULL  },
-    {"AnalogInput",  CAT_INPUT,   3, sd_anain,  ev_anain,  bd_anain,  NULL  },
+    {"AnalogInput",  CAT_INPUT,   4, sd_anain,  ev_anain,  bd_anain,  NULL  },
     {"RemoteAnalogInput",  CAT_INPUT, 9, sd_remotein, ev_remotein, NULL,   NULL  },
     {"RemoteBinaryInput", CAT_INPUT, 9, sd_remotein_b, ev_remotein_b, NULL, NULL },
     // -- Math --
@@ -720,16 +733,16 @@ static const obj_type_t TYPES[] = {
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },
     {"Ramp",         CAT_CONTROL, 6, sd_ramp,   ev_ramp,   NULL,      NULL  },
     {"RateLimiter",  CAT_CONTROL, 3, sd_rl,     ev_rl,     NULL,      NULL  },
-    {"Formula",      CAT_CONTROL, 4, sd_formula,ev_formula,bd_formula,ub_formula},
+    {"Formula",      CAT_CONTROL, 9, sd_formula,ev_formula,bd_formula,ub_formula},
     {"BinaryOutput", CAT_OUTPUT, 11, sd_binout, ev_binout, bd_binout, NULL  },
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
 #if SOC_DAC_SUPPORTED
-    {"AnalogOutput", CAT_OUTPUT, 11, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
+    {"AnalogOutput", CAT_OUTPUT, 12, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
 #else
-    {"AnalogOutput", CAT_OUTPUT, 11, sd_anaout, ev_anaout, NULL,      NULL     },
+    {"AnalogOutput", CAT_OUTPUT, 12, sd_anaout, ev_anaout, NULL,      NULL     },
 #endif
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
-    {"BACnetAV",     CAT_OUTPUT, 10, sd_bacav,  ev_bacav,  NULL,      NULL  },
+    {"BACnetAV",     CAT_OUTPUT, 11, sd_bacav,  ev_bacav,  NULL,      NULL  },
     {"BACnetBV",     CAT_OUTPUT, 10, sd_bacbv,  ev_bacbv,  NULL,      NULL  },
     {"RemoteAnalogOutput", CAT_OUTPUT, 10, sd_remoteout, ev_remoteout, NULL, NULL },
     {"RemoteBinaryOutput", CAT_OUTPUT, 10, sd_remoteout_b, ev_remoteout_b, NULL, NULL },

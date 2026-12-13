@@ -17,7 +17,7 @@
 
 // ---- opcodes ----------------------------------------------------------------
 enum {
-    OP_NUM, OP_X, OP_Y, OP_Z,                       // push a value
+    OP_NUM, OP_X, OP_Y, OP_Z, OP_W,                 // push a value
     // binary (pop 2, push 1)
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_POW,
     OP_LT, OP_GT, OP_LE, OP_GE, OP_EQ, OP_NE,
@@ -36,7 +36,7 @@ struct expr_program { int n; tok_t code[EXPR_MAX_TOKENS]; };
 
 // stack effect per op: +1 to push, consumed operands counted in compile sim
 static int op_arity(uint8_t op) {
-    if (op <= OP_Z) return 0;
+    if (op <= OP_W) return 0;
     if (op <= OP_ATAN2) return 2;        // OP_ADD..OP_ATAN2
     if (op <= OP_SIGN)  return 1;        // OP_NEG..OP_SIGN
     return 3;                             // OP_CLAMP, OP_IF
@@ -75,7 +75,7 @@ static bool right_assoc(uint8_t op) { return op == OP_POW || op == OP_NEG; }
     if (errcol) { *errcol = (int)(s - src) + 1; } \
     expr_free(p); return NULL; } while (0)
 
-expr_program_t *expr_compile(const char *src, char *err, size_t errlen, int *errcol) {
+expr_program_t *expr_compile(const char *src, const float *params, char *err, size_t errlen, int *errcol) {
     if (err && errlen) err[0] = 0;
     if (errcol) *errcol = 0;
     if (!src) return NULL;
@@ -112,11 +112,16 @@ expr_program_t *expr_compile(const char *src, char *err, size_t errlen, int *err
             char name[16]; if (len >= sizeof name) { s=b; FAIL("name too long"); }
             for (size_t i=0;i<len;i++) { name[i]=(char)tolower((unsigned char)b[i]); } name[len]=0;
 
-            if (len==1 && (name[0]=='x'||name[0]=='y'||name[0]=='z')) {
-                EMIT(name[0]=='x'?OP_X:name[0]=='y'?OP_Y:OP_Z, 0); expect_operand=false; continue;
+            if (len==1 && (name[0]=='x'||name[0]=='y'||name[0]=='z'||name[0]=='w')) {
+                uint8_t vop = name[0]=='x'?OP_X : name[0]=='y'?OP_Y : name[0]=='z'?OP_Z : OP_W;
+                EMIT(vop, 0); expect_operand=false; continue;
             }
             if (!strcmp(name,"pi")) { EMIT(OP_NUM,(float)M_PI); expect_operand=false; continue; }
             if (!strcmp(name,"e"))  { EMIT(OP_NUM,(float)M_E);  expect_operand=false; continue; }
+            // tunable params a,b,c,d -> substituted as constants at compile time
+            if (params && len==1 && name[0]>='a' && name[0]<='d') {
+                EMIT(OP_NUM, params[name[0]-'a']); expect_operand=false; continue;
+            }
             // function: must be followed by '('
             const fn_t *fn=NULL; for (size_t i=0;i<sizeof FUNCS/sizeof FUNCS[0];i++) if(!strcmp(name,FUNCS[i].name)){fn=&FUNCS[i];break;}
             if (!fn) { s=b; FAIL("unknown name"); }
@@ -198,7 +203,7 @@ expr_program_t *expr_compile(const char *src, char *err, size_t errlen, int *err
 void expr_free(expr_program_t *p) { free(p); }
 
 // ---- evaluate ---------------------------------------------------------------
-float expr_eval(const expr_program_t *p, float x, float y, float z) {
+float expr_eval(const expr_program_t *p, float x, float y, float z, float w) {
     if (!p || p->n==0) return NAN;
     float st[EXPR_STACK_MAX]; int sp=0;
     for (int i=0;i<p->n;i++) {
@@ -208,6 +213,7 @@ float expr_eval(const expr_program_t *p, float x, float y, float z) {
             case OP_X:   st[sp++]=x; break;
             case OP_Y:   st[sp++]=y; break;
             case OP_Z:   st[sp++]=z; break;
+            case OP_W:   st[sp++]=w; break;
             // unary
             case OP_NEG:   st[sp-1]=-st[sp-1]; break;
             case OP_ABS:   st[sp-1]=fabsf(st[sp-1]); break;

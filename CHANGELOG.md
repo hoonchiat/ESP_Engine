@@ -3,6 +3,39 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.8.3] — 2026-12-13
+
+### Added
+- **Formula object: 4th input `W` + four tunable constants `a`–`d`.** The Formula block
+  now evaluates `out = f(X, Y, Z, W)` — a fourth wired input — and exposes four
+  property-panel-tunable float constants `a`, `b`, `c`, `d` usable anywhere in the
+  expression. Params are substituted at compile time (editing one recompiles the
+  formula), so reset breakpoints, gains, and scale factors can be retuned from the panel
+  without editing the expression text. Backward compatible: existing Formula programs
+  load unchanged, with `W` and `a`–`d` defaulting to `0`. Shared firmware change —
+  applies to all three ESP targets (C6 / WROOM / S3) and the Windows soft-controller.
+  (`main/expr.*`, `main/objects.c`, `main/engine.*`, `main/app.js`.)
+- **Configurable BACnet engineering `Units` per analog point.** `AnalogInput`,
+  `AnalogOutput` and `BACnetAV` gain a `units` config slot — a grouped dropdown of common
+  HVAC / chiller / BMS units in **metric and imperial** (°C/°F, kPa/psi, in. w.c.,
+  L/s / CFM / GPM, m³/h, kW / BTU/hr / tons refrigeration, %RH, RPM, Hz, …). The selected
+  ASHRAE 135 enum flows to the point's BACnet `Units` property (117), so a BMS reads the
+  correct engineering unit instead of the previously hardcoded °C. Persists with the
+  program and defaults to degrees-Celsius, so existing programs are unchanged;
+  configured in the UI and read-only over BACnet. Shared firmware change — all three ESP
+  targets (C6 / WROOM / S3) and the Windows soft-controller.
+  (`components/bacnet/bacnet_objects.*`, `main/bacnet_bridge.*`, `main/objects.c`,
+  `main/app.js`.)
+
+### Docs
+- New **`docs/FORMULA_GUIDE.md`** — in-depth Formula guide: every operator and function
+  with worked examples, the safety guards and limits, common idioms, and an
+  HVAC/chiller/BMS formula library. Covers the new `W` input and tunable params `a`–`d`.
+- **`docs/OBJECT_GUIDE.md`** Formula section updated for `W` and `a`–`d`; the AI/AO/AV
+  slot tables gain the `units` row plus a BACnet Units note.
+- **`docs/PICS.md`** notes that `Units` is operator-configurable per analog object
+  (still readable, not writable over BACnet).
+
 ## [1.8.2] — 2026-12-13
 
 BACnet conformance fixes plus Windows-port scan-timing, hardening, and code-signing

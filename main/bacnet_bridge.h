@@ -25,7 +25,14 @@ void bacnet_bridge_apply(const char *name, uint32_t instance,
                          uint16_t port, uint16_t vendor, bool enabled);
 
 // Scan a program for a BACnetServer object and apply it (or stop if absent).
+// (Also pushes per-point engineering Units via bacnet_bridge_apply_units_from_program.)
 void bacnet_bridge_apply_from_program(program_t *p);
+
+// Push each AnalogInput/AnalogOutput/BACnetAV object's configured engineering Units
+// (BACnet property 117) into the object store. Called from apply_from_program on every
+// program apply; exposed for host tests. Analog points not mapped by the program are
+// reset to the default (degrees-Celsius).
+void bacnet_bridge_apply_units_from_program(program_t *p);
 
 // Publish an engine value to a BACnet point (no-op if inst outside 0..7).
 void bacnet_pub_ai(int inst, float v);
