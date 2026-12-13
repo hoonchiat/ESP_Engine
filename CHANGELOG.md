@@ -3,6 +3,56 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [1.8.2] — 2026-12-13
+
+BACnet conformance fixes plus Windows-port scan-timing, hardening, and code-signing
+work. Unlike 1.8.1, the BACnet fixes are in **shared** firmware sources, so this is a
+real firmware release for **all three ESP targets (C6 / WROOM / S3)** as well as the
+Windows soft-controller.
+
+### Fixed
+- **BACnet `Active_COV_Subscriptions`** (Device property 152) is now implemented. The
+  device executes SubscribeCOV but previously did not expose the subscriptions list;
+  a ReadProperty of 152 (and RPM `all`/`required`, and the Property_List) now returns
+  each active subscription — recipient (as a BACnet/IP address), subscriber process
+  id, monitored object + Present_Value, confirmed flag, time remaining, and the COV
+  increment for analog points. Closes a B-ASC / Protocol-Revision-23 gap.
+- **BACnet `Protocol_Object_Types_Supported`** no longer advertises Multistate
+  Input/Output/Value. The device contains no multistate objects and offers no
+  CreateObject, so the bit string is now AI/AO/AV/BI/BO/BV + Device only — it no
+  longer overstates what the device can contain.
+
+### Changed
+- **Windows soft-controller scan timing.** The port now raises the Windows timer
+  resolution (`timeBeginPeriod(1)`), so Sleep-based scan pacing jitter drops from
+  ~±38 ms (Windows' ~15.6 ms default scheduler tick) to ~±3 ms, matching the ESP
+  1 kHz FreeRTOS tick. Object math already used the nominal `dt`, so computed values
+  were never affected — this only tightens real-time cadence and lets the Windows
+  build honor sub-16 ms scan periods.
+- **Windows port pin validation** now accepts the **union** of every ESP chip's
+  GPIO/ADC pins (guarded, host-only), so a backup taken on any board (C6, WROOM, or
+  S3) restores on the Windows build. The three ESP builds remain byte-identical.
+
+### Added
+- **Windows code-signing toolkit** (`port/win/sign/`): sign `web_engine.exe` with a
+  self-signed Authenticode certificate so it runs without the "unknown publisher"
+  prompt on machines that trust the cert — a public cert, a per-machine trust-install
+  script, a re-sign script, and a README. Self-signed trust is per-machine and does
+  **not** grant Microsoft SmartScreen reputation (a copy that still carries
+  Mark-of-the-Web can still prompt); that needs an EV CA certificate.
+
+### Security
+- Hardening of the native Windows code (loopback-default bind and CSPRNG token were
+  already in place): accepted-socket send/receive timeouts (slow-loris), snprintf
+  truncation and `size_t` underflow guards, a 2 MB cap on buffered HTTP-client peer
+  responses, a WebSocket ping→pong echo cap, and an NVS entry-size cap. These are
+  Windows-port-only; the ESP firmware is unaffected.
+
+### Notes
+- Verified: clean 3-chip IDF v5.4.4 regression build (C6 at 4% flash free), a host
+  APDU encode/decode harness, and a live `SubscribeCOV → ReadProperty(152, 96) →
+  cancel` exchange over UDP on the physical C6, S3, and the Windows soft-controller.
+
 ## [1.8.1] — 2026-12-13
 
 A **Windows-only** release: a native **Windows 11 (x64) soft-controller**. The ESP32
