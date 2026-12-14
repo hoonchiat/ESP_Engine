@@ -168,13 +168,14 @@ and leaves the device unchanged. To take back a mistake, use **Undo** (below).
 
 ### Formula object — type a math expression
 
-Add a **Formula** object (Control group) to compute `out = f(X, Y, Z)` from three
-float inputs. Wire `X`, `Y`, `Z` from other objects (or type constants into the unwired
-ones), and type the expression in the property panel's **formula** field. A badge shows
+Add a **Formula** object (Control group) to compute `out = f(X, Y, Z, W)` from four
+float inputs. Wire `X`, `Y`, `Z`, `W` from other objects (or type constants into the
+unwired ones), and type the expression in the property panel's **formula** field. A badge shows
 `compiled ✓` when it's accepted, or the reason and the **column** of the error when it
 isn't — a rejected expression leaves the previously accepted one running.
 
-- **Variables** `X Y Z` (case-insensitive), **constants** `pi` `e`.
+- **Variables** `X Y Z W` (case-insensitive) plus four property-panel-tunable constants
+  `a` `b` `c` `d` (reusable anywhere in the expression); built-in **constants** `pi` `e`.
 - **Operators** `+ - * / % ^` and unary `-`; **comparisons** `< > <= >= == !=` give
   `1`/`0`, so they pair with `if(...)`.
 - **Functions:** `abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round

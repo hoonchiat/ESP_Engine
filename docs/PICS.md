@@ -1,12 +1,12 @@
 # BACnet Protocol Implementation Conformance Statement (PICS)
 
-**Date:** 2026-12-12
+**Date:** 2026-12-14
 **Vendor Name:** DIY Open BAS
 **Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
 **Product Name:** ESP_Engine
 **Product Model Number:** ESP32-C6 / ESP32-WROOM / ESP32-S3
-**Application Software Version:** 1.8.0
-**Firmware Revision:** 1.8.0 (built on ESP-IDF v5.4.4)
+**Application Software Version:** 1.8.3
+**Firmware Revision:** 1.8.3 (built on ESP-IDF v5.4.4)
 **BACnet Protocol Revision:** 23
 
 > Format follows ASHRAE Standard 135 Annex A. The identity fields the Device
@@ -136,6 +136,7 @@ Present_Value datatype by class: REAL (analog), ENUMERATED/BinaryPV (binary,
 type-appropriate `Units` / `Polarity`. Each analog object's `Units` (property 117) is
 **operator-configurable per point** in the engine UI (common HVAC/chiller/BMS units,
 metric + imperial); it remains **readable, not writable** over BACnet. The Device object additionally implements
+`Active_COV_Subscriptions` (the list of current SubscribeCOV subscriptions),
 `Device_Address_Binding` (empty list) and, for DM-TS-B/DM-UTC-B, `Local_Date`,
 `Local_Time`, `UTC_Offset`(0), `Daylight_Savings_Status`(FALSE).
 
