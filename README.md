@@ -17,6 +17,9 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[User Guide](docs/USER_GUIDE.md)** — install, Wi-Fi setup, the wiresheet
   editor, BACnet, console & API reference, per-board notes, troubleshooting.
 - **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
+- **[Formula Guide](docs/FORMULA_GUIDE.md)** — the Formula block's expression language:
+  operators, functions, the `X`/`Y`/`Z`/`W` inputs and tunable params `a`–`d`, with
+  worked HVAC / chiller / BMS examples.
 - **[Control Engine](docs/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
   the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
