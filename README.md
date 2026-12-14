@@ -23,6 +23,8 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[Control Engine](docs/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
   the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
+- **[BACnet Priority Guide](docs/PRIORITY_GUIDE.md)** — how commandable outputs/values
+  arbitrate the 16-level priority array, with examples and diagrams.
 - **[Security](docs/SECURITY.md)** — trust model, hardening, and deployment guidance.
 - **[Device Token Guide](docs/DEVICE_TOKEN_GUIDE.md)** — plain-language, step-by-step
   setup for locking a unit with a shared token.

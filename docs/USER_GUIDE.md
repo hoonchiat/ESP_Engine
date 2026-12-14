@@ -551,4 +551,4 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 
 ---
 
-*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
+*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*

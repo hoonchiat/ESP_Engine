@@ -317,6 +317,9 @@ that command BACnet priorities **1, 5 and 16**, each paired with a boolean
 - `out` reports the effective value; **`prio`** reports which priority is currently
   driving it (**1–16**, or **0** when relinquished to the default).
 
+See the **[BACnet Priority Guide](PRIORITY_GUIDE.md)** for the full arbitration diagram
+and worked override examples (scheduler, operator, safety override, relinquish).
+
 > **Example — timed override that releases cleanly:** wire your override value to
 > `in1` and an "override active" boolean to `en1`. While the boolean is true the
 > point is forced at priority 1; when it goes false, priority 1 relinquishes and
@@ -517,4 +520,4 @@ periodic refresh so it survives a peer reboot).
 
 ---
 
-*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
+*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*

@@ -128,7 +128,8 @@ physical DAC pin from the effective value.
 **Value**): writes go to a 16-level priority array (a write of NULL
 relinquishes); the effective value is the highest non-NULL priority, else
 `Relinquish_Default`. `Priority_Array` / `Relinquish_Default` are readable. The
-control engine commands priorities 1, 5 and 16; a client may command the rest.
+control engine commands priorities 1, 5 and 16; a client may command the rest. See the
+**[BACnet Priority Guide](PRIORITY_GUIDE.md)** for the arbitration model and examples.
 
 Present_Value datatype by class: REAL (analog), ENUMERATED/BinaryPV (binary,
 0/1). All objects report `Object_Name`, `Object_Type`, `Present_Value`,
