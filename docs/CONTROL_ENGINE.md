@@ -6,8 +6,9 @@ model, the per-scan execution loop, the program lifecycle, and — in detail —
 dependent outputs in a **fixed, predictable one scan** regardless of how the blocks are
 arranged on the wiresheet.
 
-It is a companion to the [User Guide](USER_GUIDE.md) (operation) and the
-[Object Guide](OBJECT_GUIDE.md) (every object and slot). All code references point at
+It is a companion to the [User Guide](USER_GUIDE.md) (operation), the
+[Object Guide](OBJECT_GUIDE.md) (every object and slot), and the
+[Formula Guide](FORMULA_GUIDE.md) (the Formula block's expression language). All code references point at
 [`main/engine.c`](../main/engine.c) and [`main/engine.h`](../main/engine.h).
 
 ---

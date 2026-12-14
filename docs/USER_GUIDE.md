@@ -186,8 +186,9 @@ isn't — a rejected expression leaves the previously accepted one running.
 
 The expression is **compiled once** and re-evaluated only when an input changes, so it
 adds almost nothing to the scan. Division or `mod` by zero gives `0`, and other math
-edge cases are guarded so a formula can never fault the scan. See **OBJECT_GUIDE** →
-*Formula* for the full syntax and the limit-guard table.
+edge cases are guarded so a formula can never fault the scan. See the
+**[Formula Guide](FORMULA_GUIDE.md)** (and the [Object Guide](OBJECT_GUIDE.md) → *Formula*)
+for the full syntax, the params `a`–`d`, and the limit-guard table.
 
 ### Cut, copy, paste & duplicate
 - **Rubber-band** drag selects several objects; click one to select it.
@@ -434,6 +435,11 @@ Check status over serial with **`bacnet_status`** (running state, device id,
 ip:port, object count) or over HTTP at `GET /api/bacnet`. See
 **[PICS.md](PICS.md)** for the full conformance statement.
 
+Each analog point (**AI/AO/AV**) also carries a configurable engineering **Units**
+(BACnet property 117) — pick it from the object's `units` dropdown on the sheet (common
+HVAC / chiller / BMS units, metric and imperial; read-only over BACnet). See the
+[Object Guide](OBJECT_GUIDE.md) for the full unit list.
+
 ---
 
 ## 9. Serial console reference
@@ -545,4 +551,4 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 
 ---
 
-*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
+*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*

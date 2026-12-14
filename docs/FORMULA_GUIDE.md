@@ -510,3 +510,5 @@ Reach for a purpose-built block when you need memory, timing, or more I/O:
 *Implementation: [`main/expr.c`](../main/expr.c) (compiler + evaluator),
 [`main/objects.c`](../main/objects.c) (the Formula object). Introduced in v1.8.0;
 4th input `W` and tunable params `a`–`d` added in v1.8.3.*
+
+*Companion docs: [User Guide](USER_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [README](../README.md)*

@@ -246,6 +246,10 @@ idle Formula costs ~four float comparisons. The expression is edited in the prop
 panel's **formula** field (it is not a wire slot) and persists with the program; an
 invalid expression is rejected with the column of the error.
 
+See the **[Formula Guide](FORMULA_GUIDE.md)** for the complete expression language
+(operators, functions, the `W` input and params `a`–`d`) and worked HVAC / chiller /
+BMS examples.
+
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `X` | in | float | 0 | First input variable |
@@ -513,4 +517,4 @@ periodic refresh so it survives a peer reboot).
 
 ---
 
-*Companion docs: [User Guide](USER_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
+*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
