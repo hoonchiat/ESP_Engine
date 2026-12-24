@@ -10,16 +10,15 @@
 #define UNIT_NO      95
 #define DEF_STATES   4
 
-/* ESP_Engine exposes AI, AV, BI, BO, BV (8 each) + AO (2, matching the ESP32's
- * two DAC channels); no multistate. Per-type instance counts. */
+/* ESP_Engine exposes AI, AO, AV, BI, BO, BV; no multistate. Counts in the header. */
 typedef struct { uint16_t type; uint8_t count; } bac_typedef_t;
 static const bac_typedef_t TYPEDEFS[] = {
-    { BACNET_OBJ_ANALOG_INPUT,  8 }, { BACNET_OBJ_ANALOG_OUTPUT, 2 },
-    { BACNET_OBJ_ANALOG_VALUE,  8 }, { BACNET_OBJ_BINARY_INPUT,  8 },
-    { BACNET_OBJ_BINARY_OUTPUT, 8 }, { BACNET_OBJ_BINARY_VALUE,  8 },
+    { BACNET_OBJ_ANALOG_INPUT,  BACNET_N_INPUTS }, { BACNET_OBJ_ANALOG_OUTPUT, BACNET_N_AO },
+    { BACNET_OBJ_ANALOG_VALUE,  BACNET_N_OTHER },  { BACNET_OBJ_BINARY_INPUT,  BACNET_N_INPUTS },
+    { BACNET_OBJ_BINARY_OUTPUT, BACNET_N_OTHER },  { BACNET_OBJ_BINARY_VALUE,  BACNET_N_OTHER },
 };
 #define N_TYPEDEFS ((int)(sizeof(TYPEDEFS) / sizeof(TYPEDEFS[0])))
-#define N_OBJS     42     /* 8+2+8+8+8+8 — keep in sync with TYPEDEFS */
+#define N_OBJS     BACNET_N_OBJS
 
 typedef struct {
     uint16_t type;

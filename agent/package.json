@@ -1,14 +1,16 @@
 {
-  "name": "esp-engine-agent",
-  "version": "0.1.0",
+  "name": "ai-wiresheet",
+  "version": "0.2.0",
   "private": true,
-  "description": "Describe an HVAC application; get a checked, simulated ESP_Engine program",
+  "description": "AI_wiresheet: describe an HVAC application or a change, and it appears on the running ESP_Engine wiresheet",
   "type": "module",
-  "bin": { "esp-agent": "src/cli.js" },
+  "bin": { "ai-wiresheet": "src/cli.js" },
   "engines": { "node": ">=20" },
   "scripts": {
-    "build": "node scripts/build-sim.js",
-    "test": "npm run build && node --test",
+    "build": "node scripts/build-sim.js && node scripts/build-web.js",
+    "test": "node --test",
+    "dev": "node scripts/dev-server.js",
     "eval": "node eval/run.js"
-  }
+  },
+  "devDependencies": { "esbuild": "^0.25.0" }
 }

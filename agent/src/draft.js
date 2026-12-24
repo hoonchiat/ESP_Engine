@@ -123,11 +123,12 @@ export function applyEdits(base, edits) {
 
   for (const w of wires) {
     if (!d.objects.includes(w.o)) continue;                     // removed by a later edit
-    const [srcName, ...rest] = w.ref.split(".");
-    const src = find(d, srcName);
+    // A name made on the wiresheet may itself contain a dot, so try the whole text first.
+    const dot = find(d, w.ref) ? -1 : w.ref.lastIndexOf(".");
+    const srcName = dot < 0 ? w.ref : w.ref.slice(0, dot), src = find(d, srcName);
     if (!src) { errors.push(`${w.where}: "${w.slot.name}" is wired to "${srcName}", which does not exist`); continue; }
     const outs = slotsOf(src.type, "out").map(s => s.name);
-    const slot = rest.length ? rest.join(".") : mainOut(src.type);
+    const slot = dot < 0 ? mainOut(src.type) : w.ref.slice(dot + 1);
     const sd = outs.includes(slot) ? slotOf(src.type, slot) : null;
     if (!sd) { errors.push(`${w.where}: "${srcName}" has no output "${slot ?? ""}"; its outputs are ${outs.join(", ") || "none"}`); continue; }
     if (sd.type !== w.slot.type) {
@@ -167,8 +168,8 @@ export function diff(before, after) {
       const show = x => x?.set?.[k] ?? "default";
       let w = show(was);
       if (typeof w === "string" && w.startsWith("@")) {          // follow renames of the source
-        const [n, ...r] = w.slice(1).split("."), src = find(before, n);
-        const cur = src && b.get(src.id); if (cur) w = "@" + cur.name + "." + r.join(".");
+        const dot = w.lastIndexOf("."), src = find(before, w.slice(1, dot));
+        const cur = src && b.get(src.id); if (cur) w = "@" + cur.name + w.slice(dot);
       }
       if (w !== show(now)) parts.push(`${k}: ${w} -> ${show(now)}`);
     }

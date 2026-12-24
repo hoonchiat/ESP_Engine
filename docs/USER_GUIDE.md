@@ -190,6 +190,13 @@ edge cases are guarded so a formula can never fault the scan. See the
 **[Formula Guide](FORMULA_GUIDE.md)** (and the [Object Guide](OBJECT_GUIDE.md) → *Formula*)
 for the full syntax, the params `a`–`d`, and the limit-guard table.
 
+### Describe it to the AI
+
+On firmware built with AI_wiresheet (the ESP32-S3 default), press **AI** and describe an
+application or a change. It is checked and simulated first, then goes live without
+restarting the engine. **Undo** reverses it. Setup, limits and what is sent where:
+[AI_wiresheet](../agent/README.md).
+
 ### Cut, copy, paste & duplicate
 - **Rubber-band** drag selects several objects; click one to select it.
 - **Right-click** the canvas for **Cut / Copy / Paste / Duplicate**, plus the

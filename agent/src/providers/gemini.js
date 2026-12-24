@@ -1,35 +1,23 @@
-// Google Gemini with an AI Studio key, over the public REST API. The key is read from
-// GEMINI_API_KEY and is sent only to Google, in a header.
+// Google Gemini with an AI Studio key, over the public REST API. The key is sent only to
+// Google, in a header.
+import { request } from "./http.js";
+
 const HOST = "https://generativelanguage.googleapis.com/v1beta";
 export const DEFAULT_MODEL = "gemini-flash-latest";
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const info = (res, j) => {
+  const e = j?.error || {};
+  return { message: e.message, wait: parseFloat(e.details?.find(d => d.retryDelay)?.retryDelay), daily: JSON.stringify(e.details || "").includes("PerDay") };
+};
 
-async function call(path, key, body, tries = 3) {
-  for (let i = 1; ; i++) {
-    let res;
-    try {
-      res = await fetch(HOST + path, {
-        method: body ? "POST" : "GET", headers: { "x-goog-api-key": key, "content-type": "application/json" },
-        body: body && JSON.stringify(body), signal: AbortSignal.timeout(300000),
-      });
-    } catch (e) { throw new Error(`could not reach Gemini: ${e.cause?.message || e.message}`); }
-    if (res.ok) return res.json();
-    const err = (await res.json().catch(() => null))?.error || {};
-    const wait = parseFloat(err.details?.find(d => d.retryDelay)?.retryDelay);
-    const daily = JSON.stringify(err.details || "").includes("PerDay");
-    if (i < tries && !daily && (res.status === 503 || res.status === 429 && !(wait > 65))) { await sleep((wait || 5 * i) * 1000 + 500); continue; }
-    if (res.status === 429) throw new Error(`Gemini request limit reached${daily ? " for today" : ""}. ${err.message || ""}`.trim());
-    throw new Error(`Gemini answered ${res.status}: ${err.message || "no details"}`);
-  }
-}
-
-export function gemini({ key = process.env.GEMINI_API_KEY, model = DEFAULT_MODEL } = {}) {
-  if (!key) throw new Error("Set GEMINI_API_KEY to your Google AI Studio key first.");
+export function gemini({ key, model = DEFAULT_MODEL } = {}) {
+  if (!key) throw new Error("A Google AI Studio key is needed.");
+  const call = async (path, body) => (await request("Gemini", HOST + path, {
+    method: body ? "POST" : "GET", headers: { "x-goog-api-key": key, "content-type": "application/json" }, body: body && JSON.stringify(body),
+  }, info)).json();
   return {
-    name: `gemini (${model})`,
     async send({ system, messages }) {
-      const r = await call(`/models/${encodeURIComponent(model)}:generateContent`, key, {
+      const r = await call(`/models/${encodeURIComponent(model)}:generateContent`, {
         systemInstruction: { parts: [{ text: system }] },
         contents: messages.map(m => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] })),
         generationConfig: { responseMimeType: "application/json", maxOutputTokens: 65536 },
@@ -41,7 +29,7 @@ export function gemini({ key = process.env.GEMINI_API_KEY, model = DEFAULT_MODEL
       return { text, usage: { input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) } };
     },
     async models() {
-      const r = await call("/models?pageSize=1000", key);
+      const r = await call("/models?pageSize=1000");
       return (r.models || []).filter(m => m.supportedGenerationMethods?.includes("generateContent")).map(m => m.name.replace("models/", ""));
     },
   };

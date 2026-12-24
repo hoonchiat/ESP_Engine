@@ -1,73 +1,69 @@
-# ESP_Engine AI agent (Phase 1)
+# AI_wiresheet
 
-Describe an HVAC application, or a change to one, in plain words. An AI drafts it, the software checks it, and the firmware's own engine code simulates it on your PC. You get a program file and a picture of the wiresheet.
+Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controller's own web page. The AI writes it, the page checks it and simulates it with the firmware's own engine code, and it goes live on the wiresheet. Nothing needs installing.
 
-**Phase 1 has no connection to a controller.** The 16 UI / 8 AO / 8 DO board points are simulated. Programs that use them will not load on today's firmware, because no firmware build includes those objects yet.
+## Use it
 
-## Set up
+1. Open the wiresheet and press **AI**. The button appears on firmware built with AI_wiresheet: the ESP32-S3 by default, other chips with `idf.py -DAI_WIRESHEET=ON build`.
+2. Choose an AI service in Settings:
+   - **Google Gemini** with an AI Studio key (free or paid)
+   - **Anthropic Claude** with an API key
+   - **OpenAI**, or any service with the same API, with a key
+   - **Copy and paste**, for free ChatGPT, Gemini and Claude accounts and Claude Pro
+3. Type a request and press Send.
 
-You need Node.js 20 or later and gcc (on Windows, MinGW-w64). There are no npm packages to install.
+The browser needs internet access; the controller does not. A change that fails the checks or its own tests is never sent to the controller. One that passes goes live at once. New objects are outlined in green and changed ones in amber. **Undo** reverses the AI's change and keeps edits made since.
+
+**The control engine is not restarted.** Objects the change does not touch keep their timers, PID state and outputs.
+
+## Know before you use it
+
+- The request and the whole wiresheet go to the AI service. Its terms decide how free accounts' data may be used.
+- The key is kept in the browser and sent only to the AI service. The controller's page is plain HTTP, so somebody who can tamper with your network could alter the page and take the key. Use a key with a spending limit, and untick "Remember" on a shared computer.
+- If the controller has a device token, changes need it, as for any other edit.
+- The simulation proves logic, interlocks and timing, not PID tuning: simulated sensors do not react to the outputs. Values are checked once a second.
+- The recipes are starting points. A qualified person must review them for the equipment and the local code. Wire life-safety and freeze shutdowns in hardware as well.
+- `OffDelay` is on for its full delay after every power-up, even if its input was never on. The recipes avoid it and the checker warns about it.
+
+## Board points
+
+The AI builds with UI1-UI16, AO1-AO8 and DO1-DO8. The board is not designed yet, so `main/board_io_bench.c` stands in for it: select a `UniversalInput` or `UniversalContact` and type what it should read. An input reads as faulted until it has a value. Outputs show their value on the sheet but drive no terminal. The hardware driver replaces that one file.
+
+## Work on it
+
+Node.js 20 or later. `npm install` is needed only to rebuild the panel; `pip install ziglang` only to rebuild the simulator.
 
 ```bash
-cd agent
-npm run build
 npm test
 ```
 
-## Use it with a Gemini key
+```bash
+npm run dev 8080 knowledge/examples/fcu.json
+```
 
-Create a key in Google AI Studio and put it in the `GEMINI_API_KEY` environment variable. Then:
+`npm run dev` serves the real page with the real engine code on your computer, without hardware. After changing `main/engine.c`, `main/objects.c`, `main/expr.c` or anything in `agent/`, run `npm run build`. After changing the page, run `python port/win/tools/gen_assets.py` for the Windows build. `npm test` says when either is out of date.
+
+| Part | Job |
+| --- | --- |
+| `web/` | The panel, and the worker that runs checks and simulation |
+| `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to two fix rounds |
+| `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
+| `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
+| `knowledge/` | The rules the AI gets, and the FCU, RTU and AHU recipes |
+| `eval/` | 20 cases that score an AI with tests it never sees |
+
+In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` puts a change on whatever the controller runs at that moment, and `engine_update_json` in `engine.c` makes it without a restart (`POST /api/program?keep=1&rev=N`).
+
+## Command line
+
+The same agent without a controller. `GEMINI_API_KEY` holds the key.
 
 ```bash
 node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2" --out fcu
 ```
 
 ```bash
-node src/cli.js draft "add a window contact on UI4 that stops the unit" --sheet fcu.json --out fcu2
-```
-
-Each run uses one to three AI requests. Your description and the current sheet are sent to Google; Google's terms for free keys decide how that data may be used. Use `node src/cli.js models` to see which models your key offers, and `--model` to choose one.
-
-## Use it with any chat website
-
-This works with free ChatGPT, Gemini or Claude accounts and needs no key.
-
-1. `node src/cli.js prompt "4-pipe FCU ..."` writes `prompt.txt`. Paste it into a new chat.
-2. Save the answer as `reply.txt` and run `node src/cli.js load reply.txt`.
-3. If there are problems, paste the `fix.txt` it writes into the same chat and load the new answer.
-
-For a change, add `--sheet current.json` to both commands.
-
-## Without an AI
-
-`example fcu|rtu|ahu` writes a ready-made application, `check FILE` checks a program, and `preview FILE` draws it.
-
-## How it works
-
-| Part | Job |
-| --- | --- |
-| `sim/engine_sim.c` | Builds `main/engine.c`, `objects.c` and `expr.c` for the PC, with a simulated board and BACnet |
-| `src/draft.js` | The draft program and strict edits, by object name |
-| `src/check.js` | Catches mistakes the engine accepts silently, then loads the draft into the engine |
-| `src/simulate.js` | Runs test scenarios and judges the results |
-| `src/layout.js`, `src/preview.js` | Places new objects and draws the sheet |
-| `src/agent.js`, `src/prompt.js` | Request, reply, check, and fix rounds |
-| `knowledge/` | The rules the AI gets, and the FCU, RTU and AHU recipes |
-| `eval/` | 20 cases that score an AI with tests it never sees |
-
-The board objects (`UniversalInput`, `UniversalContact`, `BoardAnalogOutput`, `BoardBinaryOutput`) are in `main/objects.c` behind `ESP_ENGINE_BOARD_IO`, which no firmware target sets. `main/board_io.h` is the interface the hardware driver must implement later. The real BACnet object store also has to grow to 16 AI, 16 BI and 8 AO at that point.
-
-## Score an AI
-
-```bash
 npm run eval
 ```
 
-The Phase 1 target is 18 of 20.
-
-## Limits
-
-- Simulated inputs do not react to the outputs. The tests prove logic, interlocks and timing, not PID tuning. Tune on the real unit.
-- Values are sampled once a second, so a test cannot see a shorter pulse.
-- The recipes are starting points. A qualified person must review them for the equipment and the local code. Wire life-safety and freeze shutdowns in hardware as well.
-- `OffDelay` in the engine is on for its full delay after every power-up, even if its input was never on. The recipes avoid it and the checker warns about it.
+The target is 18 of 20. **No AI has been scored yet.**

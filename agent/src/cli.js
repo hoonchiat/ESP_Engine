@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./node.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -9,21 +10,21 @@ import { systemText, requestText, fixText, example } from "./prompt.js";
 import { Session, evaluateReply } from "./agent.js";
 import { gemini, DEFAULT_MODEL } from "./providers/gemini.js";
 
-const HELP = `esp-agent: describe an HVAC application, get a checked and simulated ESP_Engine program
+const HELP = `ai-wiresheet: describe an HVAC application, get a checked and simulated ESP_Engine program
 
 With a Gemini key (set GEMINI_API_KEY):
-  esp-agent draft "4-pipe FCU, room sensor on UI1"          create
-  esp-agent draft "add a window contact" --sheet fcu.json   change an existing program
+  ai-wiresheet draft "4-pipe FCU, room sensor on UI1"          create
+  ai-wiresheet draft "add a window contact" --sheet fcu.json   change an existing program
 
 With any chat website, no key:
-  esp-agent prompt "4-pipe FCU" [--sheet s.json]   writes prompt.txt; paste it into the chat
-  esp-agent load reply.txt [--sheet s.json]        checks the saved answer
+  ai-wiresheet prompt "4-pipe FCU" [--sheet s.json]   writes prompt.txt; paste it into the chat
+  ai-wiresheet load reply.txt [--sheet s.json]        checks the saved answer
 
 Without an AI:
-  esp-agent example fcu|rtu|ahu     write a ready-made application
-  esp-agent check sheet.json        check a program
-  esp-agent preview sheet.json      draw a program
-  esp-agent models                  list the Gemini models your key can use
+  ai-wiresheet example fcu|rtu|ahu     write a ready-made application
+  ai-wiresheet check sheet.json        check a program
+  ai-wiresheet preview sheet.json      draw a program
+  ai-wiresheet models                  list the Gemini models your key can use
 
 Options:
   --sheet FILE    the current program (a wiresheet backup file works)
@@ -42,7 +43,7 @@ const readSheet = f => {
   const j = JSON.parse(readFileSync(f, "utf8"));
   return fromProgram(j.program || j);
 };
-const need = what => { if (!arg) throw new Error(`Missing ${what}. See esp-agent --help`); return arg; };
+const need = what => { if (!arg) throw new Error(`Missing ${what}. See ai-wiresheet --help`); return arg; };
 
 function report(r, out) {
   if (r.reply?.summary) console.log("\n" + r.reply.summary);
@@ -62,7 +63,7 @@ async function main() {
   if (opt.help || !cmd) return console.log(HELP);
   const base = opt.sheet ? readSheet(opt.sheet) : emptyDraft();
   if (cmd === "draft") {
-    const s = new Session({ provider: gemini({ model: opt.model }), base, maxRequests: Math.max(1, +opt.requests || 3), log: m => console.log(m) });
+    const s = new Session({ provider: gemini({ key: process.env.GEMINI_API_KEY, model: opt.model }), base, maxRequests: Math.max(1, +opt.requests || 3), log: m => console.log(m) });
     let r = await s.ask(need("a description"));
     while (r.questions?.length) {
       console.log("\n" + r.questions.map(q => "? " + q).join("\n"));
@@ -77,7 +78,7 @@ async function main() {
   } else if (cmd === "prompt") {
     const q = need("a description");
     writeFileSync("prompt.txt", systemText(q + " " + base.objects.map(o => o.type + o.name).join(" ")) + "\n\n" + requestText(q, base) + "\n");
-    console.log("Wrote prompt.txt. Paste it into the chat, save the answer as reply.txt, then run: esp-agent load reply.txt" + (opt.sheet ? ` --sheet ${opt.sheet}` : ""));
+    console.log("Wrote prompt.txt. Paste it into the chat, save the answer as reply.txt, then run: ai-wiresheet load reply.txt" + (opt.sheet ? ` --sheet ${opt.sheet}` : ""));
   } else if (cmd === "load") {
     const r = evaluateReply(base, readFileSync(need("the answer file"), "utf8"));
     if (r.questions?.length) return console.log("The AI asks:\n" + r.questions.map(q => "  ? " + q).join("\n") + "\nAnswer in the same chat, then load the new reply.");
@@ -94,7 +95,7 @@ async function main() {
   } else if (cmd === "preview") {
     writeFileSync(opt.out + ".svg", toSvg(readSheet(need("a program file"))));
     console.log(`Wrote ${opt.out}.svg`);
-  } else if (cmd === "models") console.log((await gemini().models()).join("\n"));
-  else throw new Error(`Unknown command "${cmd}". See esp-agent --help`);
+  } else if (cmd === "models") console.log((await gemini({ key: process.env.GEMINI_API_KEY }).models()).join("\n"));
+  else throw new Error(`Unknown command "${cmd}". See ai-wiresheet --help`);
 }
 main().catch(e => { console.error("Error: " + e.message); process.exitCode = 1; });

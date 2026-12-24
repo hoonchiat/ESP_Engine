@@ -2,8 +2,11 @@
 import { catalog, slotOf, slotsOf, typeOf, BOARD, BACNET_VALUE, NOT_FOR_BOARD, callEngine } from "./catalog.js";
 import { toProgram } from "./draft.js";
 
-export function checkDraft(d) {
-  const cat = catalog(), errors = [], warnings = [];
+// known: messages the sheet already had before the change. They are not the change's fault,
+// so they come back as warnings instead of blocking it.
+export function checkDraft(d, known = new Set()) {
+  const cat = catalog(), warnings = [];
+  let errors = [];
   const wired = (o, slot) => d.links.some(l => l.dst === o.name && l.dstSlot === slot);
   const used = (o, slot) => d.links.some(l => l.src === o.name && (!slot || l.srcSlot === slot));
   const val = (o, slot) => o.slots[slot] ?? slotOf(o.type, slot)?.def;
@@ -53,10 +56,10 @@ export function checkDraft(d) {
     }
     if (o.type === "BoardAnalogOutput" || o.type === "BoardBinaryOutput") {
       if (!["in1", "in5", "in16"].some(p => wired(o, p))) warnings.push(`${o.name}: nothing controls this output`);
-    } else if (t.cat === "control" && !used(o)) warnings.push(`${o.name}: its result is not used`);
-    else if (t.cat === "input" && !used(o) && val(o, b?.inst) === -1) warnings.push(`${o.name}: this input is not used`);
+    } else if (t.category === "control" && !used(o)) warnings.push(`${o.name}: its result is not used`);
+    else if (t.category === "input" && !used(o) && val(o, b?.inst) === -1) warnings.push(`${o.name}: this input is not used`);
 
-    if (t.cat === "control" && o.type !== "Formula") {
+    if (t.category === "control" && o.type !== "Formula") {
       const loose = slotsOf(o.type, "in").filter(s => !wired(o, s.name) && o.slots[s.name] === undefined && s.name !== "enable" && !(o.type === "Select") && s.name !== "reset");
       if (loose.length) warnings.push(`${o.name}: ${loose.map(s => s.name).join(", ")} not wired and left at the default`);
     }
@@ -95,6 +98,8 @@ export function checkDraft(d) {
 
   // The engine has the last word: load the draft into it.
   let feedback = [];
+  warnings.push(...errors.filter(e => known.has(e)));
+  errors = errors.filter(e => !known.has(e));
   if (!errors.length) {
     const r = callEngine("run", { program: toProgram(d), duration: 0, watch: [] });
     if (!r.ok) errors.push(`the engine rejected it: ${r.error}`);

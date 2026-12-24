@@ -17,11 +17,19 @@
 static const char *TAG = "web";
 static httpd_handle_t s_server = NULL;
 
-// Embedded UI assets (EMBED_TXTFILES in main/CMakeLists.txt).
-extern const char index_html_start[]   asm("_binary_index_html_start");
-extern const char app_js_start[]        asm("_binary_app_js_start");
-extern const char dashboard_js_start[]  asm("_binary_dashboard_js_start");
-extern const char style_css_start[]     asm("_binary_style_css_start");
+// Embedded UI assets, gzipped (main/CMakeLists.txt; port/win/tools/gen_assets.py).
+#define ASSET(sym) \
+    extern const char sym##_start[] asm("_binary_" #sym "_start"); \
+    extern const uint32_t sym##_length asm(#sym "_length")
+ASSET(index_html_gz);
+ASSET(app_js_gz);
+ASSET(route_js_gz);
+ASSET(dashboard_js_gz);
+ASSET(style_css_gz);
+#ifdef ESP_ENGINE_BOARD_IO
+ASSET(ai_js_gz);
+ASSET(ai_sim_wasm_gz);
+#endif
 
 // Escape a string into a JSON-safe buffer (handles " and \ and control chars).
 static void json_escape(const char *in, char *out, size_t out_len)
@@ -47,11 +55,17 @@ static void nosniff(httpd_req_t *req)
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
 }
 
+static esp_err_t send_asset(httpd_req_t *req, const char *type, const char *data, uint32_t len)
+{
+    httpd_resp_set_type(req, type);
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    nosniff(req);
+    return httpd_resp_send(req, data, (ssize_t)len);
+}
+
 // GET / -> wiresheet page
 static esp_err_t root_handler(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html");
-    nosniff(req);
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");   // legacy clickjacking defence
     // No default-src/connect-src: the design-time peer picker fetches peers
     // cross-origin and would break under those. These directives add real value
@@ -60,28 +74,20 @@ static esp_err_t root_handler(httpd_req_t *req)
     // peer connect-src allowlist).
     httpd_resp_set_hdr(req, "Content-Security-Policy",
         "object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-    return httpd_resp_send(req, index_html_start, HTTPD_RESP_USE_STRLEN);
+    return send_asset(req, "text/html", index_html_gz_start, index_html_gz_length);
 }
 
-// GET /app.js, GET /style.css -> embedded UI assets
-static esp_err_t app_js_handler(httpd_req_t *req)
-{
-    httpd_resp_set_type(req, "application/javascript");
-    nosniff(req);
-    return httpd_resp_send(req, app_js_start, HTTPD_RESP_USE_STRLEN);
-}
-static esp_err_t dashboard_js_handler(httpd_req_t *req)
-{
-    httpd_resp_set_type(req, "application/javascript");
-    nosniff(req);
-    return httpd_resp_send(req, dashboard_js_start, HTTPD_RESP_USE_STRLEN);
-}
-static esp_err_t style_css_handler(httpd_req_t *req)
-{
-    httpd_resp_set_type(req, "text/css");
-    nosniff(req);
-    return httpd_resp_send(req, style_css_start, HTTPD_RESP_USE_STRLEN);
-}
+// GET /app.js, GET /style.css, ... -> embedded UI assets
+#define ASSET_HANDLER(name, sym, type) \
+    static esp_err_t name(httpd_req_t *req) { return send_asset(req, type, sym##_start, sym##_length); }
+ASSET_HANDLER(app_js_handler,       app_js_gz,       "application/javascript")
+ASSET_HANDLER(route_js_handler,     route_js_gz,     "application/javascript")
+ASSET_HANDLER(dashboard_js_handler, dashboard_js_gz, "application/javascript")
+ASSET_HANDLER(style_css_handler,    style_css_gz,    "text/css")
+#ifdef ESP_ENGINE_BOARD_IO
+ASSET_HANDLER(ai_js_handler,   ai_js_gz,       "application/javascript")
+ASSET_HANDLER(ai_wasm_handler, ai_sim_wasm_gz, "application/wasm")
+#endif
 
 // GET /api/status -> JSON device/Wi-Fi status
 static esp_err_t status_handler(httpd_req_t *req)
@@ -134,7 +140,7 @@ esp_err_t web_server_start(void)
     // reset -- which left the dashboard blank. Give the server real headroom
     // (needs CONFIG_LWIP_MAX_SOCKETS >= this + 3; raised to 16 in sdkconfig).
     config.max_open_sockets = 12;
-    config.max_uri_handlers = 24;      // root + assets + status + api + ws + peers/slotval + peersubs/peerwrite + edit
+    config.max_uri_handlers = 28;      // root + assets + status + api + ws + peers/slotval + peersubs/peerwrite + edit
     config.stack_size = 8192;          // handlers build JSON with cJSON
     // Bound a stuck send (slow/half-dead WS client) so it cannot block the
     // single httpd task for the default 10 s and freeze the whole server.
@@ -162,6 +168,8 @@ esp_err_t web_server_start(void)
         .uri = "/api/status", .method = HTTP_GET, .handler = status_handler };
     static const httpd_uri_t appjs = {
         .uri = "/app.js", .method = HTTP_GET, .handler = app_js_handler };
+    static const httpd_uri_t routejs = {
+        .uri = "/route.js", .method = HTTP_GET, .handler = route_js_handler };
     static const httpd_uri_t dashjs = {
         .uri = "/dashboard.js", .method = HTTP_GET, .handler = dashboard_js_handler };
     static const httpd_uri_t css = {
@@ -170,8 +178,17 @@ esp_err_t web_server_start(void)
     httpd_register_uri_handler(s_server, &root);
     httpd_register_uri_handler(s_server, &status);
     httpd_register_uri_handler(s_server, &appjs);
+    httpd_register_uri_handler(s_server, &routejs);
     httpd_register_uri_handler(s_server, &dashjs);
     httpd_register_uri_handler(s_server, &css);
+#ifdef ESP_ENGINE_BOARD_IO
+    static const httpd_uri_t aijs = {
+        .uri = "/ai.js", .method = HTTP_GET, .handler = ai_js_handler };
+    static const httpd_uri_t aiwasm = {
+        .uri = "/ai_sim.wasm", .method = HTTP_GET, .handler = ai_wasm_handler };
+    httpd_register_uri_handler(s_server, &aijs);
+    httpd_register_uri_handler(s_server, &aiwasm);
+#endif
     web_api_register(s_server);
 
     ESP_LOGI(TAG, "HTTP server started on port %d", config.server_port);

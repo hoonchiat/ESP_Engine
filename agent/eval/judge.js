@@ -1,5 +1,6 @@
 // Judges a draft with tests the AI never sees. For a change, the recipe's own tests
 // listed in "keep" must still pass, so that a change cannot break something else.
+import "../src/node.js";
 import { readFileSync } from "node:fs";
 import { applyEdits, emptyDraft } from "../src/draft.js";
 import { runScenario } from "../src/simulate.js";

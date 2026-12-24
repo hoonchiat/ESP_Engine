@@ -1,3 +1,11 @@
+# AI_wiresheet: the AI panel and the board points it builds with (16 UI, 8 AO, 8 DO).
+include("${CMAKE_CURRENT_LIST_DIR}/../ai_wiresheet.cmake")
+set(ui_assets index.html app.js route.js dashboard.js style.css)
+if(AI_WIRESHEET)
+    set(board_srcs "board_io_bench.c")
+    list(APPEND ui_assets ai.js ai_sim.wasm)
+endif()
+
 idf_component_register(
     SRCS "embedded_engine_main.c"
          "wifi_manager.c"
@@ -11,8 +19,8 @@ idf_component_register(
          "dash_store.c"
          "net_remote.c"
          "auth_store.c"
+         ${board_srcs}
     INCLUDE_DIRS "."
-    EMBED_TXTFILES "index.html" "app.js" "dashboard.js" "style.css"
     PRIV_REQUIRES
         nvs_flash
         esp_wifi
@@ -33,3 +41,15 @@ idf_component_register(
         mdns
         esp_websocket_client
 )
+
+# The web page is stored gzipped and sent that way (every browser unpacks it); this saves
+# more than 100 KB of flash.
+idf_build_get_property(python PYTHON)
+foreach(asset ${ui_assets})
+    set(gz "${CMAKE_CURRENT_BINARY_DIR}/${asset}.gz")
+    add_custom_command(OUTPUT "${gz}"
+        COMMAND ${python} "${CMAKE_CURRENT_SOURCE_DIR}/gzip_asset.py" "${CMAKE_CURRENT_SOURCE_DIR}/${asset}" "${gz}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${asset}" "${CMAKE_CURRENT_SOURCE_DIR}/gzip_asset.py"
+        VERBATIM)
+    target_add_binary_data(${COMPONENT_LIB} "${gz}" BINARY DEPENDS "${gz}")
+endforeach()

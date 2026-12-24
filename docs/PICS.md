@@ -123,6 +123,9 @@ channels (GPIO25/26); AO points exist and are engine-driven (via the
 `AnalogOutput` object) on **all** targets — the ESP32-WROOM additionally drives a
 physical DAC pin from the effective value.
 
+Firmware built with AI_wiresheet (the ESP32-S3 default) has **16 Analog Inputs
+(0–15), 16 Binary Inputs (0–15) and 8 Analog Outputs (0–7)**; the other counts are the same.
+
 ¹ Input Present_Value is writable only while `Out_Of_Service` is TRUE.
 ² Commandable Present_Value (Analog/Binary **Output** and Analog/Binary
 **Value**): writes go to a 16-level priority array (a write of NULL

@@ -3,6 +3,24 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
+## [Unreleased]
+
+### Added
+- **AI_wiresheet.** Describe an application or a change in the wiresheet page; the AI's
+  answer is checked and simulated in the browser and goes live. On by default for the
+  ESP32-S3, `-DAI_WIRESHEET=ON` elsewhere. See `agent/README.md`.
+- **Live program update**: `POST /api/program?keep=1[&rev=N]` changes the running program
+  without a restart. Unchanged objects keep their timers, PID state and outputs; an output
+  that nothing drives any more is switched off. `/api/program` now carries `rev`; a stale
+  `rev` gets 409.
+- **Links go around objects** on the wiresheet (`main/route.js`).
+- **Board points** `UniversalInput`, `UniversalContact`, `BoardAnalogOutput` and
+  `BoardBinaryOutput` (16 UI, 8 AO, 8 DO) in AI_wiresheet builds, with typed-in readings
+  until the board exists, and BACnet AI 0-15, BI 0-15 and AO 0-7 to match.
+
+### Changed
+- The web page is stored and sent gzipped, which frees more than 100 KB of flash.
+
 ## [1.8.3] — 2026-12-13
 
 ### Added

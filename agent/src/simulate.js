@@ -50,6 +50,10 @@ function toEvent(d, t, key, v) {
     if (typeof v !== "boolean") throw new Error(`${key}: needs true or false`);
     return { t, contact: [get("ch"), get("invert") ? !v : v] };    // v = what the object should output
   }
+  if (o.type === "BinaryInput" && get("pin") >= 0) {
+    if (typeof v !== "boolean") throw new Error(`${key}: needs true or false`);
+    return { t, pin: [get("pin"), get("invert") ? !v : v] };
+  }
   const pt = BACNET_VALUE[o.type] || { AO: "AO", DO: "BO" }[BOARD[o.type]?.term];
   if (pt) {
     const inst = get(BACNET_VALUE[o.type] ? "inst" : BOARD[o.type].inst);

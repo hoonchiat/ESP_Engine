@@ -1,4 +1,5 @@
 // Mistakes the engine accepts silently must be caught here.
+import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyEdits, emptyDraft, fromProgram, toProgram, diff } from "../src/draft.js";

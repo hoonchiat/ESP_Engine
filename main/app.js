@@ -139,6 +139,7 @@ let sel = new Set();            // selected node ids
 let selLink = null;             // selected link (for easy delete)
 let clipboard = null;           // {nodes:[...], links:[...]}
 let statusTimer = 0;
+let marks = new Map();          // node id -> "ai-new" | "ai-chg": what the last AI change touched
 // Wiresheet edits apply LIVE to the running engine (POST /api/edit) between scan
 // cycles -- there is no Program button. The device is the source of truth; on a
 // rejected edit we revert the optimistic local change and re-sync from /api/program.
@@ -230,19 +231,43 @@ function mk(tag, attrs, parent) {
   return e;
 }
 
+// ---------- link routing (route.js) ----------
+// Every link goes around the objects. Routes are kept until an object or link changes, so
+// a redraw for a selection or a live value costs nothing. While objects are dragged the
+// routes follow live as long as that is quick; on a big sheet the moving links are plain
+// curves until the drop.
+const LIVE_ROUTE_MS = 12;
+let routeSig = "", routes = new Map(), routeMs = 0;       // link object -> SVG path data
+function updateRoutes() {
+  const boxes = nodes.map(n => ({ x: n.x, y: n.y, w: NODE_W, h: nodeHeight(n) })), list = [];
+  let sig = boxes.map(b => b.x + "," + b.y + "," + b.h).join(";");
+  for (const l of links) {
+    const a = nodeById(l.src), b = nodeById(l.dst);
+    if (!a || !b) continue;
+    const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
+    const net = l.src + "." + l.srcSlot, key = net + ">" + l.dst + "." + l.dstSlot;
+    list.push({ key, link: l, net, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+    sig += "|" + key;
+  }
+  if (sig === routeSig && list.every(e => routes.has(e.link))) return;
+  const t0 = performance.now(), found = ROUTE.routeAll(boxes, list);
+  routes = new Map(list.map(e => [e.link, found.has(e.key) ? ROUTE.path(found.get(e.key)) : ROUTE.curve(e.x1, e.y1, e.x2, e.y2)]));
+  routeSig = sig;
+  routeMs = performance.now() - t0;
+}
+
 function draw() {
+  updateRoutes();
   // links: a visible thin path + a wide transparent hit-path (easy to click)
   layerLinks.textContent = "";
   for (const l of links) {
     const a = nodeById(l.src), b = nodeById(l.dst);
     if (!a || !b) continue;
-    const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
-    const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
-    const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+    const d = routes.get(l);
     const g = mk("g", {}, layerLinks);
     const pth = mk("path", { class: "link " + slotDef(a.type, l.srcSlot).type + (l === selLink ? " sel" : ""), d }, g);
     const hit = mk("path", { class: "link-hit", d }, g);
-    linkEls.set(l, { path: pth, hit });
+    linkEls.set(l, { path: pth, hit, d });
     const del = () => commitDelLink(l);
     hit.addEventListener("pointerdown", (e) => { e.stopPropagation(); selLink = l; selectOnly(null); redraw(); });
     hit.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); del(); });
@@ -252,7 +277,7 @@ function draw() {
   layerNodes.textContent = "";
   for (const n of nodes) {
     const t = typeDef(n.type), h = nodeHeight(n);
-    const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : ""),
+    const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : "") + (marks.has(n.id) ? " " + marks.get(n.id) : ""),
                         transform: `translate(${n.x},${n.y})` }, layerNodes);
     g.dataset.id = n.id;
     nodeEls.set(n, g);
@@ -307,13 +332,16 @@ function moveRepaint(moving) {
     if (!g) { redraw(); return; }
     g.setAttribute("transform", `translate(${n.x},${n.y})`);
   }
+  const live = routeMs < LIVE_ROUTE_MS;
+  if (live) updateRoutes();
   for (const l of links) {
-    if (!moving.has(l.src) && !moving.has(l.dst)) continue;
+    if (!live && !moving.has(l.src) && !moving.has(l.dst)) continue;
     const le = linkEls.get(l), a = nodeById(l.src), b = nodeById(l.dst);
     if (!le || !a || !b) { redraw(); return; }
     const p1 = portPos(a, l.srcSlot), p2 = portPos(b, l.dstSlot);
-    const dx = Math.max(30, Math.abs(p2.x - p1.x) / 2);
-    const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+    const d = live ? routes.get(l) : ROUTE.curve(p1.x, p1.y, p2.x, p2.y);
+    if (le.d === d) continue;
+    le.d = d;
     le.path.setAttribute("d", d);
     le.hit.setAttribute("d", d);
   }
@@ -780,6 +808,25 @@ function renderProps() {
     }
   });
 
+  // No board yet: say what this terminal reads.
+  if (META.bench && (n.type === "UniversalInput" || n.type === "UniversalContact")) {
+    const send = (body) => fetch("/api/board", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(r => { if (!r.ok) setStatus("bench value rejected; check the terminal number", "err", 4000); }).catch(e => setStatus("bench value failed: " + e.message, "err", 4000));
+    const lab = document.createElement("label"), i = document.createElement("input"), ch = () => Number(n.vals.ch);
+    if (n.type === "UniversalInput") {
+      lab.textContent = "bench reading in " + (["°C", "°C", "°C", "V", "mA"][n.vals.sigType] || "°C") + " (empty = sensor fault)";
+      i.type = "number"; i.step = "any";
+      i.addEventListener("change", () => send({ ui: [ch(), i.value === "" ? null : Number(i.value)] }));
+      p.append(lab, i);
+    } else {
+      const wrap = document.createElement("div"); wrap.className = "chk";
+      i.type = "checkbox"; i.addEventListener("change", () => send({ contact: [ch(), i.checked] }));
+      lab.textContent = "bench contact";
+      wrap.append(i, Object.assign(document.createElement("span"), { textContent: "closed" }));
+      p.append(lab, wrap);
+    }
+  }
+
   if (n.type === "BACnetServer") {
     const box = document.createElement("div"); box.className = "hint"; box.textContent = "loading status…"; p.appendChild(box);
     fetch("/api/bacnet").then(r => r.json()).then(j => {
@@ -958,6 +1005,7 @@ let drag = null;  // {mode, ...}
 
 canvas.addEventListener("pointerdown", (e) => {
   hideMenu();
+  if (marks.size) { marks.clear(); redraw(); }
   if (selLink) { selLink = null; redraw(); }
   const port = e.target.closest(".port");
   const nodeG = e.target.closest(".node");
@@ -1003,8 +1051,7 @@ canvas.addEventListener("pointermove", (e) => {
     setSnap(snap);
     canvas.classList.toggle("link-ok", !!snap);
     const end = snap ? { x: snap.x, y: snap.y } : loc;
-    const dx = Math.max(30, Math.abs(end.x - pp.x) / 2);
-    tempLink.setAttribute("d", `M ${pp.x} ${pp.y} C ${pp.x + dx} ${pp.y}, ${end.x - dx} ${end.y}, ${end.x} ${end.y}`);
+    tempLink.setAttribute("d", ROUTE.curve(pp.x, pp.y, end.x, end.y));
   } else if (drag.mode === "rubber") {
     const x = Math.min(drag.x0, loc.x), y = Math.min(drag.y0, loc.y);
     const w = Math.abs(loc.x - drag.x0), h = Math.abs(loc.y - drag.y0);
@@ -1227,6 +1274,108 @@ async function applyWholeProgram() {
   return (r.ok && j.ok) ? { ok: true } : { ok: false, error: j.error || r.status };
 }
 
+// ---------- live change of a running sheet ----------
+// Puts the difference between two programs onto a third. What the change did not touch
+// keeps the value it has in `cur`, including edits made since `from` was read.
+function mergeProgram(cur, from, to) {
+  const out = JSON.parse(JSON.stringify(cur)), byId = (p) => new Map(p.objects.map(o => [o.id, o]));
+  const f = byId(from), t = byId(to), key = (l) => l.dst + "." + l.dstSlot;
+  if (from.scan_ms !== to.scan_ms) out.scan_ms = to.scan_ms;
+  out.objects = out.objects.filter(o => !(f.has(o.id) && !t.has(o.id)));
+  const have = byId(out), moved = new Map();               // new object's id -> id it got here
+  for (const o of to.objects) {
+    const was = f.get(o.id), now = have.get(o.id);
+    if (!was) {                                            // new: take a free id and name
+      const n = JSON.parse(JSON.stringify(o));
+      while (have.has(n.id)) n.id = Math.max(...have.keys()) + 1;
+      while (out.objects.some(x => x.name === n.name)) n.name = o.name.slice(0, 20) + "_" + n.id;
+      moved.set(o.id, n.id); have.set(n.id, n); out.objects.push(n);
+    } else if (now) {
+      for (const k of ["name", "x", "y", "order"]) if (was[k] !== o[k]) now[k] = o[k];
+      if ((was.expr || "") !== (o.expr || "")) { if (o.expr) now.expr = o.expr; else delete now.expr; }
+      for (const k in o.slots) if (o.slots[k] !== (was.slots || {})[k]) now.slots[k] = o.slots[k];
+    }
+  }
+  const same = (a, b) => a && b && a.src === b.src && a.srcSlot === b.srcSlot;
+  const fl = new Map(from.links.map(l => [key(l), l])), tl = new Map(to.links.map(l => [key(l), l]));
+  out.links = out.links.filter(l => !(same(fl.get(key(l)), l) && !same(tl.get(key(l)), l)));
+  for (const l of to.links) {
+    if (same(fl.get(key(l)), l)) continue;
+    const n = { ...l, src: moved.get(l.src) ?? l.src, dst: moved.get(l.dst) ?? l.dst };
+    if (!have.has(n.src) || !have.has(n.dst)) continue;
+    out.links = out.links.filter(x => key(x) !== key(n));
+    out.links.push(n);
+  }
+  return out;
+}
+// Makes the change from -> to on the running program. The engine keeps scanning and every
+// object that stays keeps its timers and outputs (?keep=1). If someone edits the sheet at
+// the same moment the device answers 409, and the change is merged again.
+async function applyChange(from, to) {
+  for (let i = 0; i < 4; i++) {
+    const cur = await fetchJSON("/api/program", 3);
+    if (!cur) return { ok: false, error: "cannot reach the controller" };
+    const next = mergeProgram(cur, from, to);
+    let r, j;
+    try {
+      r = await fetch("/api/program?keep=1&rev=" + cur.rev, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) { r = { status: 0 }; j = { error: e.message }; }
+    if (r.status === 409) continue;
+    if (!r.ok || !j.ok) return { ok: false, error: j.error || ("HTTP " + r.status) };
+    const now = await fetchJSON("/api/program", 3);
+    loadProgram(now || next);
+    return { ok: true, before: cur, after: now || next };
+  }
+  return { ok: false, error: "the sheet keeps changing; try again" };
+}
+// The AI's entry point: apply, remember for Undo, and mark what is new or different.
+async function applyAiChange(from, to) {
+  const r = await applyChange(from, to);
+  if (!r.ok) return r;
+  wsUndo.push({ from: r.before, to: r.after }); if (wsUndo.length > WS_UNDO_MAX) wsUndo.shift();
+  wsRedo = []; refreshUndoBtns();
+  const old = new Map(r.before.objects.map(o => [o.id, o])), wires = (p, id) => JSON.stringify(p.links.filter(l => l.dst === id).map(l => l.src + l.srcSlot + ">" + l.dstSlot).sort());
+  const cfg = (o) => JSON.stringify([o.name, o.expr || "", typeDef(o.type).slots.filter(s => s.dir === "config").map(s => o.slots[s.name])]);
+  // an unwired input's value is a setting too; a wired one just shows its source
+  const typed = (p, o) => JSON.stringify(typeDef(o.type).slots.filter(s => s.dir === "in" && !p.links.some(l => l.dst === o.id && l.dstSlot === s.name)).map(s => o.slots[s.name]));
+  marks = new Map();
+  for (const o of r.after.objects) {
+    const w = old.get(o.id);
+    if (!w) marks.set(o.id, "ai-new");
+    else if (cfg(w) !== cfg(o) || wires(r.before, o.id) !== wires(r.after, o.id) || typed(r.before, w) !== typed(r.after, o)) marks.set(o.id, "ai-chg");
+  }
+  if (marks.size === r.after.objects.length) marks.clear();        // a whole new sheet: nothing to point out
+  redraw();
+  const stage = canvas.parentElement, shown = nodes.filter(n => marks.has(n.id));
+  const inView = (n) => n.x + NODE_W > stage.scrollLeft && n.x < stage.scrollLeft + stage.clientWidth && n.y + nodeHeight(n) > stage.scrollTop && n.y < stage.scrollTop + stage.clientHeight;
+  requestAnimationFrame(() => {                                    // after the canvas has its new size
+    if (!marks.size) stage.scrollTo({ left: 0, top: 0 });
+    else if (shown.length && !shown.some(inView)) stage.scrollTo({ left: Math.max(0, shown[0].x - 80), top: Math.max(0, shown[0].y - 80), behavior: "smooth" });
+  });
+  return r;
+}
+
+// Reverses that one change, even when other edits were made after it.
+async function undoAiChange(r) {
+  const i = wsUndo.findIndex(e => e.from === r.before && e.to === r.after);
+  if (i >= 0) wsUndo.splice(i, 1);
+  return wsReverse({ from: r.before, to: r.after }, "undo", wsRedo);
+}
+
+// ---------- AI panel (ai.js, loaded when first opened) ----------
+let aiLoad = null;
+function openAi() {
+  if (window.AI) { window.AI.toggle(); return; }
+  if (aiLoad) return;
+  aiLoad = document.createElement("script");
+  aiLoad.src = "/ai.js";
+  aiLoad.onload = () => { if (window.AI) window.AI.toggle(); };
+  aiLoad.onerror = () => { aiLoad.remove(); aiLoad = null; setStatus("could not load the AI panel; try again", "err", 4000); };
+  document.body.appendChild(aiLoad);
+}
+if ($("btnAI")) $("btnAI").addEventListener("click", openAi);
+
 // ---------- undo / redo (wiresheet; depth 2. The dashboard keeps its own buffer.) ----------
 // A snapshot is the whole serialized sheet; undo/redo restore one with a single atomic
 // bulk apply (the same path Restore uses). pushUndo() runs BEFORE each structural change
@@ -1261,13 +1410,26 @@ async function wsRestore(json, label) {
   setStatus(label + " ✓", "ok", 1200);
   refreshUndoBtns();
 }
+// A change that also touches settings (the AI's) is undone by reversing exactly what it
+// changed on whatever the device runs now; anything edited since stays as it is.
+async function wsReverse(entry, label, back) {
+  const r = await applyChange(entry.to, entry.from);
+  if (!r.ok) { setStatus(label + " failed: " + r.error, "err", 5000); refreshUndoBtns(); return false; }
+  back.push({ from: entry.to, to: entry.from }); if (back.length > WS_UNDO_MAX) back.shift();
+  marks.clear(); redraw();
+  setStatus(label + " ✓", "ok", 1200);
+  refreshUndoBtns();
+  return true;
+}
 async function wsDoUndo() {
   if (!wsUndo.length) { setStatus("nothing to undo", "", 1200); return; }
+  if (typeof wsUndo[wsUndo.length - 1] === "object") return wsReverse(wsUndo.pop(), "undo", wsRedo);
   wsRedo.push(wsSnap()); if (wsRedo.length > WS_UNDO_MAX) wsRedo.shift();
   await wsRestore(wsUndo.pop(), "undo");
 }
 async function wsDoRedo() {
   if (!wsRedo.length) { setStatus("nothing to redo", "", 1200); return; }
+  if (typeof wsRedo[wsRedo.length - 1] === "object") return wsReverse(wsRedo.pop(), "redo", wsUndo);
   wsUndo.push(wsSnap()); if (wsUndo.length > WS_UNDO_MAX) wsUndo.shift();
   await wsRestore(wsRedo.pop(), "redo");
 }
@@ -1684,6 +1846,9 @@ window.ENG = {
   peerWrite:   (ip, id, idx, v) => peerWrite(ip, id, idx, v),
   setPeerSubs: (list) => setPeerSubs(list),
   peerSlotsFor:(meta, typeName, mode, valType) => peerSlotsFor(meta, typeName, mode, valType),
+  applyAiChange:(from, to) => applyAiChange(from, to),
+  mergeProgram,
+  undoAiChange:(r) => undoAiChange(r),
   refreshUndo: () => refreshUndoBtns(),   // dashboard tells us to re-evaluate the undo-redo buttons
   login:       () => promptForToken(),    // open the token box (toolbar lock button)
   hasToken:    () => !!authToken,
@@ -1698,6 +1863,7 @@ async function fetchJSON(url, tries) {
 }
 async function finishInit() {
   const ver = $("ver"); if (ver) ver.textContent = META.version ? "v" + META.version : "";
+  if ($("btnAI")) $("btnAI").hidden = !META.ai;            // firmware built with the AI panel
   renderLibrary();
   initLibSplit();
   initMinimap();

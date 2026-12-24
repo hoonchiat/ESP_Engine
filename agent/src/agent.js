@@ -1,5 +1,5 @@
 // request -> AI reply -> strict checks and simulation -> fix round if needed -> draft.
-// There is deliberately no way to write to a controller from here.
+// The caller decides what happens to a draft; only one without problems may go live.
 import { applyEdits, diff, toProgram } from "./draft.js";
 import { checkDraft } from "./check.js";
 import { runScenarios } from "./simulate.js";
@@ -25,7 +25,9 @@ export function evaluateReply(base, text) {
 
   const { draft, errors } = applyEdits(base, reply.edits);
   if (errors.length) return { reply, problems: errors };
-  const check = checkDraft(draft);
+  const before = checkDraft(base), old = new Set(before.errors.concat(before.warnings));
+  const check = checkDraft(draft, new Set(before.errors));
+  check.warnings = check.warnings.filter(w => !old.has(w));      // only what this change brings
   if (check.errors.length) return { reply, check, problems: check.errors };
   const tests = runScenarios(draft, Array.isArray(reply.tests) ? reply.tests : []);
   const problems = tests.filter(t => !t.pass).map(t => `test "${t.name}": ${t.error || t.failures.join("; ")}`);
@@ -34,26 +36,34 @@ export function evaluateReply(base, text) {
   return { reply, draft, program: toProgram(draft), check, tests, changes: diff(base, draft), problems };
 }
 
+// What a session needs to do locally. In the page these run in a worker (web/worker.js).
+export const local = {
+  open: (request, base) => ({ system: systemText(request + " " + base.objects.map(o => o.type + o.name).join(" ")), text: requestText(request, base) }),
+  evaluate: evaluateReply,
+};
+
 export class Session {
   // provider.send({system, messages:[{role:"user"|"assistant", text}]}) -> {text, usage?}
-  constructor({ provider, base, maxRequests = 3, log = () => {} }) {
-    Object.assign(this, { provider, base, maxRequests, log, messages: [], requests: 0, usage: { input: 0, output: 0 } });
+  constructor({ provider, base, maxRequests = 3, log = () => {}, tools = local }) {
+    Object.assign(this, { provider, base, maxRequests, log, tools, messages: [], requests: 0, usage: { input: 0, output: 0 } });
   }
   async ask(request) {
     if (!this.messages.length) {
-      this.system = systemText(request + " " + this.base.objects.map(o => o.type + o.name).join(" "));
-      this.messages.push({ role: "user", text: requestText(request, this.base) });
+      const first = await this.tools.open(request, this.base);
+      this.system = first.system;
+      this.messages.push({ role: "user", text: first.text });
     } else this.messages.push({ role: "user", text: request });
     let result;
     for (let i = 0; i < this.maxRequests; i++) {
       if (i) this.messages.push({ role: "user", text: fixText(result.problems) });
-      this.log(i ? `Fixing ${result.problems.length} problem(s)...` : "Drafting...");
+      this.log(i ? `Asking the AI to fix ${result.problems.length} problem${result.problems.length > 1 ? "s" : ""}...` : "Asking the AI...");
       const r = await this.provider.send({ system: this.system, messages: this.messages });
       this.requests++;
       this.usage.input += r.usage?.input || 0;
       this.usage.output += r.usage?.output || 0;
       this.messages.push({ role: "assistant", text: r.text });
-      result = evaluateReply(this.base, r.text);
+      this.log("Checking and simulating...");
+      result = await this.tools.evaluate(this.base, r.text);
       if (!result.problems.length) break;
       for (const p of result.problems) this.log("  - " + p);
     }

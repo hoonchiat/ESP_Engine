@@ -7,6 +7,7 @@
  * the BVLC/NPDU layers are handled by the caller. See bacnet_apdu.h.
  */
 #include "bacnet_apdu.h"
+#include "bacnet_objects.h"   /* BACNET_N_OBJS */
 #include "bacnet_tag.h"
 #include <string.h>
 
@@ -420,8 +421,7 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
             return bacnet_encode_bitstring(v, b, 9);
         }
         case PROP_OBJECT_LIST: {
-            /* Device + up to 42 objects (AI/AO/AV/BI/BO/BV) = 43; size with headroom. */
-            uint32_t elems[48]; int n = 0;
+            uint32_t elems[1 + BACNET_N_OBJS]; int n = 0;     /* Device + every point */
             elems[n++] = ((uint32_t)BACNET_OBJ_DEVICE << 22) | (dev->device_instance & 0x3FFFFF);
             uint32_t cnt = io->count();
             for (uint32_t k = 0; k < cnt && n < (int)(sizeof elems / sizeof elems[0]); ++k) {

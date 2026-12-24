@@ -1,11 +1,11 @@
 // Builds what the AI reads. Everything goes in one message pair, so a free account with
 // a small daily request limit can still finish an application.
-import { readFileSync } from "node:fs";
 import { catalog, NOT_FOR_BOARD } from "./catalog.js";
 import { describeAll } from "./draft.js";
 
-const read = f => readFileSync(new URL("../knowledge/" + f, import.meta.url), "utf8");
-export const example = name => JSON.parse(read(`examples/${name}.json`));
+let know;                                                     // {rules, examples:{fcu,rtu,ahu}}
+export const setKnowledge = k => { know = k; };
+export const example = name => structuredClone(know.examples[name]);
 
 const WORDS = [
   ["ahu", /\bahu\b|air[- ]handl/i],
@@ -28,7 +28,7 @@ const lines = list => list.map(x => JSON.stringify(x)).join("\n");
 
 export function systemText(request) {
   const name = pickExample(request), ex = example(name);
-  return [read("rules.md").trim(), catalogText(),
+  return [know.rules.trim(), catalogText(),
     `# Worked example: ${ex.summary}\nIt passes every check. Adapt it to the request; do not copy parts the user does not need.\nedits:\n${lines(ex.edits)}\nOne of its tests:\n${JSON.stringify(ex.tests[0])}`,
   ].join("\n\n");
 }

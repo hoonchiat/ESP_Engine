@@ -867,3 +867,27 @@ void objects_unbind(program_t *p) {
         if (t && t->unbind) t->unbind(&p->objs[i]);
     }
 }
+
+static bool output_in_use(const program_t *np, uint8_t type, int addr) {
+    for (uint16_t i = 0; i < np->obj_count; i++)
+        if (np->objs[i].type == type && (int)np->objs[i].slots[0].v.f == addr) return true;
+    return false;
+}
+void objects_release_output(const obj_inst_t *o, const program_t *np) {
+    const char *n = TYPES[o->type].name;
+    int addr = (int)o->slots[0].v.f;          // pin or board channel: slot 0 of every output
+    if (!strcmp(n, "BinaryOutput")) {
+        // the pin may also have been given to another object type
+        for (uint16_t i = 0; i < np->obj_count; i++) {
+            int ps = slot_index(&TYPES[np->objs[i].type], "pin");
+            if (ps >= 0 && (int)np->objs[i].slots[ps].v.f == addr) return;
+        }
+        if (addr >= 0) gpio_set_level(addr, 0);
+    }
+#ifdef ESP_ENGINE_BOARD_IO
+    else if (!strcmp(n, "BoardAnalogOutput")) { if (addr > 0 && !output_in_use(np, o->type, addr)) board_ao_write(addr, 0); }
+    else if (!strcmp(n, "BoardBinaryOutput")) { if (addr > 0 && !output_in_use(np, o->type, addr)) board_do_write(addr, false); }
+#else
+    (void)output_in_use;
+#endif
+}

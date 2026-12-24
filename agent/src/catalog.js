@@ -1,23 +1,9 @@
 // The object catalogue comes from the engine itself, so it can never drift from the
 // firmware's slot names, types and defaults.
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { Engine } from "./engine.js";
 
-const AGENT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BIN = join(AGENT, "build", process.platform === "win32" ? "engine_sim.exe" : "engine_sim");
-
-export function callEngine(cmd, request) {
-  if (!existsSync(BIN)) throw new Error("The simulator is not built yet. Run: npm run build");
-  const r = spawnSync(BIN, [cmd], {
-    input: request ? JSON.stringify(request) : "", encoding: "utf8", maxBuffer: 512 << 20, timeout: 120000,
-  });
-  if (r.error) throw r.error;
-  const line = r.stdout.trimEnd().split("\n").pop();   // firmware log lines come first
-  if (r.status !== 0 || !line.startsWith("{")) throw new Error("simulator failed: " + (r.stderr || r.signal || r.status));
-  return JSON.parse(line);
-}
+// A fresh engine for every question, so nothing carries over from one run to the next.
+export const callEngine = (cmd, request) => new Engine().call(cmd, request);
 
 let cached;
 export function catalog() {

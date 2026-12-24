@@ -396,18 +396,22 @@ void bacnet_bridge_apply(const char *name, uint32_t instance,
 // mapped AnalogInput / AnalogOutput / BACnetAV pushes its configured unit.
 void bacnet_bridge_apply_units_from_program(program_t *p) {
     const uint16_t def = 62;   // degrees-Celsius: matches the object store's init default
-    for (uint32_t i = 0; i < 8; i++) {
+    for (uint32_t i = 0; i < BACNET_N_INPUTS; i++) {   // instances a type lacks are no-ops
         bacnet_objects_set_units(BACNET_OBJ_ANALOG_INPUT,  i, def);
         bacnet_objects_set_units(BACNET_OBJ_ANALOG_VALUE,  i, def);
-        bacnet_objects_set_units(BACNET_OBJ_ANALOG_OUTPUT, i, def);   // AO 2..7 are no-ops
+        bacnet_objects_set_units(BACNET_OBJ_ANALOG_OUTPUT, i, def);
     }
     if (!p) return;
     static const struct { const char *type, *inst_slot; uint16_t bac; } map[] = {
         { "AnalogInput",  "aiInst", BACNET_OBJ_ANALOG_INPUT  },
         { "AnalogOutput", "aoInst", BACNET_OBJ_ANALOG_OUTPUT },
         { "BACnetAV",     "inst",   BACNET_OBJ_ANALOG_VALUE  },
+#ifdef ESP_ENGINE_BOARD_IO
+        { "UniversalInput",    "aiInst", BACNET_OBJ_ANALOG_INPUT  },
+        { "BoardAnalogOutput", "aoInst", BACNET_OBJ_ANALOG_OUTPUT },
+#endif
     };
-    for (int m = 0; m < 3; m++) {
+    for (size_t m = 0; m < sizeof(map) / sizeof(map[0]); m++) {
         int ti = obj_type_index(map[m].type);
         if (ti < 0) continue;
         const obj_type_t *t = obj_type(ti);
@@ -445,7 +449,7 @@ void bacnet_bridge_apply_from_program(program_t *p) {
 }
 
 static void pub(uint16_t type, int inst, float v) {
-    if (inst < 0 || inst > 7) return;
+    if (inst < 0) return;                       // the store ignores an instance it lacks
     bacnet_objects_sim_set(type, (uint32_t)inst, v);
 }
 void bacnet_pub_ai(int i, float v) { pub(BACNET_OBJ_ANALOG_INPUT,  i, v); }
@@ -453,7 +457,7 @@ void bacnet_pub_av(int i, float v) { pub(BACNET_OBJ_ANALOG_VALUE,  i, v); }
 void bacnet_pub_bi(int i, bool b)  { pub(BACNET_OBJ_BINARY_INPUT,  i, b ? 1.0f : 0.0f); }
 void bacnet_pub_bo(int i, bool b)  { pub(BACNET_OBJ_BINARY_OUTPUT, i, b ? 1.0f : 0.0f); }
 void bacnet_pub_bv(int i, bool b)  { pub(BACNET_OBJ_BINARY_VALUE,  i, b ? 1.0f : 0.0f); }
-void bacnet_pub_ao(int i, float v) { if (i >= 0 && i <= 1) bacnet_objects_sim_set(BACNET_OBJ_ANALOG_OUTPUT, (uint32_t)i, v); }
+void bacnet_pub_ao(int i, float v) { pub(BACNET_OBJ_ANALOG_OUTPUT, i, v); }
 
 bool bacnet_read_av(int i, float *v) { return (i >= 0 && i <= 7) && bacnet_objects_effective(BACNET_OBJ_ANALOG_VALUE, (uint32_t)i, v); }
 bool bacnet_read_bv(int i, float *v) { return (i >= 0 && i <= 7) && bacnet_objects_effective(BACNET_OBJ_BINARY_VALUE, (uint32_t)i, v); }
@@ -465,7 +469,7 @@ static bool pt_map(bac_pt_t pt, uint16_t *type, int inst) {
     case BAC_PT_AV: *type = BACNET_OBJ_ANALOG_VALUE;  maxinst = 7; break;
     case BAC_PT_BV: *type = BACNET_OBJ_BINARY_VALUE;  maxinst = 7; break;
     case BAC_PT_BO: *type = BACNET_OBJ_BINARY_OUTPUT; maxinst = 7; break;
-    case BAC_PT_AO: *type = BACNET_OBJ_ANALOG_OUTPUT; maxinst = 1; break;
+    case BAC_PT_AO: *type = BACNET_OBJ_ANALOG_OUTPUT; maxinst = BACNET_N_AO - 1; break;
     default: return false;
     }
     return inst >= 0 && inst <= maxinst;

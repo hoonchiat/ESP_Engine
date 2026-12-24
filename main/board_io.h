@@ -1,10 +1,10 @@
 // board_io.h - board-point I/O interface: 16 universal inputs, 8 analog outputs,
 // 8 digital outputs.
 //
-// Compiled in only when ESP_ENGINE_BOARD_IO is defined. No firmware target defines it
-// yet, so the C6 / WROOM / S3 / Windows builds are unchanged. Today the only
-// implementation is the simulated one in agent/sim/; the hardware driver (input mux +
-// ADC, external DAC, latched DO) will implement the same calls later.
+// Compiled in when ESP_ENGINE_BOARD_IO is defined: by default on the ESP32-S3, on other
+// chips with `idf.py -DAI_WIRESHEET=ON build`. Until the board exists, board_io_bench.c
+// implements it with typed-in readings; the hardware driver (input mux + ADC, external
+// DAC, latched DO) will implement the same calls later.
 //
 // Contract for the hardware driver: these run inside the scan, so they must only touch
 // a cached image that a background task keeps fresh. They must never wait on a bus.
@@ -33,3 +33,7 @@ bool board_ui_read(int ch, ui_sig_t sig, float *value);
 bool board_ui_contact(int ch);               // true = contact closed
 void board_ao_write(int ch, float percent);  // 0..100
 void board_do_write(int ch, bool on);
+
+// Bench stand-in only (board_io_bench.c): set what a terminal reads. False = no such UI.
+bool board_bench_ui(int ch, float value);    // NAN = sensor fault
+bool board_bench_contact(int ch, bool closed);

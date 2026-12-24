@@ -27,9 +27,11 @@ static const char *TAG = "engine";
 static const char *NVS_NS  = "program";
 static const char *NVS_KEY = "graph";
 
+static int bacnet_group(const obj_type_t *t, const char **slot);
 static program_t       *s_prog = NULL;      // active program (heap)
 static SemaphoreHandle_t s_lock = NULL;
 static volatile uint32_t s_scan_us = 0;     // last scan-cycle duration (microseconds)
+static volatile uint32_t s_rev = 1;         // bumped by every program change; see engine_update_json
 
 // --------------------------------------------------------------------------
 // helpers
@@ -278,6 +280,7 @@ static void persist_task(void *arg) {
 // Mark the program dirty: persist ~1 s after edits stop. Before the task exists (only
 // during engine_init's own boot-load) fall back to a synchronous write.
 static void persist_schedule(void) {
+    s_rev++;
     if (s_persist_task) xTaskNotifyGive(s_persist_task);
     else                persist_current();
 }
@@ -341,6 +344,7 @@ char *engine_program_json(void) {
     sb_init(&s, 64 + (s_prog ? (size_t)s_prog->obj_count * 360 + (size_t)s_prog->link_count * 52 : 0));
     sb_cstr(&s, "{\"scan_ms\":");
     sb_int(&s, s_prog ? s_prog->scan_ms : 50);
+    sb_cstr(&s, ",\"rev\":"); sb_int(&s, s_rev);          // for a guarded engine_update_json
     sb_cstr(&s, ",\"objects\":[");
     bool first = true;
     if (s_prog) for (uint16_t i = 0; i < s_prog->obj_count; i++) {
@@ -621,7 +625,85 @@ static void free_program(program_t *p) {
     free(p);
 }
 
-esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen) {
+// --------------------------------------------------------------------------
+// In-place update: carry the running state of `old` into `np`
+// --------------------------------------------------------------------------
+// The config a bind() depends on: every CONFIG slot plus the Formula source.
+static bool same_binding(const obj_inst_t *a, const obj_inst_t *b, const obj_type_t *t) {
+    for (int i = 0; i < t->slot_count; i++) {
+        if (t->slots[i].dir != DIR_CONFIG) continue;
+        if (t->slots[i].type == VT_BOOL ? a->slots[i].v.b != b->slots[i].v.b
+                                        : a->slots[i].v.f != b->slots[i].v.f) return false;
+    }
+    return strcmp(a->expr ? a->expr : "", b->expr ? b->expr : "") == 0;
+}
+// Release the priorities this engine wrote (1/5/16) for a commandable point that no
+// object in `np` drives any more. A BMS write at another priority is left alone.
+static void release_bacnet(const obj_inst_t *o, const obj_type_t *t, const program_t *np) {
+    const char *sl = NULL;
+    int g = bacnet_group(t, &sl);
+    bac_pt_t pt;
+    if      (g == 0) pt = BAC_PT_AV;
+    else if (g == 1) pt = BAC_PT_BV;
+    else if (g == 4) pt = BAC_PT_BO;
+    else if (g == 5) pt = BAC_PT_AO;
+    else return;
+    int inst = (int)o->slots[slot_index(t, sl)].v.f;
+    if (inst < 0) return;
+    for (uint16_t i = 0; i < np->obj_count; i++) {
+        const obj_type_t *n = obj_type(np->objs[i].type);
+        const char *ns = NULL;
+        if (bacnet_group(n, &ns) == g && (int)np->objs[i].slots[slot_index(n, ns)].v.f == inst) return;
+    }
+    static const int PR[] = { 1, 5, 16 };
+    for (int k = 0; k < 3; k++) bacnet_cmd(pt, inst, PR[k], 0, true);
+}
+// Swap `np` in for `old` without disturbing what they have in common. Runs with s_lock
+// held, so it falls between two scans. An object is "the same" when id and type match:
+// it keeps its timers, integrals, latches, output values and, if its config is
+// unchanged, its hardware handle. Only objects that are new, gone or reconfigured
+// touch the hardware.
+static void swap_keep(program_t *old, program_t *np) {
+    uint8_t kept[MAX_OBJS] = {0};              // 1 = old object carries on in np
+    uint8_t bind[MAX_OBJS] = {0};              // 1 = np object still needs bind()
+    for (uint16_t i = 0; i < np->obj_count; i++) {
+        obj_inst_t *n = &np->objs[i], *o = find_obj(old, n->id);
+        const obj_type_t *t = obj_type(n->type);
+        bind[i] = 1;
+        if (!o || o->type != n->type) continue;
+        kept[o - old->objs] = 1;
+        memcpy(n->state, o->state, sizeof n->state);
+        for (int k = 0; k < t->slot_count; k++)
+            if (t->slots[k].dir == DIR_OUT) n->slots[k].v = o->slots[k].v;
+        if (same_binding(o, n, t)) {
+            n->hw = o->hw; n->hw2 = o->hw2; n->hw_aux = o->hw_aux;
+            o->hw = o->hw2 = NULL;             // now owned by np
+            bind[i] = 0;
+        } else if (t->unbind) t->unbind(o);
+    }
+    // Wired inputs show their source's value at once instead of a default until the next scan.
+    for (uint16_t i = 0; i < np->link_count; i++) {
+        const link_t *l = &np->links[i];
+        if (l->src_idx != 0xFF && l->dst_idx != 0xFF)
+            np->objs[l->dst_idx].slots[l->dst_slot].v = np->objs[l->src_idx].slots[l->src_slot].v;
+    }
+    for (uint16_t i = 0; i < old->obj_count; i++) {
+        obj_inst_t *o = &old->objs[i];
+        const obj_type_t *t = obj_type(o->type);
+        if (!kept[i] && t->unbind) t->unbind(o);
+        release_bacnet(o, t, np);
+        objects_release_output(o, np);         // an output nobody drives any more goes off
+    }
+    for (uint16_t i = 0; i < np->obj_count; i++) {
+        const obj_type_t *t = obj_type(np->objs[i].type);
+        if (bind[i] && t->bind && t->bind(&np->objs[i]) != ESP_OK)
+            ESP_LOGW(TAG, "bind failed for '%s' (%s)", np->objs[i].name, t->name);
+    }
+}
+
+// keep = false: replace the program outright (every object starts afresh).
+// keep = true: engine_update_json. rev >= 0 must still be the running program's revision.
+static esp_err_t apply_json(const char *json, size_t len, bool keep, long long rev, char *err, size_t errlen) {
     const char *emsg = "error";
     // Optional detail appended to the error so a rejection names the offending
     // object (and slot/value) instead of just the reason. Each failing check
@@ -788,17 +870,26 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
 
     // hot-swap under lock
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (rev >= 0 && (uint32_t)rev != s_rev) {
+        xSemaphoreGive(s_lock);
+        free_program(np);
+        if (err) snprintf(err, errlen, "the program changed since it was read");
+        return ESP_ERR_INVALID_STATE;
+    }
     program_t *old = s_prog;
-    if (old) objects_unbind(old);
+    if (old && keep) swap_keep(old, np);
+    else {
+        if (old) objects_unbind(old);
+        objects_bind(np);
+    }
     s_prog = np;
-    objects_bind(np);
     xSemaphoreGive(s_lock);
     free_program(old);                      // frees old objects' expr strings + struct
 
     bacnet_bridge_apply_from_program(np);   // (re)configure BACnet from BACnetServer obj
     net_remote_apply_from_program(np);      // (re)snapshot RemoteInput/RemoteOutput targets
     persist_schedule();
-    ESP_LOGI(TAG, "program applied: %u objects, %u links", np->obj_count, np->link_count);
+    ESP_LOGI(TAG, "program %s: %u objects, %u links", keep ? "updated" : "applied", np->obj_count, np->link_count);
     return ESP_OK;
 
 fail:
@@ -820,6 +911,14 @@ fail:
     free_program(np);
     return ESP_FAIL;
 }
+
+esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen) {
+    return apply_json(json, len, false, -1, err, errlen);
+}
+esp_err_t engine_update_json(const char *json, size_t len, long long rev, char *err, size_t errlen) {
+    return apply_json(json, len, true, rev, err, errlen);
+}
+uint32_t engine_rev(void) { return s_rev; }
 
 // --------------------------------------------------------------------------
 // clear / scan period / console

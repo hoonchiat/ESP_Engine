@@ -1,4 +1,5 @@
 // The shipped FCU, RTU and AHU recipes must build cleanly and pass all their scenarios.
+import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

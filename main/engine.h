@@ -90,6 +90,13 @@ void      engine_init(void);                 // load from NVS + start scan task
 // Parse JSON, validate, persist to NVS, and hot-swap the running program.
 // On failure, writes a human-readable reason into err (if err != NULL).
 esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen);
+// Same JSON and checks, but the engine keeps running: every object whose id and type
+// are unchanged keeps its timers, integrals, latches, output values and hardware
+// handle. rev is the "rev" the caller read from engine_program_json(); if the program
+// has changed since, nothing is applied and ESP_ERR_INVALID_STATE comes back (-1 = no
+// check).
+esp_err_t engine_update_json(const char *json, size_t len, long long rev, char *err, size_t errlen);
+uint32_t  engine_rev(void);
 esp_err_t engine_clear(void);                // empty program + persist
 
 // Live-edit one slot on the running program (no reprogram); re-binds HW and

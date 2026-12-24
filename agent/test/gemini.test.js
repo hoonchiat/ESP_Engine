@@ -1,4 +1,5 @@
 // The adapter against faked HTTP answers. No key and no network are needed.
+import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gemini } from "../src/providers/gemini.js";

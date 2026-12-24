@@ -1,20 +1,20 @@
-// engine_sim.c - runs an ESP_Engine program on a PC, faster than real time.
+// engine_sim.c - the firmware's own engine.c / objects.c / expr.c as a WebAssembly module.
+// The board points, BACnet store, clock and flash are the only parts replaced here.
 //
-// The control engine is the firmware's own engine.c / objects.c / expr.c. Only the
-// board points, BACnet store, clock and flash are replaced here.
-//
-//   engine_sim meta                 -> object catalogue as JSON
-//   engine_sim run < request.json   -> result as JSON
-//
-// Request: {"program":{..}, "duration":s, "every":s,
-//           "events":[{"t":s, "ui":[ch,value|null], "contact":[ch,bool],
-//                      "bac":["AV"|"BV"|"AO"|"BO",inst,value|null], "slot":[id,"name",value]}],
-//           "watch":[[id,"slot"],..]}
-//   ui null = sensor fault. bac = a BMS write at priority 8, null = release.
-//   Events must be sorted by time.
-// Result:  {"ok":true,"exec":{..},"every":s,"samples":[[v,..],..]} or {"ok":false,"error":".."}
+// One export, sim_call(json) -> json. The agent in the wiresheet page uses it to check
+// and simulate a draft; the development server uses it as a stand-in controller.
+//   {"cmd":"meta"}   the object catalogue
+//   {"cmd":"run", "program":{..}, "duration":s, "every":s, "events":[..], "watch":[[id,"slot"],..]}
+//       events, sorted by t: {"t":s, "ui":[ch,value|null], "contact":[ch,bool], "pin":[gpio,bool],
+//         "bac":["AV"|"BV"|"AO"|"BO",inst,value|null], "slot":[id,"name",value], "update":{program}}
+//       ui null = sensor fault. bac = a BMS write at priority 8, null = release.
+//       -> {"ok":true,"exec":{..},"every":s,"samples":[[v,..],..]} or {"ok":false,"error":".."}
+//   Stand-in controller: {"cmd":"init"}, "step" (seconds), "event", "apply", "update" (rev),
+//       "edit" (body), "expr", "program", "live", "exec", "io"
 #include "engine.c"
 #include "board_io.h"
+#include <stdarg.h>
+void hwsim_set_pin(int pin, int level);   // hwsim.c
 
 // ---- RTOS, flash and network stand-ins: this program is single-threaded ----
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (SemaphoreHandle_t)1; }
@@ -45,8 +45,10 @@ bool board_ui_read(int ch, ui_sig_t sig, float *v) {
     return true;
 }
 bool board_ui_contact(int ch) { return s_contact[ch]; }
-void board_ao_write(int ch, float pct) { (void)ch; (void)pct; }  // read back from the object's out slot
-void board_do_write(int ch, bool on)   { (void)ch; (void)on; }
+static float s_ao[BOARD_AO_COUNT + 1];
+static bool  s_do[BOARD_DO_COUNT + 1];
+void board_ao_write(int ch, float pct) { s_ao[ch] = pct; }
+void board_do_write(int ch, bool on)   { s_do[ch] = on; }
 
 // ---- simulated BACnet store: 16-level priority array, as in the firmware ----
 typedef struct { float val[17]; bool set[17]; float def; } sim_pt_t;
@@ -73,31 +75,34 @@ void bacnet_bridge_apply_from_program(program_t *p) { (void)p; }
 bool bacnet_bridge_running(void) { return true; }
 
 // --------------------------------------------------------------------------
-static void print_meta(void) {
+static sbuf_t s_out;
+static void put(const char *f, ...) {
+    char b[256];
+    va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a);
+    sb_cstr(&s_out, b);
+}
+static void fail(const char *msg) {
+    s_out.len = 0;
+    put("{\"ok\":false,\"error\":"); sb_qstr(&s_out, msg); put("}");
+}
+static void raw_json(char *j) { sb_cstr(&s_out, j ? j : "null"); free(j); }
+
+static void meta(void) {
     static const char *CAT[] = { "input", "control", "output" }, *DIR[] = { "config", "in", "out" };
-    printf("{\"version\":\"%s\",\"maxObjs\":%d,\"maxLinks\":%d,\"maxName\":%d,\"maxExpr\":%d,"
-           "\"board\":{\"ui\":%d,\"ao\":%d,\"do\":%d},\"types\":[",
-           ESP_ENGINE_VERSION, MAX_OBJS, MAX_LINKS, OBJ_NAME_LEN - 1, EXPR_MAX_SRC,
-           BOARD_UI_COUNT, BOARD_AO_COUNT, BOARD_DO_COUNT);
+    put("{\"version\":\"%s\",\"chip\":\"sim\",\"maxObjs\":%d,\"maxLinks\":%d,\"maxName\":%d,\"maxExpr\":%d,",
+        ESP_ENGINE_VERSION, MAX_OBJS, MAX_LINKS, OBJ_NAME_LEN - 1, EXPR_MAX_SRC);
+    put("\"board\":{\"ui\":%d,\"ao\":%d,\"do\":%d},\"adcPins\":[],\"dioPins\":[],\"types\":[", BOARD_UI_COUNT, BOARD_AO_COUNT, BOARD_DO_COUNT);
     for (int i = 0; i < obj_type_count(); i++) {
         const obj_type_t *t = obj_type(i);
-        printf("%s{\"name\":\"%s\",\"cat\":\"%s\",\"slots\":[", i ? "," : "", t->name, CAT[t->category]);
+        put("%s{\"name\":\"%s\",\"category\":\"%s\",\"slots\":[", i ? "," : "", t->name, CAT[t->category]);
         for (int k = 0; k < t->slot_count; k++)
-            printf("%s{\"name\":\"%s\",\"dir\":\"%s\",\"type\":\"%s\",\"def\":%g}", k ? "," : "",
-                   t->slots[k].name, DIR[t->slots[k].dir], t->slots[k].type == VT_BOOL ? "bool" : "float", t->slots[k].def);
-        printf("]}");
+            put("%s{\"name\":\"%s\",\"dir\":\"%s\",\"type\":\"%s\",\"def\":%g}", k ? "," : "",
+                t->slots[k].name, DIR[t->slots[k].dir], t->slots[k].type == VT_BOOL ? "bool" : "float", t->slots[k].def);
+        put("]}");
     }
-    printf("]}\n");
+    put("]}");
 }
 
-static int fail(const char *msg) {
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddBoolToObject(o, "ok", 0);
-    cJSON_AddStringToObject(o, "error", msg);
-    char *s = cJSON_PrintUnformatted(o);
-    puts(s ? s : "{\"ok\":false}");
-    return 0;
-}
 static double num(const cJSON *o, const char *k, double d) {
     const cJSON *v = cJSON_GetObjectItem(o, k);
     return cJSON_IsNumber(v) ? v->valuedouble : d;
@@ -119,6 +124,7 @@ static const char *apply_event(const cJSON *e) {
         if (ch < 1 || ch > BOARD_UI_COUNT) return "event: bad UI channel";
         s_contact[ch] = as_num(cJSON_GetArrayItem(a, 1)) != 0;
     }
+    if ((a = cJSON_GetObjectItem(e, "pin"))) hwsim_set_pin((int)as_num(cJSON_GetArrayItem(a, 0)), as_num(cJSON_GetArrayItem(a, 1)) != 0);
     if ((a = cJSON_GetObjectItem(e, "bac"))) {
         const char *k = cJSON_GetStringValue(cJSON_GetArrayItem(a, 0));
         const cJSON *v = cJSON_GetArrayItem(a, 2);
@@ -133,78 +139,147 @@ static const char *apply_event(const cJSON *e) {
                                    as_num(cJSON_GetArrayItem(a, 2)), err, sizeof err) != ESP_OK)
             return sl ? err : "event: bad slot";
     }
+    if ((a = cJSON_GetObjectItem(e, "update"))) {       // a live change, as POST /api/program?keep=1
+        char *j = cJSON_PrintUnformatted(a);
+        esp_err_t r = engine_update_json(j, strlen(j), -1, err, sizeof err);
+        free(j);
+        if (r != ESP_OK) return err;
+    }
     return NULL;
 }
 
-static int run(void) {
-    size_t cap = 1 << 16, n = 0, got;
-    char *buf = malloc(cap);
-    while (buf && (got = fread(buf + n, 1, cap - n - 1, stdin)) > 0) {
-        n += got;
-        if (cap - n < 2) { char *nb = realloc(buf, cap *= 2); if (!nb) return 1; buf = nb; }
-    }
-    if (!buf) return 1;
-    buf[n] = 0;
-    cJSON *rq = cJSON_Parse(buf);
-    cJSON *prog = rq ? cJSON_GetObjectItem(rq, "program") : NULL;
-    if (!prog) return fail("bad request");
-
+static void init(void) {
+    static bool done;
+    if (done) return;
+    done = true;
     for (int i = 1; i <= BOARD_UI_COUNT; i++) s_ui[i] = 22.0f;    // the caller normally sets every used input
     s_lock = xSemaphoreCreateMutex();
     objects_init();
+    s_prog = calloc(1, sizeof(program_t));
+    s_prog->scan_ms = 50;
+}
+
+static void run(const cJSON *rq) {
     char err[256] = "";
-    char *pj = cJSON_PrintUnformatted(prog);
-    if (!pj || engine_apply_json(pj, strlen(pj), err, sizeof err) != ESP_OK) return fail(err);
+    init();
+    char *pj = cJSON_PrintUnformatted(cJSON_GetObjectItem(rq, "program"));
+    if (!pj) { fail("bad request"); return; }
+    esp_err_t r = engine_apply_json(pj, strlen(pj), err, sizeof err);
+    free(pj);
+    if (r != ESP_OK) { fail(err); return; }
 
     double duration = num(rq, "duration", 0), every = num(rq, "every", 1);
-    if (!(duration <= 172800)) return fail("duration is limited to 48 h");
-    if (!(every >= 0.01)) return fail("every must be at least 0.01 s");
+    if (!(duration <= 172800)) { fail("duration is limited to 48 h"); return; }
+    if (!(every >= 0.01)) { fail("every must be at least 0.01 s"); return; }
 
-    cJSON *watch = cJSON_GetObjectItem(rq, "watch");
-    int nw = cJSON_GetArraySize(watch);
-    struct { uint16_t id; const char *slot; } *w = calloc((size_t)nw + 1, sizeof *w);
-    if (!w) return 1;
-    for (int i = 0; i < nw; i++) {
-        cJSON *e = cJSON_GetArrayItem(watch, i);
-        w[i].id = (uint16_t)as_num(cJSON_GetArrayItem(e, 0));
-        w[i].slot = cJSON_GetStringValue(cJSON_GetArrayItem(e, 1));
-        if (!w[i].slot || !engine_read_slot(w[i].id, -1, w[i].slot, &(float){0}, &(bool){0}, NULL, 0, NULL, 0))
-            return fail("watch: no such object or slot");
+    const cJSON *watch = cJSON_GetObjectItem(rq, "watch");
+    int nw = cJSON_GetArraySize(watch), n = 0;
+    struct { uint16_t id; int slot; } *w = calloc((size_t)nw + 1, sizeof *w);
+    if (!w) { fail("out of memory"); return; }
+    const cJSON *e;
+    cJSON_ArrayForEach(e, watch) {
+        w[n].id = (uint16_t)as_num(cJSON_GetArrayItem(e, 0));
+        const obj_inst_t *o = find_obj(s_prog, w[n].id);
+        const char *sl = cJSON_GetStringValue(cJSON_GetArrayItem(e, 1));
+        w[n].slot = o && sl ? slot_index(obj_type(o->type), sl) : -1;
+        if (w[n++].slot < 0) { free(w); fail("watch: no such object or slot"); return; }
     }
 
-    char *ex = engine_exec_json();
-    printf("{\"ok\":true,\"exec\":%s,\"every\":%g,\"samples\":[", ex ? ex : "null", every);
+    put("{\"ok\":true,\"exec\":"); raw_json(engine_exec_json());
+    put(",\"every\":%g,\"samples\":[", every);
     const cJSON *ev = cJSON_GetObjectItem(rq, "events");
     ev = ev ? ev->child : NULL;
     double dt = s_prog->scan_ms / 1000.0;
     long rows = 0;
     const char *ee = NULL;
-    for (long k = 0; !ee; k++) {
+    for (long k = 0; ; k++) {
         double t = k * dt;
         while (ev && num(ev, "t", 0) <= t + 1e-9 && !ee) { ee = apply_event(ev); ev = ev->next; }
         if (ee) break;
         run_scan(s_prog, (float)dt);
         if (t + 1e-9 >= rows * every) {
-            printf(rows ? ",[" : "[");
+            put(rows ? ",[" : "[");
             for (int i = 0; i < nw; i++) {
                 float v = 0; bool b;
-                engine_read_slot(w[i].id, -1, w[i].slot, &v, &b, NULL, 0, NULL, 0);
-                printf(i ? ",%g" : "%g", v);
+                engine_read_slot(w[i].id, w[i].slot, NULL, &v, &b, NULL, 0, NULL, 0);
+                put(i ? ",%g" : "%g", v);
             }
-            printf("]");
+            put("]");
             rows++;
         }
         if (t >= duration - 1e-9) break;
     }
-    printf("]");
-    if (ee) { cJSON *s = cJSON_CreateString(ee); printf(",\"eventError\":%s", cJSON_PrintUnformatted(s)); }
-    printf("}\n");
-    return 0;
+    put("]");
+    if (ee) { put(",\"eventError\":"); sb_qstr(&s_out, ee); }
+    put("}");
+    free(w);
 }
 
-int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "meta")) { print_meta(); return 0; }
-    if (argc == 2 && !strcmp(argv[1], "run"))  return run();
-    fprintf(stderr, "usage: engine_sim meta | engine_sim run < request.json\n");
-    return 2;
+static void reply(esp_err_t e, const char *err) {
+    if (e == ESP_OK) put("{\"ok\":true,\"rev\":%u}", (unsigned)engine_rev());
+    else { fail(err[0] ? err : "failed"); s_out.len--; put(",\"conflict\":%s}", e == ESP_ERR_INVALID_STATE ? "true" : "false"); }
+}
+static void edit(cJSON *j) {                          // the operations of POST /api/edit
+    char err[160] = "";
+    esp_err_t e = ESP_FAIL;
+    const char *op = cJSON_GetStringValue(cJSON_GetObjectItem(j, "op"));
+    uint16_t id = (uint16_t)num(j, "id", 0);
+    cJSON *lk = cJSON_GetObjectItem(j, "link");
+    if (!op) snprintf(err, sizeof err, "missing op");
+    else if (!strcmp(op, "addObj"))  e = engine_add_object(cJSON_GetObjectItem(j, "obj"), err, sizeof err);
+    else if (!strcmp(op, "delObj"))  e = engine_del_object(id, err, sizeof err);
+    else if (!strcmp(op, "addLink")) e = engine_add_link(lk, err, sizeof err);
+    else if (!strcmp(op, "delLink")) e = engine_del_link((uint16_t)num(lk, "dst", 0), cJSON_GetStringValue(cJSON_GetObjectItem(lk, "dstSlot")), err, sizeof err);
+    else if (!strcmp(op, "move"))    e = engine_move_object(id, (int)num(j, "x", 0), (int)num(j, "y", 0), err, sizeof err);
+    else if (!strcmp(op, "rename"))  e = engine_rename_object(id, cJSON_GetStringValue(cJSON_GetObjectItem(j, "name")), err, sizeof err);
+    else if (!strcmp(op, "scan"))    e = engine_set_scan_ms((uint32_t)num(j, "ms", 50));
+    reply(e, err);
+}
+
+static void call(cJSON *rq) {
+    const char *cmd = cJSON_GetStringValue(cJSON_GetObjectItem(rq, "cmd"));
+    char err[256] = "";
+    if (!cmd) { fail("bad request"); return; }
+    if (!strcmp(cmd, "meta")) { meta(); return; }
+    if (!strcmp(cmd, "run"))  { run(rq); return; }
+    init();
+    if (!strcmp(cmd, "init")) reply(ESP_OK, "");
+    else if (!strcmp(cmd, "step")) {
+        double dt = s_prog->scan_ms / 1000.0;
+        for (double t = 0; t < num(rq, "seconds", 0) - 1e-9; t += dt) run_scan(s_prog, (float)dt);
+        reply(ESP_OK, "");
+    }
+    else if (!strcmp(cmd, "event")) { const char *e = apply_event(rq); if (e) fail(e); else reply(ESP_OK, ""); }
+    else if (!strcmp(cmd, "apply") || !strcmp(cmd, "update")) {
+        char *j = cJSON_PrintUnformatted(cJSON_GetObjectItem(rq, "program"));
+        if (!j) { fail("bad request"); return; }
+        reply(cmd[0] == 'a' ? engine_apply_json(j, strlen(j), err, sizeof err)
+                            : engine_update_json(j, strlen(j), (long long)num(rq, "rev", -1), err, sizeof err), err);
+        free(j);
+    }
+    else if (!strcmp(cmd, "edit"))    edit(cJSON_GetObjectItem(rq, "body"));
+    else if (!strcmp(cmd, "expr"))    reply(engine_set_expr((uint16_t)num(rq, "id", 0), cJSON_GetStringValue(cJSON_GetObjectItem(rq, "expr")), err, sizeof err), err);
+    else if (!strcmp(cmd, "program")) raw_json(engine_program_json());
+    else if (!strcmp(cmd, "live"))    raw_json(engine_live_json());
+    else if (!strcmp(cmd, "exec"))    raw_json(engine_exec_json());
+    else if (!strcmp(cmd, "io")) {
+        put("{\"ao\":[");
+        for (int i = 1; i <= BOARD_AO_COUNT; i++) put(i > 1 ? ",%g" : "%g", s_ao[i]);
+        put("],\"do\":[");
+        for (int i = 1; i <= BOARD_DO_COUNT; i++) put(i > 1 ? ",%d" : "%d", s_do[i]);
+        put("]}");
+    }
+    else fail("unknown command");
+}
+
+__attribute__((export_name("sim_alloc"))) void *sim_alloc(size_t n) { return malloc(n); }
+// The reply stays valid until the next call. The request buffer is freed here.
+__attribute__((export_name("sim_call"))) const char *sim_call(char *json) {
+    free(s_out.b);
+    sb_init(&s_out, 4096);
+    cJSON *rq = cJSON_Parse(json);
+    free(json);
+    if (rq) call(rq); else fail("bad request");
+    cJSON_Delete(rq);
+    return s_out.ok ? s_out.b : "{\"ok\":false,\"error\":\"out of memory\"}";
 }

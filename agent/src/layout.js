@@ -17,7 +17,7 @@ function columns(d) {
     for (const m of out.get(n)) { if (state.get(m) === 1) back.add(n + ">" + m); else if (!state.has(m)) visit(m); }
     state.set(n, 2); order.push(n);
   };
-  for (const c of ["input", "output", "control"]) for (const o of d.objects) if (typeOf(o.type).cat === c && !state.has(o.name)) visit(o.name);
+  for (const c of ["input", "output", "control"]) for (const o of d.objects) if (typeOf(o.type).category === c && !state.has(o.name)) visit(o.name);
   for (const n of order.reverse()) for (const m of out.get(n)) if (!back.has(n + ">" + m)) col.set(m, Math.max(col.get(m), col.get(n) + 1));
   const last = Math.max(0, ...col.values());
   for (const o of d.objects) if (BOARD_OUT.has(o.type)) col.set(o.name, last);

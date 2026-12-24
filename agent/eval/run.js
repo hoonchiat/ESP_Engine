@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Scores an AI on the 20 cases. Usage: node eval/run.js [--model NAME] [--only TEXT] [--delay SECONDS]
+import "../src/node.js";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { Session } from "../src/agent.js";
@@ -10,7 +11,7 @@ const { values: o } = parseArgs({ options: { model: { type: "string", default: D
 const results = [];
 let stopped = "";
 try {
-  const provider = gemini({ model: o.model });
+  const provider = gemini({ key: process.env.GEMINI_API_KEY, model: o.model });
   for (const c of cases.filter(c => c.id.includes(o.only))) {
     const s = new Session({ provider, base: baseOf(c) });
     const t0 = Date.now();

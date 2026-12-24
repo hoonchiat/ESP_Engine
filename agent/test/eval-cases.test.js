@@ -1,4 +1,5 @@
 // Every evaluation case must be solvable: its reference answer passes, and doing nothing fails.
+import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyEdits } from "../src/draft.js";
