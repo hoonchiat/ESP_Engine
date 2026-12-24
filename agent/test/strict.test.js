@@ -51,7 +51,7 @@ test("scenarios report bad tests as errors, not passes", () => {
 test("replies: fences, junk and questions", () => {
   assert.deepEqual(parseReply('Here:\n```json\n{"a":1}\n```\nDone'), { a: 1 });
   assert.equal(parseReply("sorry"), null);
-  assert.deepEqual(evaluateReply(emptyDraft(), '{"questions":["2 or 4 pipe?"],"edits":[]}').questions, ["2 or 4 pipe?"]);
+  assert.equal(evaluateReply(emptyDraft(), '{"questions":["2 or 4 pipe?"],"io":[{"terminal":"UI1","name":"Room"}]}').plan.questions[0].ask, "2 or 4 pipe?");
   assert.match(evaluateReply(emptyDraft(), JSON.stringify({ edits: [add("A", "UniversalContact", { ch: 1, biInst: 0 })], tests: [] })).problems[0], /no tests/);
 });
 test("a failed reply goes back with the reasons, and stops at the request limit", async () => {
@@ -59,12 +59,12 @@ test("a failed reply goes back with the reasons, and stops at the request limit"
   const replies = ['{"edits":[{"op":"add","name":"A","type":"Tstat","set":{"deadband":1}}]}', good], seen = [];
   const provider = { send: async m => { seen.push(m.messages.at(-1).text); return { text: replies.shift() ?? "nope" }; } };
   const s = new Session({ provider, base: emptyDraft() });
-  const r = await s.ask("an FCU");
+  const r = await s.ask("an FCU with its sensor on UI1");
   assert.deepEqual(r.problems, []);
   assert.equal(s.requests, 2);
   assert.match(seen[1], /no slot "deadband"/);
   const s2 = new Session({ provider, base: emptyDraft(), maxRequests: 2 });
-  assert.equal((await s2.ask("an FCU")).problems.length, 1);
+  assert.equal((await s2.ask("an FCU with its sensor on UI1")).problems.length, 1);
   assert.equal(s2.requests, 2);
 });
 test("the prompt picks the matching example", () => {

@@ -5,6 +5,7 @@ import { gemini, DEFAULT_MODEL } from "../src/providers/gemini.js";
 import { claude } from "../src/providers/claude.js";
 import { openai, DEFAULT_URL } from "../src/providers/openai.js";
 import { fromProgram } from "../src/draft.js";
+import { LIMITS, answerText } from "../src/plan.js";
 import { workerTools } from "./worker.js";
 import css from "./panel.css";
 
@@ -97,35 +98,78 @@ export function startPanel(workerUrl) {
   }
 
   async function submit() {
-    const text = box.value.trim();
-    if (!text || busy) return;
+    const typed = box.value.trim();
+    if (!typed || busy) return;
     if (!ready()) { show(true); return; }
+    // Choices already made in a plan go along with what the user types.
+    const text = open?.choices ? open.choices(typed) : typed;
     box.value = "";
+    request(text);
+  }
+  async function request(text) {
+    if (busy) return;
+    if (!ready()) { show(true); return; }
     add(el("div", { className: "ai-you", textContent: text }));
     setBusy(true);
     const wait = card("", el("p", { className: "ai-wait", textContent: "Reading the wiresheet..." }));
     try {
-      if (!open) { const from = await sheet(); open = { from, base: fromProgram(from), text }; }
+      if (!open) { const from = await sheet(); open = { from, base: fromProgram(from), said: [] }; }
+      open.said.push(text);
       if (cfg.service === "paste") await pasteRound(text, wait);
       else {
         open.session ||= new Session({ provider: { send: m => provider().send(m) }, base: open.base, tools, log: t => { wait.firstChild.textContent = t; } });
         const r = await open.session.ask(text);
         wait.remove();
-        await finish(r, text);
+        await finish(r);
       }
-    } catch (e) { wait.remove(); open = null; say("bad", "Nothing was changed: " + e.message); if (!box.value) box.value = text; }
+    } catch (e) { wait.remove(); failed("Nothing was changed: " + e.message, [], open?.said || [text]); }
     setBusy(false);
   }
 
-  async function finish(r, text) {
-    if (r.questions?.length) { card("", el("p", { textContent: "The AI needs to know:" }), list(r.questions)); return; }   // keep the session
-    const { from } = open;
+  // Ends the conversation. "Try again" starts a new one with everything the user said.
+  function failed(title, problems, said) {
     open = null;
-    if (r.problems.length) {
-      card("bad", el("p", { textContent: "Nothing was changed. The AI's answer did not pass the checks:" }), list(r.problems),
-        el("div", { className: "row" }, el("button", { textContent: "Try again", onclick: () => { if (!busy) { box.value = text; submit(); } } })));
-      return;
-    }
+    card("bad", el("p", { textContent: title }), problems.length && list(problems),
+      el("div", { className: "row" }, el("button", { textContent: "Try again", onclick: () => request(said.join("\n\n")) })));
+  }
+
+  const ioTable = io => el("table", { className: "ai-io" }, ...io.map(p => el("tr", { title: p.why || "" },
+    el("td", { textContent: p.terminal }), el("td", {}, p.name, p.optional && el("i", { textContent: " optional" })), el("td", { textContent: p.signal }))));
+  // Tab-separated, so it pastes into a spreadsheet.
+  const copyIo = io => el("button", { textContent: "Copy I/O list", onclick: e => copy(["Terminal\tPoint\tSignal\tNote", ...io.map(p => [p.terminal, p.name, p.signal, [p.optional && "optional", p.why, p.bacnet && "BACnet " + p.bacnet].filter(Boolean).join("; ")].join("\t"))].join("\n"), e.target) });
+
+  // The I/O the application needs, and the choices that are still open. Nothing is built yet.
+  function planCard(r) {
+    const { io, questions, count, over } = r.plan, mine = open, id = "aiq" + Math.random().toString(36).slice(2);
+    let touched = false;
+    const fields = questions.map((q, i) => {
+      const boxes = q.options.map((o, k) => el("input", { type: q.multi ? "checkbox" : "radio", name: id + i, value: o, checked: q.recommended.includes(k) }));
+      const other = el("input", { placeholder: q.options.length ? "Other" : "Your answer", maxLength: 300, ariaLabel: q.ask });
+      if (!q.multi) { other.oninput = () => { if (other.value) boxes.forEach(b => { b.checked = false; }); }; boxes.forEach(b => { b.addEventListener("change", () => { other.value = ""; }); }); }
+      return { q, read: () => [...boxes.filter(b => b.checked).map(b => b.value), other.value.trim()].filter(Boolean).join("; ") || (q.multi && q.options.length ? "None of these." : ""),
+        node: el("fieldset", {}, el("legend", { textContent: q.ask }), ...boxes.map((b, k) => el("label", {}, b, q.options[k], q.recommended.includes(k) && el("i", { textContent: " recommended" }))), other) };
+    });
+    const answers = note => answerText(questions, fields.map(f => f.read()), note);
+    const build = el("button", { className: "go", textContent: "Build it", onclick: () => { if (busy || open !== mine) return; mine.choices = null; request((questions.length ? "Build it now with these choices:\n" + answers() : "Build it now.")); } });
+    const drop = el("button", { textContent: "Discard", onclick: () => { if (busy || open !== mine) return; open = null; c.inert = true; say("", "Discarded. Nothing was changed."); } });
+    const c = card("plan", el("p", { textContent: r.reply.summary || "" }),
+      ...(io.length ? [el("h4", { textContent: "I/O needed" }), ioTable(io), el("p", { className: "ai-wait", textContent: Object.keys(LIMITS).map(k => `${count[k]} of ${LIMITS[k]} ${k}`).join(", ") + (mine.base.objects.length ? " in use after this change" : "") })] : []),
+      ...some("Does not fit the board", over), ...some("Will assume", r.reply.assumptions),
+      ...fields.map(f => f.node),
+      el("p", { className: "ai-wait", textContent: "Nothing is built yet. You can also type a correction below." }),
+      el("div", { className: "row" }, build, drop, io.length && copyIo(io)));
+    c.addEventListener("change", () => { touched = true; });
+    mine.choices = note => touched ? "My choices so far:\n" + answers(note) : note;
+    mine.card = c;
+    log.scrollTop = c.offsetTop - log.offsetTop - 8;
+  }
+
+  async function finish(r) {
+    if (open.card) open.card.inert = true;                      // answered
+    if (r.plan) { planCard(r); return; }                        // keep the session
+    const { from, said } = open;
+    if (r.problems.length) { failed("Nothing was changed. The AI's answer did not pass the checks:", r.problems, said); return; }
+    open = null;
     const done = await eng.applyAiChange(from, r.program);
     if (!done.ok) { say("bad", "Nothing was changed. The controller refused it: " + done.error); return; }
     const c = r.changes, count = c.added.length + c.changed.length + c.removed.length;
@@ -135,6 +179,7 @@ export function startPanel(workerUrl) {
     card("ok", el("p", { textContent: r.reply.summary || "Done." }), el("p", { textContent: `Live on the controller. ${r.tests.length} of ${r.tests.length} simulated tests passed.` }),
       ...some("Assumed", r.reply.assumptions), ...some("Please check", r.check.warnings),
       fold(`${count} change${count === 1 ? "" : "s"}`, ...some("Added", c.added), ...some("Changed", c.changed), ...some("Removed", c.removed)),
+      r.io.length && fold(`I/O list: ${r.io.length} point${r.io.length === 1 ? "" : "s"}`, ioTable(r.io), el("div", { className: "row" }, copyIo(r.io))),
       fold("Tests", list(r.tests.map(t => t.name))),
       el("div", { className: "row" }, undo));
   }
@@ -155,11 +200,12 @@ export function startPanel(workerUrl) {
       if (open !== mine) { say("bad", "This request is closed. Send a new one."); return; }
       setBusy(true); use.disabled = true;
       try {
-        const r = await tools.evaluate(open.base, answer.value);
+        const r = await tools.evaluate(open.base, answer.value, mine.judged ? undefined : mine.said[0]);
+        mine.judged = true;
         if (r.problems.length) {
           card("bad", el("p", { textContent: "Nothing was changed. The answer did not pass the checks:" }), list(r.problems));
           pasteCard("Copy this back into the same chat, then paste the new answer here.", "Copy the problems", await tools.fixText(r.problems));
-        } else await finish(r, open.text);
+        } else await finish(r);
       } catch (e) { say("bad", "Nothing was changed: " + e.message); use.disabled = false; }
       setBusy(false);
     } });
@@ -183,6 +229,6 @@ export function startPanel(workerUrl) {
 
   settings.hidden = true;
   panel.hidden = true; panel.style.display = "none";
-  say("", "Describe what you want, for example \u201c4-pipe fan coil with a room sensor on UI1 and an occupancy contact on UI2\u201d, or a change such as \u201cadd a window contact on UI6 that stops the heating and cooling\u201d.\n\nChanges that pass the checks go live at once. Undo puts them back.");
+  say("", "Describe what you want, for example \u201c4-pipe fan coil with a room sensor on UI1 and an occupancy contact on UI2\u201d, or a change such as \u201cadd a window contact on UI6 that stops the heating and cooling\u201d.\n\nNot sure of the details? Say only \u201cair handling unit for an office\u201d or ask \u201cwhat I/O do I need for two duty/standby pumps?\u201d. You get the I/O list and the choices to make first.\n\nChanges that pass the checks go live at once. Undo puts them back.");
   return { toggle };
 }

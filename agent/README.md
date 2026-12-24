@@ -12,6 +12,10 @@ Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controll
    - **Copy and paste**, for free ChatGPT, Gemini and Claude accounts and Claude Pro
 3. Type a request and press Send.
 
+**Not sure of the details? Say what you know**, such as "air handling unit for an office floor", or ask "what I/O do I need for two duty/standby pumps?". The AI answers with a plan: the I/O list with terminals and signal types, what it will assume, and the choices to make, with a recommendation for each. Pick the options, type a correction if something is wrong, and press **Build it**. Nothing goes on the wiresheet before that. **Copy I/O list** gives a table you can paste into a spreadsheet.
+
+A request that is already clear, such as one that names its terminals, is built straight away. So is one that says "you choose".
+
 The browser needs internet access; the controller does not. A change that fails the checks or its own tests is never sent to the controller. One that passes goes live at once. New objects are outlined in green and changed ones in amber. **Undo** reverses the AI's change and keeps edits made since.
 
 **The control engine is not restarted.** Objects the change does not touch keep their timers, PID state and outputs.
@@ -48,9 +52,10 @@ npm run dev 8080 knowledge/examples/fcu.json
 | `web/` | The panel, and the worker that runs checks and simulation |
 | `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to two fix rounds |
 | `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
+| `src/plan.js` | Checks the AI's plan and lists the terminals a program uses |
 | `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
 | `knowledge/` | The rules the AI gets, and the FCU, RTU and AHU recipes |
-| `eval/` | 20 cases that score an AI with tests it never sees |
+| `eval/` | 20 clear requests judged by tests the AI never sees, and 5 vague ones judged on the plan |
 
 In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` puts a change on whatever the controller runs at that moment, and `engine_update_json` in `engine.c` makes it without a restart (`POST /api/program?keep=1&rev=N`).
 
@@ -66,4 +71,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 18 of 20. **No AI has been scored yet.**
+The target is 90 %. **No AI has been scored yet.**

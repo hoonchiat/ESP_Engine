@@ -4,6 +4,7 @@ import { applyEdits, diff, toProgram } from "./draft.js";
 import { checkDraft } from "./check.js";
 import { runScenarios } from "./simulate.js";
 import { layout } from "./layout.js";
+import { ioList, needsPlan, readPlan } from "./plan.js";
 import { systemText, requestText, fixText } from "./prompt.js";
 
 export function parseReply(text) {
@@ -16,11 +17,14 @@ export function parseReply(text) {
 }
 
 // Judges one reply against the original sheet. problems is empty when it is ready.
-export function evaluateReply(base, text) {
+// A reply with a plan (I/O list, questions) builds nothing. request is given for the first
+// reply only: a vague new application should come back as a plan, not as a guess.
+export function evaluateReply(base, text, request) {
   const reply = parseReply(text);
   if (!reply) return { reply: null, problems: ["the reply is not a valid JSON object (it may have been cut off)"] };
-  const questions = Array.isArray(reply.questions) ? reply.questions.filter(q => typeof q === "string" && q.trim()) : [];
-  if (questions.length && !reply.edits?.length) return { reply, questions, problems: [] };
+  const p = readPlan(base, reply);
+  if (p) return p.problems.length ? { reply, problems: p.problems } : { reply, plan: p.plan, problems: [] };
+  if (request && needsPlan(base, request)) return { reply, problems: ["the user named no terminals and has not seen the I/O yet: reply with a plan (io and questions, no edits) first"] };
   if (!Array.isArray(reply.edits) || !reply.edits.length) return { reply, problems: ['"edits" is empty'] };
 
   const { draft, errors } = applyEdits(base, reply.edits);
@@ -33,7 +37,7 @@ export function evaluateReply(base, text) {
   const problems = tests.filter(t => !t.pass).map(t => `test "${t.name}": ${t.error || t.failures.join("; ")}`);
   if (!tests.length) problems.push("there are no tests");
   layout(draft);
-  return { reply, draft, program: toProgram(draft), check, tests, changes: diff(base, draft), problems };
+  return { reply, draft, program: toProgram(draft), check, tests, changes: diff(base, draft), io: ioList(draft), problems };
 }
 
 // What a session needs to do locally. In the page these run in a worker (web/worker.js).
@@ -48,7 +52,8 @@ export class Session {
     Object.assign(this, { provider, base, maxRequests, log, tools, messages: [], requests: 0, usage: { input: 0, output: 0 } });
   }
   async ask(request) {
-    if (!this.messages.length) {
+    const opening = !this.messages.length;
+    if (opening) {
       const first = await this.tools.open(request, this.base);
       this.system = first.system;
       this.messages.push({ role: "user", text: first.text });
@@ -63,7 +68,7 @@ export class Session {
       this.usage.output += r.usage?.output || 0;
       this.messages.push({ role: "assistant", text: r.text });
       this.log("Checking and simulating...");
-      result = await this.tools.evaluate(this.base, r.text);
+      result = await this.tools.evaluate(this.base, r.text, opening && !i ? request : undefined);
       if (!result.problems.length) break;
       for (const p of result.problems) this.log("  - " + p);
     }

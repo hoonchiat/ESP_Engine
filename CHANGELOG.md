@@ -7,7 +7,8 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 ### Added
 - **AI_wiresheet.** Describe an application or a change in the wiresheet page; the AI's
-  answer is checked and simulated in the browser and goes live. On by default for the
+  answer is checked and simulated in the browser and goes live. For a vague request it
+  first gives the I/O list and the choices to make. On by default for the
   ESP32-S3, `-DAI_WIRESHEET=ON` elsewhere. See `agent/README.md`.
 - **Live program update**: `POST /api/program?keep=1[&rev=N]` changes the running program
   without a restart. Unchanged objects keep their timers, PID state and outputs; an output

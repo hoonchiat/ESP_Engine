@@ -41,5 +41,5 @@ export function requestText(request, base) {
 }
 
 export function fixText(problems) {
-  return `The draft is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}\n\nReply with the complete corrected JSON object, all edits and tests included. The edits are applied again to the original wiresheet, not to your last draft. Change a test only if the test itself is wrong.`;
+  return `The draft is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}\n\nReply with the complete corrected JSON object, all edits and tests included. The edits are applied again to the original wiresheet, not to your last draft. Change a test only if the test itself is wrong. If you were planning, reply with the corrected plan.`;
 }

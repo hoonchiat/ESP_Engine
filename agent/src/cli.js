@@ -8,6 +8,7 @@ import { checkDraft } from "./check.js";
 import { toSvg } from "./preview.js";
 import { systemText, requestText, fixText, example } from "./prompt.js";
 import { Session, evaluateReply } from "./agent.js";
+import { LIMITS } from "./plan.js";
 import { gemini, DEFAULT_MODEL } from "./providers/gemini.js";
 
 const HELP = `ai-wiresheet: describe an HVAC application, get a checked and simulated ESP_Engine program
@@ -45,6 +46,14 @@ const readSheet = f => {
 };
 const need = what => { if (!arg) throw new Error(`Missing ${what}. See ai-wiresheet --help`); return arg; };
 
+function showPlan(r) {
+  if (r.reply.summary) console.log("\n" + r.reply.summary);
+  if (r.plan.io.length) console.log("\nI/O needed:\n" + r.plan.io.map(p => `  ${p.terminal.padEnd(5)} ${p.name}, ${p.signal}${p.optional ? " (optional)" : ""}`).join("\n") + "\nTotal: " + Object.keys(LIMITS).map(k => `${r.plan.count[k]} of ${LIMITS[k]} ${k}`).join(", "));
+  for (const o of r.plan.over) console.log("Does not fit: " + o);
+  if (r.reply.assumptions?.length) console.log("\nWill assume:\n" + r.reply.assumptions.map(a => "  - " + a).join("\n"));
+  r.plan.questions.forEach((q, i) => console.log(`\n${i + 1}. ${q.ask}${q.multi ? " (any number)" : ""}\n` + q.options.map((o, k) => `   ${"abcdefgh"[k]}) ${o}${q.recommended.includes(k) ? "  [recommended]" : ""}`).join("\n")));
+}
+
 function report(r, out) {
   if (r.reply?.summary) console.log("\n" + r.reply.summary);
   if (r.reply?.assumptions?.length) console.log("\nAssumed:\n" + r.reply.assumptions.map(a => "  - " + a).join("\n"));
@@ -65,13 +74,13 @@ async function main() {
   if (cmd === "draft") {
     const s = new Session({ provider: gemini({ key: process.env.GEMINI_API_KEY, model: opt.model }), base, maxRequests: Math.max(1, +opt.requests || 3), log: m => console.log(m) });
     let r = await s.ask(need("a description"));
-    while (r.questions?.length) {
-      console.log("\n" + r.questions.map(q => "? " + q).join("\n"));
+    while (r.plan) {
+      showPlan(r);
       if (!process.stdin.isTTY) { process.exitCode = 3; return; }
       const rl = createInterface({ input: process.stdin, output: process.stdout });
-      const answer = await rl.question("> ");
+      const answer = await rl.question('\nAnswer, for example "1b, 2a", or press Enter to build with the recommendations: ');
       rl.close();
-      r = await s.ask(answer);
+      r = await s.ask(answer.trim() || "Use your recommendations and build it now.");
     }
     report(r, opt.out);
     console.log(`${s.requests} AI request(s), ${s.usage.input} tokens in, ${s.usage.output} out`);
@@ -81,7 +90,7 @@ async function main() {
     console.log("Wrote prompt.txt. Paste it into the chat, save the answer as reply.txt, then run: ai-wiresheet load reply.txt" + (opt.sheet ? ` --sheet ${opt.sheet}` : ""));
   } else if (cmd === "load") {
     const r = evaluateReply(base, readFileSync(need("the answer file"), "utf8"));
-    if (r.questions?.length) return console.log("The AI asks:\n" + r.questions.map(q => "  ? " + q).join("\n") + "\nAnswer in the same chat, then load the new reply.");
+    if (r.plan) { showPlan(r); return console.log("\nAnswer in the same chat, then load the new reply."); }
     report(r, opt.out);
     if (r.problems.length) { writeFileSync("fix.txt", fixText(r.problems) + "\n"); console.log("\nWrote fix.txt. Paste it into the same chat and load the new answer."); }
   } else if (cmd === "example") {
