@@ -1,6 +1,6 @@
 {
   "name": "ai-wiresheet",
-  "version": "0.2.0",
+  "version": "2.0.0",
   "private": true,
   "description": "AI_wiresheet: describe an HVAC application or a change, and it appears on the running ESP_Engine wiresheet",
   "type": "module",

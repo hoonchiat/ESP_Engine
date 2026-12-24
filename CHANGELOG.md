@@ -3,7 +3,7 @@
 All notable changes to **ESP_Engine**. Versions follow the firmware
 `ESP_ENGINE_VERSION` (surfaced in `/api/meta`, the UI header, and backups).
 
-## [Unreleased]
+## [2.0.0] — 2026-12-24
 
 ### Added
 - **AI_wiresheet.** Describe an application or a change in the wiresheet page; the AI's
