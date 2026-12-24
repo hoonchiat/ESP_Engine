@@ -3,6 +3,9 @@
 #include "bacnet_bridge.h"
 #include "net_remote.h"
 #include "expr.h"
+#ifdef ESP_ENGINE_BOARD_IO
+#include "board_io.h"
+#endif
 
 #include <string.h>
 #include <stdlib.h>
@@ -368,6 +371,54 @@ static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,
     o->slots[9].v.b = v;
     o->slots[10].v.f = (float)ap;
 }
+#ifdef ESP_ENGINE_BOARD_IO
+// ---- Board points (UI1..16, AO1..8, DO1..8; see board_io.h) ----
+// UniversalInput: ch,sigType,scaleLow,scaleHigh,offset,aiInst,units,out,fault.
+// Temperature types read in degC; 0-10 V and 4-20 mA scale to scaleLow..scaleHigh.
+// On a fault, out holds the last good value and `fault` goes true so logic can react.
+static void ev_uniin(obj_inst_t *o, float dt) { (void)dt;
+    int ch = (int)o->slots[0].v.f, sig = (int)o->slots[1].v.f;
+    float lo = o->slots[2].v.f, hi = o->slots[3].v.f, v = 0;
+    bool ok = ch >= 1 && ch <= BOARD_UI_COUNT && board_ui_read(ch, (ui_sig_t)sig, &v);
+    if (ok) {
+        if      (sig == UI_SIG_0_10V)  v = lo + (hi - lo) * v / 10.0f;
+        else if (sig == UI_SIG_4_20MA) v = lo + (hi - lo) * (v - 4.0f) / 16.0f;
+        o->slots[7].v.f = v + o->slots[4].v.f;
+    }
+    o->slots[8].v.b = !ok;
+    int ai = (int)o->slots[5].v.f;
+    if (ai >= 0) bacnet_pub_ai(ai, o->slots[7].v.f);
+}
+static void ev_unict(obj_inst_t *o, float dt) { (void)dt;   // slots: ch,invert,biInst,out
+    int ch = (int)o->slots[0].v.f, bi = (int)o->slots[2].v.f;
+    bool closed = ch >= 1 && ch <= BOARD_UI_COUNT && board_ui_contact(ch);
+    o->slots[3].v.b = o->slots[1].v.b ? !closed : closed;
+    if (bi >= 0) bacnet_pub_bi(bi, o->slots[3].v.b);
+}
+static void ev_bdao(obj_inst_t *o, float dt) { (void)dt;    // ch,aoInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
+    int ch = (int)o->slots[0].v.f, ao = (int)o->slots[1].v.f;
+    float eff; int ap;
+    if (ao >= 0) bac_drive(o, BAC_PT_AO, ao, 2,4,6, 3,5,7, o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f,
+                           o->slots[8].v.f, &eff, &ap);
+    else         local_drive(o, 2,4,6, 3,5,7, o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f,
+                             o->slots[8].v.f, &eff, &ap);
+    if (!(eff > 0.0f)) eff = 0.0f;                          // percent; also catches NaN
+    if (eff > 100.0f)  eff = 100.0f;
+    if (ch >= 1 && ch <= BOARD_AO_COUNT) board_ao_write(ch, eff);
+    o->slots[9].v.f  = eff;
+    o->slots[10].v.f = (float)ap;
+}
+static void ev_bddo(obj_inst_t *o, float dt) { (void)dt;    // ch,boInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
+    int ch = (int)o->slots[0].v.f, bo = (int)o->slots[1].v.f;
+    float v1 = o->slots[2].v.b?1:0, v5 = o->slots[4].v.b?1:0, v16 = o->slots[6].v.b?1:0;
+    float relq = o->slots[8].v.b?1:0, eff; int ap;
+    if (bo >= 0) bac_drive(o, BAC_PT_BO, bo, 2,4,6, 3,5,7, v1,v5,v16, relq, &eff, &ap);
+    else         local_drive(o, 2,4,6, 3,5,7, v1,v5,v16, relq, &eff, &ap);
+    if (ch >= 1 && ch <= BOARD_DO_COUNT) board_do_write(ch, eff != 0.0f);
+    o->slots[9].v.b  = (eff != 0.0f);
+    o->slots[10].v.f = (float)ap;
+}
+#endif
 // ---- BACnet objects ----
 static void ev_bacsrv(obj_inst_t *o, float dt) { (void)dt; o->slots[4].v.b = bacnet_bridge_running(); }
 static void ev_bacav(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
@@ -639,6 +690,27 @@ static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",D
 #endif
 static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,RGB_DEF_PIN},{"num",DIR_CONFIG,VT_FLOAT,1},
                                       {"r",DIR_IN,VT_FLOAT,0},{"g",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0}};
+#ifdef ESP_ENGINE_BOARD_IO
+static const slot_def_t sd_uniin[] = {{"ch",DIR_CONFIG,VT_FLOAT,-1},{"sigType",DIR_CONFIG,VT_FLOAT,0},
+                                      {"scaleLow",DIR_CONFIG,VT_FLOAT,0},{"scaleHigh",DIR_CONFIG,VT_FLOAT,100},
+                                      {"offset",DIR_CONFIG,VT_FLOAT,0},{"aiInst",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"units",DIR_CONFIG,VT_FLOAT,62},
+                                      {"out",DIR_OUT,VT_FLOAT,0},{"fault",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_unict[] = {{"ch",DIR_CONFIG,VT_FLOAT,-1},{"invert",DIR_CONFIG,VT_BOOL,0},
+                                      {"biInst",DIR_CONFIG,VT_FLOAT,-1},{"out",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_bdao[]  = {{"ch",DIR_CONFIG,VT_FLOAT,-1},{"aoInst",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,1},
+                                      {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,1},
+                                      {"in16",DIR_IN,VT_FLOAT,0},{"en16",DIR_IN,VT_BOOL,1},
+                                      {"relinqDef",DIR_CONFIG,VT_FLOAT,0},
+                                      {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_bddo[]  = {{"ch",DIR_CONFIG,VT_FLOAT,-1},{"boInst",DIR_CONFIG,VT_FLOAT,-1},
+                                      {"in1",DIR_IN,VT_BOOL,0},{"en1",DIR_IN,VT_BOOL,1},
+                                      {"in5",DIR_IN,VT_BOOL,0},{"en5",DIR_IN,VT_BOOL,1},
+                                      {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,1},
+                                      {"relinqDef",DIR_CONFIG,VT_BOOL,0},
+                                      {"out",DIR_OUT,VT_BOOL,0},{"prio",DIR_OUT,VT_FLOAT,0}};
+#endif
 static const slot_def_t sd_bacsrv[]= {{"instance",DIR_CONFIG,VT_FLOAT,100},{"port",DIR_CONFIG,VT_FLOAT,47808},
                                       {"vendor",DIR_CONFIG,VT_FLOAT,0},{"enabled",DIR_CONFIG,VT_BOOL,1},
                                       {"online",DIR_OUT,VT_BOOL,0}};
@@ -740,6 +812,12 @@ static const obj_type_t TYPES[] = {
     {"AnalogOutput", CAT_OUTPUT, 12, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
 #else
     {"AnalogOutput", CAT_OUTPUT, 12, sd_anaout, ev_anaout, NULL,      NULL     },
+#endif
+#ifdef ESP_ENGINE_BOARD_IO
+    {"UniversalInput",     CAT_INPUT,   9, sd_uniin, ev_uniin, NULL, NULL },
+    {"UniversalContact",   CAT_INPUT,   4, sd_unict, ev_unict, NULL, NULL },
+    {"BoardAnalogOutput",  CAT_OUTPUT, 11, sd_bdao,  ev_bdao,  NULL, NULL },
+    {"BoardBinaryOutput",  CAT_OUTPUT, 11, sd_bddo,  ev_bddo,  NULL, NULL },
 #endif
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
     {"BACnetAV",     CAT_OUTPUT, 11, sd_bacav,  ev_bacav,  NULL,      NULL  },

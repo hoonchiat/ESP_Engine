@@ -1,0 +1,4486 @@
+[
+ {
+  "id": "create-fcu",
+  "request": "Create a 4-pipe FCU. Room temperature 10k type 2 on UI4, occupancy contact on UI5 (closed = occupied), condensate high switch on UI6 (closed = high water). Modulating chilled water valve on AO1, hot water valve on AO2, fan speed on AO3, fan start on DO1. Occupied setpoint 23 C. When the space is empty, only run if it gets very hot (above 28) or very cold (below 17). High condensate closes the chilled water valve.",
+  "tests": [
+   {
+    "name": "hot",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI4": 27,
+       "UI5": true,
+       "UI6": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO1": ">20",
+       "AO2": 0,
+       "DO1": true,
+       "AO3": ">10"
+      }
+     }
+    ]
+   },
+   {
+    "name": "cold",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI4": 18,
+       "UI5": true,
+       "UI6": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO1": 0,
+       "AO2": ">20",
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "empty",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI4": 25,
+       "UI5": false,
+       "UI6": false
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI4": 30
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 500,
+      "is": {
+       "DO1": false,
+       "AO1": 0,
+       "AO2": 0
+      }
+     },
+     {
+      "t": 900,
+      "is": {
+       "DO1": true,
+       "AO1": ">5"
+      }
+     }
+    ]
+   },
+   {
+    "name": "condensate",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI4": 27,
+       "UI5": true,
+       "UI6": false
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI6": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 305,
+      "to": 600,
+      "is": {
+       "AO1": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "sensor",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI4": 27,
+       "UI5": true,
+       "UI6": false
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI4": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 305,
+      "to": 600,
+      "is": {
+       "AO1": 0,
+       "AO2": 0
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "RoomTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 4,
+     "aiInst": 3
+    }
+   },
+   {
+    "op": "add",
+    "name": "Occupied",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 5,
+     "biInst": 4
+    }
+   },
+   {
+    "op": "add",
+    "name": "CondensateHigh",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 6,
+     "biInst": 5
+    }
+   },
+   {
+    "op": "add",
+    "name": "RoomSetpoint",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "relinqDef": 23
+    }
+   },
+   {
+    "op": "add",
+    "name": "SensorOK",
+    "type": "Not",
+    "set": {
+     "a": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CondensateOK",
+    "type": "Not",
+    "set": {
+     "a": "@CondensateHigh"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolOffset",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": 0.5,
+     "whenFalse": 4
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatOffset",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": 0.5,
+     "whenFalse": 5
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolSP",
+    "type": "Add",
+    "set": {
+     "a": "@RoomSetpoint",
+     "b": "@CoolOffset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatSP",
+    "type": "Subtract",
+    "set": {
+     "a": "@RoomSetpoint",
+     "b": "@HeatOffset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@CoolSP",
+     "diff": 0.5,
+     "action": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@HeatSP",
+     "diff": 0.5,
+     "action": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyCall",
+    "type": "Or",
+    "set": {
+     "a": "@CoolCall",
+     "b": "@HeatCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanCall",
+    "type": "Or",
+    "set": {
+     "a": "@Occupied",
+     "b": "@AnyCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanNoCall",
+    "type": "Not",
+    "set": {
+     "a": "@FanCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanIdleTime",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 120000,
+     "in": "@FanNoCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanHold",
+    "type": "SRLatch",
+    "set": {
+     "set": "@FanCall",
+     "reset": "@FanIdleTime"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ValveEnable",
+    "type": "And",
+    "set": {
+     "a": "@FanHold",
+     "b": "@SensorOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolEnable",
+    "type": "And",
+    "set": {
+     "a": "@ValveEnable",
+     "b": "@CondensateOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolPID",
+    "type": "PID",
+    "set": {
+     "Kp": 30,
+     "Ki": 0.05,
+     "sp": "@RoomTemp",
+     "pv": "@CoolSP",
+     "enable": "@CoolEnable"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatPID",
+    "type": "PID",
+    "set": {
+     "Kp": 30,
+     "Ki": 0.05,
+     "sp": "@HeatSP",
+     "pv": "@RoomTemp",
+     "enable": "@ValveEnable"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Demand",
+    "type": "Maximum",
+    "set": {
+     "a": "@CoolPID",
+     "b": "@HeatPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedReset",
+    "type": "Reset",
+    "set": {
+     "inLow": 0,
+     "inHigh": 100,
+     "outLow": 30,
+     "outHigh": 100,
+     "in": "@Demand"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedSelect",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@FanHold",
+     "whenTrue": "@SpeedReset",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@CoolPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 2,
+     "aoInst": 1,
+     "in16": "@HeatPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanSpeed",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 3,
+     "aoInst": 2,
+     "in16": "@SpeedSelect"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@FanHold"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@RoomTemp.fault",
+     "b": "@CondensateHigh"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-fcu-2pipe",
+  "request": "2-pipe fan coil with changeover. Room sensor UI1 and pipe water temperature UI2, both 10k type 2. Occupancy contact UI3. One on/off valve on DO2 and a single-speed fan on DO1. Setpoint 23 C with a 1 degree deadband (0.5 each side). Water above 30 C means heating is available, below 18 C means cooling is available. Only open the valve when the water can do what the room needs. The fan runs while occupied; everything is off when unoccupied.",
+  "tests": [
+   {
+    "name": "heat",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 20,
+       "UI2": 45,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO1": true,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "cool",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 26,
+       "UI2": 8,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO1": true,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "wrong water",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 26,
+       "UI2": 45,
+       "UI3": true
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI1": 20,
+       "UI2": 8
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO2": false
+      }
+     },
+     {
+      "t": 900,
+      "is": {
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "neither",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 26,
+       "UI2": 24,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "off",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 20,
+       "UI2": 45,
+       "UI3": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "DO1": false,
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "satisfied",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 23,
+       "UI2": 45,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO1": true,
+       "DO2": false
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "RoomTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "WaterTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 2,
+     "aiInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "Occupied",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 3,
+     "biInst": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "Setpoint",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "relinqDef": 23
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@Setpoint",
+     "diff": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@Setpoint",
+     "diff": 1,
+     "action": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "WaterHot",
+    "type": "GreaterThan",
+    "set": {
+     "a": "@WaterTemp",
+     "b": 30
+    }
+   },
+   {
+    "op": "add",
+    "name": "WaterCold",
+    "type": "LessThan",
+    "set": {
+     "a": "@WaterTemp",
+     "b": 18
+    }
+   },
+   {
+    "op": "add",
+    "name": "Cooling",
+    "type": "And",
+    "set": {
+     "a": "@CoolCall",
+     "b": "@WaterCold"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Heating",
+    "type": "And",
+    "set": {
+     "a": "@HeatCall",
+     "b": "@WaterHot"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyFault",
+    "type": "Or",
+    "set": {
+     "a": "@RoomTemp.fault",
+     "b": "@WaterTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SensorsOK",
+    "type": "Not",
+    "set": {
+     "a": "@AnyFault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ValveCall",
+    "type": "Or",
+    "set": {
+     "a": "@Cooling",
+     "b": "@Heating"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Allowed",
+    "type": "And",
+    "set": {
+     "a": "@Occupied",
+     "b": "@SensorsOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ValveOpen",
+    "type": "And",
+    "set": {
+     "a": "@ValveCall",
+     "b": "@Allowed"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@Occupied"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Valve",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1,
+     "in16": "@ValveOpen"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@AnyFault"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-rtu-simple",
+  "request": "Simple rooftop unit: one compressor on DO2, one electric heat stage on DO3, supply fan on DO1. Room sensor 10k type 2 on UI1, fan status contact UI2 (closed = running), occupancy contact UI3. Setpoint 23 C, cool above 24, heat below 22. Unoccupied cool above 29 and heat below 16. Compressor minimum off time 5 minutes and minimum on time 3 minutes. Cooling and heating need fan status. If the fan has no status for 30 seconds, stop and latch until BV1 is written true.",
+  "tests": [
+   {
+    "name": "cool after min off",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 27,
+       "UI2": true,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 5,
+      "to": 290,
+      "is": {
+       "DO2": false
+      }
+     },
+     {
+      "t": 330,
+      "is": {
+       "DO1": true,
+       "DO2": true,
+       "DO3": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "heat",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 19,
+       "UI2": true,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 400,
+      "is": {
+       "DO3": true,
+       "DO2": false,
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "unoccupied",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 26,
+       "UI2": true,
+       "UI3": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "DO1": false,
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "min on",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 27,
+       "UI2": true,
+       "UI3": true
+      }
+     },
+     {
+      "t": 340,
+      "set": {
+       "UI1": 22.8
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 330,
+      "to": 475,
+      "is": {
+       "DO2": true
+      }
+     },
+     {
+      "t": 560,
+      "is": {
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "fan fail",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 27,
+       "UI2": true,
+       "UI3": true
+      }
+     },
+     {
+      "t": 400,
+      "set": {
+       "UI2": false
+      }
+     },
+     {
+      "t": 500,
+      "set": {
+       "UI2": true
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "BV1": true
+      }
+     },
+     {
+      "t": 605,
+      "set": {
+       "BV1": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 403,
+      "to": 590,
+      "is": {
+       "DO2": false
+      }
+     },
+     {
+      "from": 440,
+      "to": 590,
+      "is": {
+       "DO1": false
+      }
+     },
+     {
+      "t": 640,
+      "is": {
+       "DO1": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "RoomTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStatus",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 2,
+     "biInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "Occupied",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 3,
+     "biInst": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "RoomSetpoint",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "relinqDef": 23
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmReset",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolOffset",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": 0.8,
+     "whenFalse": 5.8
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatOffset",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": 0.8,
+     "whenFalse": 6.8
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolSP",
+    "type": "Add",
+    "set": {
+     "a": "@RoomSetpoint",
+     "b": "@CoolOffset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatSP",
+    "type": "Subtract",
+    "set": {
+     "a": "@RoomSetpoint",
+     "b": "@HeatOffset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@CoolSP",
+     "diff": 0.4
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@HeatSP",
+     "diff": 0.4,
+     "action": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyCall",
+    "type": "Or",
+    "set": {
+     "a": "@CoolCall",
+     "b": "@HeatCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanCall",
+    "type": "Or",
+    "set": {
+     "a": "@AnyCall",
+     "b": "@Occupied"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanNoCall",
+    "type": "Not",
+    "set": {
+     "a": "@FanCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanIdleTime",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 60000,
+     "in": "@FanNoCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanHold",
+    "type": "SRLatch",
+    "set": {
+     "set": "@FanCall",
+     "reset": "@FanIdleTime"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanCmd",
+    "type": "And",
+    "set": {
+     "a": "@FanHold",
+     "b": "@FanHealthy"
+    }
+   },
+   {
+    "op": "add",
+    "name": "NoFlow",
+    "type": "Not",
+    "set": {
+     "a": "@FanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "NotProven",
+    "type": "And",
+    "set": {
+     "a": "@FanCmd",
+     "b": "@NoFlow"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FailTimer",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 30000,
+     "in": "@NotProven"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanFail",
+    "type": "SRLatch",
+    "set": {
+     "set": "@FailTimer",
+     "reset": "@AlarmReset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanHealthy",
+    "type": "Not",
+    "set": {
+     "a": "@FanFail"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanProven",
+    "type": "And",
+    "set": {
+     "a": "@FanCmd",
+     "b": "@FanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SensorOK",
+    "type": "Not",
+    "set": {
+     "a": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "StageOK",
+    "type": "And",
+    "set": {
+     "a": "@FanProven",
+     "b": "@SensorOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "StageTrip",
+    "type": "Not",
+    "set": {
+     "a": "@StageOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompNoCall",
+    "type": "Not",
+    "set": {
+     "a": "@CoolCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompIsOff",
+    "type": "Not",
+    "set": {
+     "a": "@CompRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompOffTime",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 300000,
+     "in": "@CompIsOff"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompOnTime",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 180000,
+     "in": "@CompRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompStart",
+    "type": "And",
+    "set": {
+     "a": "@CoolCall",
+     "b": "@CompOffTime"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompStop",
+    "type": "And",
+    "set": {
+     "a": "@CompNoCall",
+     "b": "@CompOnTime"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompReset",
+    "type": "Or",
+    "set": {
+     "a": "@CompStop",
+     "b": "@StageTrip"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CompRun",
+    "type": "SRLatch",
+    "set": {
+     "set": "@CompStart",
+     "reset": "@CompReset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatRun",
+    "type": "And",
+    "set": {
+     "a": "@HeatCall",
+     "b": "@StageOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@FanCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Compressor",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1,
+     "in16": "@CompRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Heat",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 3,
+     "boInst": 2,
+     "in16": "@HeatRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@FanFail",
+     "b": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-ahu",
+  "request": "Constant volume AHU with return fan and economizer. Supply air temp UI1, return air temp UI2, mixed air temp UI3, outdoor air temp UI4, all 10k type 2. Supply fan status UI5, return fan status UI6, freezestat UI7 (normally closed, opens on freeze), smoke detector UI8 (normally closed, opens on smoke), occupancy UI9. Chilled water valve AO1, hot water valve AO2, outdoor damper AO3, return damper AO4 (opposite to the outdoor damper), supply fan speed AO5, return fan speed AO6. Supply fan DO1, return fan DO2, common alarm DO3. Supply air setpoint 16 C, adjustable at AV0. Minimum outdoor damper 20 % while running. Use outdoor air for cooling first when it is cooler than return air. Freezestat trip stops the fans, closes the outdoor damper, opens the hot water valve fully and latches until BV1 is written true.",
+  "tests": [
+   {
+    "name": "hot",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 21,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": true,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO1": ">10",
+       "AO2": 0,
+       "AO3": "15..25",
+       "AO4": "75..85",
+       "DO1": true,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "econ",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 18,
+       "UI2": 23,
+       "UI3": 14,
+       "UI4": 12,
+       "UI5": true,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 900,
+      "is": {
+       "AO3": ">30",
+       "AO2": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "cold",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 10,
+       "UI2": 23,
+       "UI3": 15,
+       "UI4": 0,
+       "UI5": true,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO2": ">10",
+       "AO1": 0,
+       "AO3": "15..25"
+      }
+     }
+    ]
+   },
+   {
+    "name": "freeze",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": true,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI7": false
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI7": true
+      }
+     },
+     {
+      "t": 400,
+      "set": {
+       "BV1": true
+      }
+     },
+     {
+      "t": 405,
+      "set": {
+       "BV1": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 205,
+      "to": 395,
+      "is": {
+       "DO1": false,
+       "DO2": false,
+       "AO3": 0,
+       "AO2": 100,
+       "DO3": true
+      }
+     },
+     {
+      "t": 460,
+      "is": {
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "smoke",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": true,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI8": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 205,
+      "to": 400,
+      "is": {
+       "DO1": false,
+       "DO2": false,
+       "AO3": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "off",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 21,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": true,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "DO1": false,
+       "DO2": false,
+       "AO1": 0,
+       "AO3": 0
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "SupplyTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 2,
+     "aiInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "MixedTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 3,
+     "aiInst": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "OutdoorTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 4,
+     "aiInst": 3
+    }
+   },
+   {
+    "op": "add",
+    "name": "SupplyFanStatus",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 5,
+     "biInst": 4
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnFanStatus",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 6,
+     "biInst": 5
+    }
+   },
+   {
+    "op": "add",
+    "name": "FreezeOK",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 7,
+     "biInst": 6
+    }
+   },
+   {
+    "op": "add",
+    "name": "SmokeOK",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 8,
+     "biInst": 7
+    }
+   },
+   {
+    "op": "add",
+    "name": "Occupied",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 9,
+     "biInst": 8
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmReset",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "FreezeNow",
+    "type": "Not",
+    "set": {
+     "a": "@FreezeOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FreezeTrip",
+    "type": "SRLatch",
+    "set": {
+     "set": "@FreezeNow",
+     "reset": "@AlarmReset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FreezeClear",
+    "type": "Not",
+    "set": {
+     "a": "@FreezeTrip"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SafetyOK",
+    "type": "And",
+    "set": {
+     "a": "@SmokeOK",
+     "b": "@FreezeClear"
+    }
+   },
+   {
+    "op": "add",
+    "name": "RunCall",
+    "type": "And",
+    "set": {
+     "a": "@Occupied",
+     "b": "@SafetyOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanCmd",
+    "type": "And",
+    "set": {
+     "a": "@RunCall",
+     "b": "@FanHealthy"
+    }
+   },
+   {
+    "op": "add",
+    "name": "NoFlow",
+    "type": "Not",
+    "set": {
+     "a": "@SupplyFanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanNotProven",
+    "type": "And",
+    "set": {
+     "a": "@FanCmd",
+     "b": "@NoFlow"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanFailTimer",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 30000,
+     "in": "@FanNotProven"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanFail",
+    "type": "SRLatch",
+    "set": {
+     "set": "@FanFailTimer",
+     "reset": "@AlarmReset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanHealthy",
+    "type": "Not",
+    "set": {
+     "a": "@FanFail"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanProven",
+    "type": "And",
+    "set": {
+     "a": "@FanCmd",
+     "b": "@SupplyFanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "NoReturnFlow",
+    "type": "Not",
+    "set": {
+     "a": "@ReturnFanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnNotProven",
+    "type": "And",
+    "set": {
+     "a": "@FanProven",
+     "b": "@NoReturnFlow"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnFanFail",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 30000,
+     "in": "@ReturnNotProven"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SupplySetpoint",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "relinqDef": 16
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatSetpoint",
+    "type": "Subtract",
+    "set": {
+     "a": "@SupplySetpoint",
+     "b": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "SupplySensorOK",
+    "type": "Not",
+    "set": {
+     "a": "@SupplyTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ControlOK",
+    "type": "And",
+    "set": {
+     "a": "@FanProven",
+     "b": "@SupplySensorOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "OutdoorMargin",
+    "type": "Subtract",
+    "set": {
+     "a": "@ReturnTemp",
+     "b": "@OutdoorTemp"
+    }
+   },
+   {
+    "op": "add",
+    "name": "OutdoorCooler",
+    "type": "Hysteresis",
+    "set": {
+     "highLimit": 2,
+     "lowLimit": 1,
+     "in": "@OutdoorMargin"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconSensorBad",
+    "type": "Or",
+    "set": {
+     "a": "@ReturnTemp.fault",
+     "b": "@OutdoorTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconSensorsOK",
+    "type": "Not",
+    "set": {
+     "a": "@EconSensorBad"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconOK",
+    "type": "And",
+    "set": {
+     "a": "@OutdoorCooler",
+     "b": "@EconSensorsOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconLocked",
+    "type": "Not",
+    "set": {
+     "a": "@EconOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconEnable",
+    "type": "And",
+    "set": {
+     "a": "@EconOK",
+     "b": "@ControlOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconPID",
+    "type": "PID",
+    "set": {
+     "Kp": 8,
+     "Ki": 0.05,
+     "sp": "@SupplyTemp",
+     "pv": "@SupplySetpoint",
+     "enable": "@EconEnable"
+    }
+   },
+   {
+    "op": "add",
+    "name": "MixedLowLimit",
+    "type": "Reset",
+    "set": {
+     "inLow": 5,
+     "inHigh": 8,
+     "outLow": 0,
+     "outHigh": 100,
+     "in": "@MixedTemp"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconLimited",
+    "type": "Minimum",
+    "set": {
+     "a": "@EconPID",
+     "b": "@MixedLowLimit"
+    }
+   },
+   {
+    "op": "add",
+    "name": "DamperRun",
+    "type": "Maximum",
+    "set": {
+     "a": "@EconLimited",
+     "b": 20
+    }
+   },
+   {
+    "op": "add",
+    "name": "DamperCmd",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@FanProven",
+     "whenTrue": "@DamperRun",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnDamperCmd",
+    "type": "Formula",
+    "expr": "100-X",
+    "set": {
+     "X": "@DamperCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "EconFull",
+    "type": "Hysteresis",
+    "set": {
+     "highLimit": 99,
+     "lowLimit": 50,
+     "in": "@EconPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolAllowed",
+    "type": "Or",
+    "set": {
+     "a": "@EconFull",
+     "b": "@EconLocked"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolEnable",
+    "type": "And",
+    "set": {
+     "a": "@CoolAllowed",
+     "b": "@ControlOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolPID",
+    "type": "PID",
+    "set": {
+     "Kp": 8,
+     "Ki": 0.05,
+     "sp": "@SupplyTemp",
+     "pv": "@SupplySetpoint",
+     "enable": "@CoolEnable"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatPID",
+    "type": "PID",
+    "set": {
+     "Kp": 8,
+     "Ki": 0.05,
+     "sp": "@HeatSetpoint",
+     "pv": "@SupplyTemp",
+     "enable": "@ControlOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatCmd",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@FreezeTrip",
+     "whenTrue": 100,
+     "whenFalse": "@HeatPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SupplySpeedSet",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 1,
+     "relinqDef": 80
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnSpeedSet",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 2,
+     "relinqDef": 70
+    }
+   },
+   {
+    "op": "add",
+    "name": "SupplySpeedCmd",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@FanCmd",
+     "whenTrue": "@SupplySpeedSet",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnSpeedCmd",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@FanProven",
+     "whenTrue": "@ReturnSpeedSet",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "ChilledWaterValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@CoolPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HotWaterValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 2,
+     "aoInst": 1,
+     "in16": "@HeatCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "OutdoorDamper",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 3,
+     "aoInst": 2,
+     "in16": "@DamperCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnDamper",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 4,
+     "aoInst": 3,
+     "in16": "@ReturnDamperCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SupplyFanSpeed",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 5,
+     "aoInst": 4,
+     "in16": "@SupplySpeedCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnFanSpeed",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 6,
+     "aoInst": 5,
+     "in16": "@ReturnSpeedCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SupplyFanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@FanCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnFanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1,
+     "in16": "@FanProven"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SmokeTrip",
+    "type": "Not",
+    "set": {
+     "a": "@SmokeOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "TripAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@SmokeTrip",
+     "b": "@FreezeTrip"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@FanFail",
+     "b": "@ReturnFanFail"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AirSensorBad",
+    "type": "Or",
+    "set": {
+     "a": "@SupplyTemp.fault",
+     "b": "@MixedTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SensorAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@EconSensorBad",
+     "b": "@AirSensorBad"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm1",
+    "type": "Or",
+    "set": {
+     "a": "@TripAlarm",
+     "b": "@FanAlarm"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm2",
+    "type": "Or",
+    "set": {
+     "a": "@SensorAlarm",
+     "b": "@SensorAlarm"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@Alarm1",
+     "b": "@Alarm2"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmOutput",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 3,
+     "boInst": 2,
+     "in16": "@AnyAlarm"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-exhaust-fan",
+  "request": "Electrical room exhaust fan. Room temperature 10k type 2 on UI1, fan on DO1, fan status contact on UI2. Start above 30 C, stop below 27 C. If the fan is commanded but has no status for 20 seconds, turn on an alarm lamp on DO2 (keep trying to run the fan). Also alarm above 40 C.",
+  "tests": [
+   {
+    "name": "hyst",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 28.5,
+       "UI2": true
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI1": 31
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI1": 28.5
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI1": 26
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 90,
+      "is": {
+       "DO1": false
+      }
+     },
+     {
+      "t": 190,
+      "is": {
+       "DO1": true
+      }
+     },
+     {
+      "t": 290,
+      "is": {
+       "DO1": true
+      }
+     },
+     {
+      "t": 390,
+      "is": {
+       "DO1": false,
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "no status",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 33,
+       "UI2": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 2,
+      "to": 15,
+      "is": {
+       "DO2": false
+      }
+     },
+     {
+      "t": 30,
+      "is": {
+       "DO1": true,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "very hot",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 42,
+       "UI2": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 60,
+      "is": {
+       "DO1": true,
+       "DO2": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "RoomTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStatus",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 2,
+     "biInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanCall",
+    "type": "Hysteresis",
+    "set": {
+     "highLimit": 30,
+     "lowLimit": 27,
+     "in": "@RoomTemp"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanRun",
+    "type": "Or",
+    "set": {
+     "a": "@FanCall",
+     "b": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "NoStatus",
+    "type": "Not",
+    "set": {
+     "a": "@FanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "NotProven",
+    "type": "And",
+    "set": {
+     "a": "@FanRun",
+     "b": "@NoStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FailTimer",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 20000,
+     "in": "@NotProven"
+    }
+   },
+   {
+    "op": "add",
+    "name": "TooHot",
+    "type": "Hysteresis",
+    "set": {
+     "highLimit": 40,
+     "lowLimit": 38,
+     "in": "@RoomTemp"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm1",
+    "type": "Or",
+    "set": {
+     "a": "@FailTimer",
+     "b": "@TooHot"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@Alarm1",
+     "b": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Fan",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@FanRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmLamp",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-hw-reset",
+  "request": "Heating water loop. Outdoor temperature UI1 and supply water temperature UI2, both PT1000. Mixing valve on AO1, pump on DO1. Supply water setpoint 70 C at -10 C outdoors, falling to 35 C at 18 C outdoors. The pump runs when it is below 18 C outdoors and stops above 20 C. The valve is closed when the pump is off.",
+  "tests": [
+   {
+    "name": "cold",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": -10,
+       "UI2": 60
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "DO1": true,
+       "AO1": ">10"
+      }
+     }
+    ]
+   },
+   {
+    "name": "cold, hot enough",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": -10,
+       "UI2": 80
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "DO1": true,
+       "AO1": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "mild reset",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 10,
+       "UI2": 60
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "DO1": true,
+       "AO1": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "band",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 15,
+       "UI2": 20
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI1": 19
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI1": 21
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 290,
+      "is": {
+       "DO1": true
+      }
+     },
+     {
+      "t": 590,
+      "is": {
+       "DO1": true
+      }
+     },
+     {
+      "t": 700,
+      "is": {
+       "DO1": false,
+       "AO1": 0
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "OutdoorTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0,
+     "sigType": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "WaterTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 2,
+     "aiInst": 1,
+     "sigType": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "Warm",
+    "type": "Hysteresis",
+    "set": {
+     "highLimit": 20,
+     "lowLimit": 18,
+     "in": "@OutdoorTemp"
+    }
+   },
+   {
+    "op": "add",
+    "name": "PumpRun",
+    "type": "Not",
+    "set": {
+     "a": "@Warm"
+    }
+   },
+   {
+    "op": "add",
+    "name": "WaterSP",
+    "type": "Reset",
+    "set": {
+     "inLow": -10,
+     "inHigh": 18,
+     "outLow": 70,
+     "outHigh": 35,
+     "in": "@OutdoorTemp"
+    }
+   },
+   {
+    "op": "add",
+    "name": "WaterOK",
+    "type": "Not",
+    "set": {
+     "a": "@WaterTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ValveEnable",
+    "type": "And",
+    "set": {
+     "a": "@PumpRun",
+     "b": "@WaterOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ValvePID",
+    "type": "PID",
+    "set": {
+     "Kp": 3,
+     "Ki": 0.02,
+     "sp": "@WaterSP",
+     "pv": "@WaterTemp",
+     "enable": "@ValveEnable"
+    }
+   },
+   {
+    "op": "add",
+    "name": "MixingValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@ValvePID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@PumpRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@OutdoorTemp.fault",
+     "b": "@WaterTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-co2-vent",
+  "request": "Demand ventilation for a meeting room. CO2 sensor 0-10 V = 0-2000 ppm on UI1, occupancy contact UI2, outdoor air damper AO1, supply fan DO1. While occupied the fan runs and the damper goes from 20 % at 600 ppm to 100 % at 1200 ppm. Unoccupied: off and closed. If the CO2 sensor fails, hold the damper at 50 % while occupied and raise BV0.",
+  "tests": [
+   {
+    "name": "ramp",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 500,
+       "UI2": true
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI1": 900
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI1": 1500
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 90,
+      "is": {
+       "DO1": true,
+       "AO1": 20
+      }
+     },
+     {
+      "t": 190,
+      "is": {
+       "AO1": "58..62"
+      }
+     },
+     {
+      "t": 290,
+      "is": {
+       "AO1": 100
+      }
+     }
+    ]
+   },
+   {
+    "name": "off",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 1500,
+       "UI2": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO1": false,
+       "AO1": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "fault",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 500,
+       "UI2": true
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI1": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 90,
+      "is": {
+       "BV0": false
+      }
+     },
+     {
+      "t": 300,
+      "is": {
+       "AO1": 50,
+       "BV0": true,
+       "DO1": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "CO2",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0,
+     "sigType": 3,
+     "scaleLow": 0,
+     "scaleHigh": 2000,
+     "units": 96
+    }
+   },
+   {
+    "op": "add",
+    "name": "Occupied",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 2,
+     "biInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "DamperReset",
+    "type": "Reset",
+    "set": {
+     "inLow": 600,
+     "inHigh": 1200,
+     "outLow": 20,
+     "outHigh": 100,
+     "in": "@CO2"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SafePosition",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@CO2.fault",
+     "whenTrue": 50,
+     "whenFalse": "@DamperReset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "DamperCmd",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": "@SafePosition",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "OutdoorDamper",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@DamperCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Fan",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@Occupied"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@CO2.fault"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-lead-lag",
+  "request": "Two chilled water pumps, lead on DO1 and standby on DO2. Run request contact UI1, pump 1 status UI2, pump 2 status UI3. Pump 1 runs on request. If pump 1 has no status for 10 seconds, latch it as failed, stop it and run pump 2 instead. Alarm on BV0 when pump 1 has failed. Writing BV1 true resets the failure.",
+  "tests": [
+   {
+    "name": "lead",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": true,
+       "UI2": true,
+       "UI3": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 60,
+      "is": {
+       "DO1": true,
+       "DO2": false,
+       "BV0": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "fail over",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": true,
+       "UI2": false,
+       "UI3": true
+      }
+     },
+     {
+      "t": 60,
+      "set": {
+       "UI2": true
+      }
+     },
+     {
+      "t": 120,
+      "set": {
+       "BV1": true
+      }
+     },
+     {
+      "t": 125,
+      "set": {
+       "BV1": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 5,
+      "is": {
+       "DO1": true,
+       "DO2": false
+      }
+     },
+     {
+      "from": 20,
+      "to": 115,
+      "is": {
+       "DO1": false,
+       "DO2": true,
+       "BV0": true
+      }
+     },
+     {
+      "t": 140,
+      "is": {
+       "DO1": true,
+       "DO2": false,
+       "BV0": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "no request",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": false,
+       "UI2": false,
+       "UI3": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 60,
+      "is": {
+       "DO1": false,
+       "DO2": false,
+       "BV0": false
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "RunRequest",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 1,
+     "biInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump1Status",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 2,
+     "biInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump2Status",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 3,
+     "biInst": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmReset",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "NoFlow1",
+    "type": "Not",
+    "set": {
+     "a": "@Pump1Status"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump1Bad",
+    "type": "And",
+    "set": {
+     "a": "@Pump1Run",
+     "b": "@NoFlow1"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FailTimer",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 10000,
+     "in": "@Pump1Bad"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump1Fail",
+    "type": "SRLatch",
+    "set": {
+     "set": "@FailTimer",
+     "reset": "@AlarmReset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump1OK",
+    "type": "Not",
+    "set": {
+     "a": "@Pump1Fail"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump1Run",
+    "type": "And",
+    "set": {
+     "a": "@RunRequest",
+     "b": "@Pump1OK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump2Run",
+    "type": "And",
+    "set": {
+     "a": "@RunRequest",
+     "b": "@Pump1Fail"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump1",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@Pump1Run"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump2",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1,
+     "in16": "@Pump2Run"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@Pump1Fail"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-duct-pressure",
+  "request": "Variable speed supply fan. Duct static pressure 4-20 mA = 0-500 Pa on UI1, run contact UI2, high pressure cutout UI3 (normally closed, opens on high pressure). Fan start DO1, fan speed AO1. Hold 250 Pa, adjustable at AV0, never below 20 % speed while running. The cutout stops the fan and latches until BV1 is written true. If the pressure sensor fails, run at 50 %.",
+  "tests": [
+   {
+    "name": "low",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 100,
+       "UI2": true,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 900,
+      "is": {
+       "DO1": true,
+       "AO1": ">30"
+      }
+     }
+    ]
+   },
+   {
+    "name": "high",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 400,
+       "UI2": true,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 900,
+      "is": {
+       "DO1": true,
+       "AO1": 20
+      }
+     }
+    ]
+   },
+   {
+    "name": "bms",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 200,
+       "UI2": true,
+       "UI3": true,
+       "AV0": 150
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 900,
+      "is": {
+       "AO1": 20
+      }
+     }
+    ]
+   },
+   {
+    "name": "off",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 100,
+       "UI2": false,
+       "UI3": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 60,
+      "is": {
+       "DO1": false,
+       "AO1": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "cutout",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 100,
+       "UI2": true,
+       "UI3": true
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI3": false
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI3": true
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "BV1": true
+      }
+     },
+     {
+      "t": 305,
+      "set": {
+       "BV1": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 105,
+      "to": 295,
+      "is": {
+       "DO1": false,
+       "AO1": 0
+      }
+     },
+     {
+      "t": 330,
+      "is": {
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "fault",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 100,
+       "UI2": true,
+       "UI3": true
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI1": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO1": true,
+       "AO1": 50
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "DuctPressure",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 500,
+     "units": 53
+    }
+   },
+   {
+    "op": "add",
+    "name": "RunContact",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 2,
+     "biInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "PressureOK",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 3,
+     "biInst": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "PressureSP",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "relinqDef": 250
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmReset",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "CutoutOpen",
+    "type": "Not",
+    "set": {
+     "a": "@PressureOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CutoutTrip",
+    "type": "SRLatch",
+    "set": {
+     "set": "@CutoutOpen",
+     "reset": "@AlarmReset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "NoTrip",
+    "type": "Not",
+    "set": {
+     "a": "@CutoutTrip"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanRun",
+    "type": "And",
+    "set": {
+     "a": "@RunContact",
+     "b": "@NoTrip"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedPID",
+    "type": "PID",
+    "set": {
+     "Kp": 0.1,
+     "Ki": 0.005,
+     "sp": "@PressureSP",
+     "pv": "@DuctPressure",
+     "enable": "@FanRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedMin",
+    "type": "Maximum",
+    "set": {
+     "a": "@SpeedPID",
+     "b": 20
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedSafe",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@DuctPressure.fault",
+     "whenTrue": 50,
+     "whenFalse": "@SpeedMin"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedCmd",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@FanRun",
+     "whenTrue": "@SpeedSafe",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@FanRun"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanSpeed",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@SpeedCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@CutoutTrip",
+     "b": "@DuctPressure.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-vav",
+  "request": "Cooling-only VAV box. Room temp 10k type 2 on UI1, occupancy contact UI2, damper on AO1. Setpoint 23 C at AV0. Occupied: damper from 15 % minimum at setpoint, opening toward 100 % as the room gets hotter. Unoccupied: closed. If the room sensor fails while occupied, hold 50 %.",
+  "tests": [
+   {
+    "name": "ok",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 21,
+       "UI2": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO1": 15
+      }
+     }
+    ]
+   },
+   {
+    "name": "hot",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 28,
+       "UI2": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 1800,
+      "is": {
+       "AO1": ">60"
+      }
+     }
+    ]
+   },
+   {
+    "name": "empty",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 28,
+       "UI2": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO1": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "bms",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 23,
+       "UI2": true,
+       "AV0": 26
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO1": 15
+      }
+     }
+    ]
+   },
+   {
+    "name": "fault",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 21,
+       "UI2": true
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI1": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO1": 50
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "RoomTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "Occupied",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 2,
+     "biInst": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "Setpoint",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "relinqDef": 23
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolPID",
+    "type": "PID",
+    "set": {
+     "Kp": 20,
+     "Ki": 0.02,
+     "sp": "@RoomTemp",
+     "pv": "@Setpoint",
+     "enable": "@Occupied"
+    }
+   },
+   {
+    "op": "add",
+    "name": "MinFlow",
+    "type": "Maximum",
+    "set": {
+     "a": "@CoolPID",
+     "b": 15
+    }
+   },
+   {
+    "op": "add",
+    "name": "SafePosition",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@RoomTemp.fault",
+     "whenTrue": 50,
+     "whenFalse": "@MinFlow"
+    }
+   },
+   {
+    "op": "add",
+    "name": "DamperCmd",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": "@SafePosition",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "Damper",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@DamperCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@RoomTemp.fault"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-fcu-min-speed",
+  "base": "fcu",
+  "keep": [
+   "Heating when cold",
+   "Unoccupied: off in the setback band, runs outside it",
+   "Condensate closes the cooling valve",
+   "Sensor fault closes both valves",
+   "BMS changes the setpoint"
+  ],
+  "request": "Raise the minimum fan speed from 30 % to 40 %.",
+  "tests": [
+   {
+    "name": "min",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 23,
+       "UI2": true,
+       "UI3": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO3": 40
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "update",
+    "name": "SpeedReset",
+    "set": {
+     "outLow": 40
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-fcu-window",
+  "base": "fcu",
+  "keep": [],
+  "request": "Add a window contact on UI4 (closed = window closed). When the window is open, close both valves and stop the fan. Start again when it is closed.",
+  "tests": [
+   {
+    "name": "window",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 27,
+       "UI2": true,
+       "UI3": false,
+       "UI4": true
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI4": false
+      }
+     },
+     {
+      "t": 400,
+      "set": {
+       "UI4": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 190,
+      "is": {
+       "AO1": ">20",
+       "DO1": true
+      }
+     },
+     {
+      "from": 205,
+      "to": 395,
+      "is": {
+       "AO1": 0,
+       "AO2": 0,
+       "DO1": false,
+       "AO3": 0
+      }
+     },
+     {
+      "t": 600,
+      "is": {
+       "AO1": ">20",
+       "DO1": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "WindowClosed",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 4,
+     "biInst": 3
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanAllowed",
+    "type": "And",
+    "set": {
+     "a": "@FanHold",
+     "b": "@WindowClosed"
+    }
+   },
+   {
+    "op": "update",
+    "name": "ValveEnable",
+    "set": {
+     "a": "@FanAllowed"
+    }
+   },
+   {
+    "op": "update",
+    "name": "SpeedSelect",
+    "set": {
+     "sel": "@FanAllowed"
+    }
+   },
+   {
+    "op": "update",
+    "name": "FanStart",
+    "set": {
+     "in16": "@FanAllowed"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-fcu-setpoint",
+  "base": "fcu",
+  "keep": [
+   "Condensate closes the cooling valve",
+   "Sensor fault closes both valves"
+  ],
+  "request": "Change the default room setpoint to 21 C, and when unoccupied let it rise 6 degrees before cooling.",
+  "tests": [
+   {
+    "name": "sp",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 22.5,
+       "UI2": true,
+       "UI3": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO1": ">10"
+      }
+     }
+    ]
+   },
+   {
+    "name": "setback",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 26,
+       "UI2": false,
+       "UI3": false
+      }
+     },
+     {
+      "t": 400,
+      "set": {
+       "UI1": 28
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 390,
+      "is": {
+       "DO1": false
+      }
+     },
+     {
+      "t": 700,
+      "is": {
+       "DO1": true,
+       "AO1": ">5"
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "update",
+    "name": "RoomSetpoint",
+    "set": {
+     "relinqDef": 21
+    }
+   },
+   {
+    "op": "update",
+    "name": "CoolOffset",
+    "set": {
+     "whenFalse": 6
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-rtu-min-off",
+  "base": "rtu",
+  "keep": [
+   "Free cooling first, one compressor as stage two",
+   "Heating stages",
+   "Fan failure stops and latches until reset",
+   "Unoccupied stays off from power-up",
+   "Smoke stops everything",
+   "Room sensor fault stops cooling, fan keeps running"
+  ],
+  "request": "Change the compressor minimum off time to 4 minutes for both compressors.",
+  "tests": [
+   {
+    "name": "4 min",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 27,
+       "UI2": 30,
+       "UI3": true,
+       "UI4": true,
+       "UI5": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 2,
+      "to": 235,
+      "is": {
+       "DO2": false,
+       "DO3": false
+      }
+     },
+     {
+      "t": 250,
+      "is": {
+       "DO2": true,
+       "DO3": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "update",
+    "name": "Comp1OffTime",
+    "set": {
+     "delayMs": 240000
+    }
+   },
+   {
+    "op": "update",
+    "name": "Comp2OffTime",
+    "set": {
+     "delayMs": 240000
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-rtu-filter",
+  "base": "rtu",
+  "keep": "all",
+  "request": "Add a dirty filter switch on UI6 (closed = dirty). It should only raise the common alarm, nothing else.",
+  "tests": [
+   {
+    "name": "dirty",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 27,
+       "UI2": 30,
+       "UI3": true,
+       "UI4": true,
+       "UI5": true,
+       "UI6": false
+      }
+     },
+     {
+      "t": 400,
+      "set": {
+       "UI6": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 390,
+      "is": {
+       "BV0": false,
+       "DO2": true
+      }
+     },
+     {
+      "t": 500,
+      "is": {
+       "BV0": true,
+       "DO1": true,
+       "DO2": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "FilterDirty",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 6,
+     "biInst": 5
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmWithFilter",
+    "type": "Or",
+    "set": {
+     "a": "@AnyAlarm",
+     "b": "@FilterDirty"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Alarm",
+    "set": {
+     "in16": "@AlarmWithFilter"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-rtu-heat-lockout",
+  "base": "rtu",
+  "keep": "all",
+  "request": "Lock out both heating stages when it is above 18 C outdoors. Allow heating again below 16 C.",
+  "tests": [
+   {
+    "name": "lock",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 19,
+       "UI2": 19,
+       "UI3": true,
+       "UI4": true,
+       "UI5": true
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI2": 17
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI2": 15
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 190,
+      "is": {
+       "DO4": false,
+       "DO5": false
+      }
+     },
+     {
+      "t": 290,
+      "is": {
+       "DO4": false
+      }
+     },
+     {
+      "t": 390,
+      "is": {
+       "DO4": true,
+       "DO5": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "HeatAllowed",
+    "type": "Not",
+    "set": {
+     "a": "@OutdoorWarm"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatStageOK",
+    "type": "And",
+    "set": {
+     "a": "@StageOK",
+     "b": "@HeatAllowed"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Heat1Run",
+    "set": {
+     "b": "@HeatStageOK"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Heat2Run",
+    "set": {
+     "b": "@HeatStageOK"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-co2",
+  "base": "ahu",
+  "keep": "all",
+  "request": "Add a CO2 sensor on UI11, 4-20 mA = 0-2000 ppm. Raise the minimum outdoor damper position from 20 % at 800 ppm to 60 % at 1200 ppm. If the CO2 sensor fails, use 20 % and raise the common alarm.",
+  "tests": [
+   {
+    "name": "co2",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "UI10": true,
+       "UI11": 600
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI11": 1000
+      }
+     },
+     {
+      "t": 400,
+      "set": {
+       "UI11": 1500
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI11": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 190,
+      "is": {
+       "AO3": 20,
+       "DO3": false
+      }
+     },
+     {
+      "t": 390,
+      "is": {
+       "AO3": "38..42",
+       "AO4": "58..62"
+      }
+     },
+     {
+      "t": 590,
+      "is": {
+       "AO3": 60
+      }
+     },
+     {
+      "t": 700,
+      "is": {
+       "AO3": 20,
+       "DO3": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "CO2",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 11,
+     "aiInst": 10,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 2000,
+     "units": 96
+    }
+   },
+   {
+    "op": "add",
+    "name": "CO2Reset",
+    "type": "Reset",
+    "set": {
+     "inLow": 800,
+     "inHigh": 1200,
+     "outLow": 20,
+     "outHigh": 60,
+     "in": "@CO2"
+    }
+   },
+   {
+    "op": "add",
+    "name": "MinPosition",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@CO2.fault",
+     "whenTrue": 20,
+     "whenFalse": "@CO2Reset"
+    }
+   },
+   {
+    "op": "update",
+    "name": "DamperRun",
+    "set": {
+     "b": "@MinPosition"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmWithCO2",
+    "type": "Or",
+    "set": {
+     "a": "@AnyAlarm",
+     "b": "@CO2.fault"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Alarm",
+    "set": {
+     "in16": "@AlarmWithCO2"
+    }
+   },
+   {
+    "op": "update",
+    "name": "AlarmOutput",
+    "set": {
+     "in16": "@AlarmWithCO2"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-no-return-fan",
+  "base": "ahu",
+  "keep": [],
+  "request": "This unit has no return fan. Remove the return fan start, speed, status and its alarm. Leave the rest.",
+  "tests": [
+   {
+    "name": "runs",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 21,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": 100,
+       "UI6": true,
+       "UI8": true,
+       "UI9": true,
+       "UI10": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "DO1": true,
+       "AO1": ">10",
+       "AO3": 20,
+       "DO3": false,
+       "AO5": 80
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "remove",
+    "name": "ReturnFanStatus"
+   },
+   {
+    "op": "remove",
+    "name": "NoReturnFlow"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnNotProven"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnFanFail"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnSpeedSet"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnSpeedCmd"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnFanSpeed"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnFanStart"
+   },
+   {
+    "op": "remove",
+    "name": "FanAlarm"
+   },
+   {
+    "op": "update",
+    "name": "Alarm1",
+    "set": {
+     "b": "@FanFail"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-hw-pump",
+  "base": "ahu",
+  "keep": "all",
+  "request": "Add a hot water pump on DO4. Start it when the hot water valve is above 5 %, and stop it 5 minutes after the valve goes below 2 %.",
+  "tests": [
+   {
+    "name": "pump",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 10,
+       "UI2": 23,
+       "UI3": 15,
+       "UI4": 0,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "UI10": true
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI1": 20
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 290,
+      "is": {
+       "DO4": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "off delay",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "UI10": true
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI8": false
+      }
+     },
+     {
+      "t": 200,
+      "set": {
+       "UI8": true
+      }
+     },
+     {
+      "t": 210,
+      "set": {
+       "BV1": true
+      }
+     },
+     {
+      "t": 215,
+      "set": {
+       "BV1": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 90,
+      "is": {
+       "DO4": false
+      }
+     },
+     {
+      "from": 105,
+      "to": 500,
+      "is": {
+       "DO4": true
+      }
+     },
+     {
+      "t": 560,
+      "is": {
+       "DO4": false
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "HotValveOpen",
+    "type": "Hysteresis",
+    "set": {
+     "highLimit": 5,
+     "lowLimit": 2,
+     "in": "@HeatCmd"
+    }
+   },
+   {
+    "op": "add",
+    "name": "PumpNoCall",
+    "type": "Not",
+    "set": {
+     "a": "@HotValveOpen"
+    }
+   },
+   {
+    "op": "add",
+    "name": "PumpIdleTime",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 300000,
+     "in": "@PumpNoCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "PumpHold",
+    "type": "SRLatch",
+    "set": {
+     "set": "@HotValveOpen",
+     "reset": "@PumpIdleTime"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HotWaterPump",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 4,
+     "boInst": 3,
+     "in16": "@PumpHold"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-fan-delay",
+  "base": "ahu",
+  "keep": [
+   "Mechanical cooling in hot weather",
+   "Free cooling before the chilled water valve",
+   "Heating in cold weather",
+   "Freezestat stops the fans, opens heating and latches",
+   "Smoke stops both fans",
+   "Supply sensor fault closes the valves",
+   "Unoccupied is off",
+   "Dirty filter only raises the alarm"
+  ],
+  "request": "The supply fan is slow to start. Wait 60 seconds instead of 30 before a supply fan failure.",
+  "tests": [
+   {
+    "name": "60 s",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 30,
+       "UI5": 100,
+       "UI6": false,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "UI10": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 2,
+      "to": 55,
+      "is": {
+       "DO1": true,
+       "DO3": false
+      }
+     },
+     {
+      "t": 70,
+      "is": {
+       "DO1": false,
+       "DO3": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "update",
+    "name": "FanFailTimer",
+    "set": {
+     "delayMs": 60000
+    }
+   }
+  ]
+ }
+]

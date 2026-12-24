@@ -5,6 +5,9 @@
 #include "app_cores.h"   // CORE_ENGINE / CORE_NET task affinity (no-op on single-core)
 #include "net_remote.h"  // cross-device data sharing (RemoteInput/RemoteOutput targets)
 #include "expr.h"        // Formula object: compile/validate the user expression
+#ifdef ESP_ENGINE_BOARD_IO
+#include "board_io.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +48,45 @@ static void init_obj_slots(obj_inst_t *o) {
         else                             o->slots[i].v.f = t->slots[i].def;
     }
 }
+
+// Highest BACnet instance per point group (0 AV, 1 BV, 2 AI, 3 BI, 4 BO, 5 AO). The
+// 16 UI / 8 AO / 8 DO board needs one AI or BI per input and one AO per output; the
+// BACnet object store must grow to match before a firmware target defines the flag.
+#ifdef ESP_ENGINE_BOARD_IO
+static int bac_max_inst(int grp) { return (grp == 2 || grp == 3) ? 15 : 7; }
+#define BAC_AO_RANGE_ERR "BACnet instance out of range"
+#define BAC_RANGE_ERR    "BACnet instance out of range"
+#else
+static int bac_max_inst(int grp) { return (grp == 5) ? 1 : 7; }   // AO limited to the 2 DAC channels
+#define BAC_AO_RANGE_ERR "AO instance must be 0-1"
+#define BAC_RANGE_ERR    "BACnet instance must be 0-7"
+#endif
+
+#ifdef ESP_ENGINE_BOARD_IO
+// Board-point channel rules: ch = -1 is unassigned, otherwise 1..N, and no two objects
+// may share a terminal. *n = the family's channel count. Family: 0 UI, 1 AO, 2 DO, -1 none.
+static int board_family(const obj_type_t *t, int *n) {
+    if (!strcmp(t->name, "UniversalInput") || !strcmp(t->name, "UniversalContact")) { *n = BOARD_UI_COUNT; return 0; }
+    if (!strcmp(t->name, "BoardAnalogOutput")) { *n = BOARD_AO_COUNT; return 1; }
+    if (!strcmp(t->name, "BoardBinaryOutput")) { *n = BOARD_DO_COUNT; return 2; }
+    return -1;
+}
+// Check object o against the first `count` objects of p (o itself is skipped). `ch` is
+// slot 0 of every board type. NULL = ok, else a static reason.
+static const char *board_ch_check(const program_t *p, uint16_t count, const obj_inst_t *o) {
+    int n = 0, m = 0, fam = board_family(obj_type(o->type), &n);
+    if (fam < 0) return NULL;
+    int ch = (int)o->slots[0].v.f;
+    if (ch == -1) return NULL;
+    if (ch < 1 || ch > n) return "board channel out of range";
+    for (uint16_t j = 0; j < count; j++) {
+        const obj_inst_t *q = &p->objs[j];
+        if (q != o && board_family(obj_type(q->type), &m) == fam && (int)q->slots[0].v.f == ch)
+            return "two objects share a board channel";
+    }
+    return NULL;
+}
+#endif
 
 // Build the per-scan link index (program_t.exec_link / exec_link_ofs). Resolves each
 // link's src/dst to object-array indices and groups link indices by the dst's exec
@@ -642,6 +684,10 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
             if (strcmp(np->objs[j].name, o->name) == 0) { emsg = "duplicate object name"; edet_name = o->name; edet_id = o->id; goto fail; }
             if (np->objs[j].id == o->id)                { emsg = "duplicate object id";   edet_name = o->name; edet_id = o->id; goto fail; }
         }
+#ifdef ESP_ENGINE_BOARD_IO
+        { const char *be = board_ch_check(np, i, o);
+          if (be) { emsg = be; edet_name = o->name; edet_id = o->id; edet_slot = "ch"; edet_val = (int)o->slots[0].v.f; edet_hasval = 1; goto fail; } }
+#endif
         int ps = slot_index(t, "pin");
         if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {        // pin = -1 => object disabled, no pin check
             int pin = (int)o->slots[ps].v.f;
@@ -696,13 +742,18 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
             else if (!strcmp(t->name, "BinaryInput"))  { grp = 3; sl = "biInst"; }
             else if (!strcmp(t->name, "BinaryOutput")) { grp = 4; sl = "boInst"; }
             else if (!strcmp(t->name, "AnalogOutput")) { grp = 5; sl = "aoInst"; }
+#ifdef ESP_ENGINE_BOARD_IO
+            else if (!strcmp(t->name, "UniversalInput"))    { grp = 2; sl = "aiInst"; }
+            else if (!strcmp(t->name, "UniversalContact"))  { grp = 3; sl = "biInst"; }
+            else if (!strcmp(t->name, "BoardBinaryOutput")) { grp = 4; sl = "boInst"; }
+            else if (!strcmp(t->name, "BoardAnalogOutput")) { grp = 5; sl = "aoInst"; }
+#endif
             if (grp < 0) continue;
             int si = slot_index(t, sl);
             if (si < 0) continue;
             int inst = (int)np->objs[i].slots[si].v.f;
             if (inst < 0) continue;                       // -1 = not mapped to BACnet
-            int maxinst = (grp == 5) ? 1 : 7;             // AO limited to the 2 DAC channels
-            if (inst > maxinst) { emsg = (grp == 5) ? "AO instance must be 0-1" : "BACnet instance must be 0-7"; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
+            if (inst > bac_max_inst(grp)) { emsg = (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
             for (int k = 0; k < nu; k++)
                 if (used[k].grp == grp && used[k].inst == inst) { emsg = "two objects share a BACnet instance"; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
             used[nu].grp = grp; used[nu].inst = inst; nu++;
@@ -963,6 +1014,12 @@ static int bacnet_group(const obj_type_t *t, const char **slot) {
     if (!strcmp(t->name, "BinaryInput"))  { *slot = "biInst"; return 3; }
     if (!strcmp(t->name, "BinaryOutput")) { *slot = "boInst"; return 4; }
     if (!strcmp(t->name, "AnalogOutput")) { *slot = "aoInst"; return 5; }
+#ifdef ESP_ENGINE_BOARD_IO
+    if (!strcmp(t->name, "UniversalInput"))    { *slot = "aiInst"; return 2; }
+    if (!strcmp(t->name, "UniversalContact"))  { *slot = "biInst"; return 3; }
+    if (!strcmp(t->name, "BoardBinaryOutput")) { *slot = "boInst"; return 4; }
+    if (!strcmp(t->name, "BoardAnalogOutput")) { *slot = "aoInst"; return 5; }
+#endif
     return -1;
 }
 
@@ -983,6 +1040,10 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
         if (strcmp(p->objs[j].name, o->name) == 0) { snprintf(err, errlen, "duplicate object name '%s'", o->name); return err; }
         if (p->objs[j].id == o->id)                { snprintf(err, errlen, "duplicate object id %u", (unsigned)o->id); return err; }
     }
+#ifdef ESP_ENGINE_BOARD_IO
+    { const char *be = board_ch_check(p, p->obj_count, o);
+      if (be) { snprintf(err, errlen, "%s: '%s' ch %d", be, o->name, (int)o->slots[0].v.f); return err; } }
+#endif
     int ps = slot_index(t, "pin");
     if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {   // pin = -1 => object disabled, no pin check
         int pin = (int)o->slots[ps].v.f;
@@ -1013,8 +1074,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
         if (si >= 0) {
             int inst = (int)o->slots[si].v.f;
             if (inst >= 0) {
-                int maxinst = (grp == 5) ? 1 : 7;
-                if (inst > maxinst) { snprintf(err, errlen, "%s", (grp == 5) ? "AO instance must be 0-1" : "BACnet instance must be 0-7"); return err; }
+                if (inst > bac_max_inst(grp)) { snprintf(err, errlen, "%s", (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR); return err; }
                 for (uint16_t j = 0; j < p->obj_count; j++) {
                     const obj_type_t *tj = obj_type(p->objs[j].type);
                     const char *jsl = NULL; int gj = bacnet_group(tj, &jsl);

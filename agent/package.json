@@ -1,0 +1,14 @@
+{
+  "name": "esp-engine-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Describe an HVAC application; get a checked, simulated ESP_Engine program",
+  "type": "module",
+  "bin": { "esp-agent": "src/cli.js" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node scripts/build-sim.js",
+    "test": "npm run build && node --test",
+    "eval": "node eval/run.js"
+  }
+}

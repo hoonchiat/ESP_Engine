@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+import { readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
+import { emptyDraft, fromProgram } from "./draft.js";
+import { checkDraft } from "./check.js";
+import { toSvg } from "./preview.js";
+import { systemText, requestText, fixText, example } from "./prompt.js";
+import { Session, evaluateReply } from "./agent.js";
+import { gemini, DEFAULT_MODEL } from "./providers/gemini.js";
+
+const HELP = `esp-agent: describe an HVAC application, get a checked and simulated ESP_Engine program
+
+With a Gemini key (set GEMINI_API_KEY):
+  esp-agent draft "4-pipe FCU, room sensor on UI1"          create
+  esp-agent draft "add a window contact" --sheet fcu.json   change an existing program
+
+With any chat website, no key:
+  esp-agent prompt "4-pipe FCU" [--sheet s.json]   writes prompt.txt; paste it into the chat
+  esp-agent load reply.txt [--sheet s.json]        checks the saved answer
+
+Without an AI:
+  esp-agent example fcu|rtu|ahu     write a ready-made application
+  esp-agent check sheet.json        check a program
+  esp-agent preview sheet.json      draw a program
+  esp-agent models                  list the Gemini models your key can use
+
+Options:
+  --sheet FILE    the current program (a wiresheet backup file works)
+  --out NAME      name for the result files (default: draft)
+  --model NAME    Gemini model (default: ${DEFAULT_MODEL})
+  --requests N    most AI requests per question (default: 3)
+
+Results are files on this computer. Nothing is sent to a controller.`;
+
+const { values: opt, positionals: [cmd, arg] } = parseArgs({
+  allowPositionals: true,
+  options: { sheet: { type: "string" }, out: { type: "string", default: "draft" }, model: { type: "string", default: DEFAULT_MODEL }, requests: { type: "string", default: "3" }, help: { type: "boolean" } },
+});
+
+const readSheet = f => {
+  const j = JSON.parse(readFileSync(f, "utf8"));
+  return fromProgram(j.program || j);
+};
+const need = what => { if (!arg) throw new Error(`Missing ${what}. See esp-agent --help`); return arg; };
+
+function report(r, out) {
+  if (r.reply?.summary) console.log("\n" + r.reply.summary);
+  if (r.reply?.assumptions?.length) console.log("\nAssumed:\n" + r.reply.assumptions.map(a => "  - " + a).join("\n"));
+  if (r.changes) for (const k of ["added", "changed", "removed"]) if (r.changes[k].length) console.log(`\n${k[0].toUpperCase() + k.slice(1)} (${r.changes[k].length}):\n` + r.changes[k].map(x => "  - " + x).join("\n"));
+  if (r.tests?.length) console.log("\nSimulation:\n" + r.tests.map(t => `  ${t.pass ? "PASS" : "FAIL"}  ${t.name}`).join("\n"));
+  if (r.check?.warnings.length) console.log("\nCheck these:\n" + r.check.warnings.map(w => "  - " + w).join("\n"));
+  if (r.problems.length) { console.log("\nNOT READY:\n" + r.problems.map(p => "  - " + p).join("\n")); process.exitCode = 1; return; }
+  if (!r.program) return;
+  writeFileSync(out + ".json", JSON.stringify(r.program, null, 1));
+  const names = list => new Set(list.map(x => x.split(/[ :]/)[0]));
+  writeFileSync(out + ".svg", toSvg(r.draft, { added: r.changes.removed.length || r.changes.changed.length || r.changes.added.length < r.draft.objects.length ? names(r.changes.added) : new Set(), changed: names(r.changes.changed) }));
+  console.log(`\nWrote ${out}.json and ${out}.svg`);
+}
+
+async function main() {
+  if (opt.help || !cmd) return console.log(HELP);
+  const base = opt.sheet ? readSheet(opt.sheet) : emptyDraft();
+  if (cmd === "draft") {
+    const s = new Session({ provider: gemini({ model: opt.model }), base, maxRequests: Math.max(1, +opt.requests || 3), log: m => console.log(m) });
+    let r = await s.ask(need("a description"));
+    while (r.questions?.length) {
+      console.log("\n" + r.questions.map(q => "? " + q).join("\n"));
+      if (!process.stdin.isTTY) { process.exitCode = 3; return; }
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      const answer = await rl.question("> ");
+      rl.close();
+      r = await s.ask(answer);
+    }
+    report(r, opt.out);
+    console.log(`${s.requests} AI request(s), ${s.usage.input} tokens in, ${s.usage.output} out`);
+  } else if (cmd === "prompt") {
+    const q = need("a description");
+    writeFileSync("prompt.txt", systemText(q + " " + base.objects.map(o => o.type + o.name).join(" ")) + "\n\n" + requestText(q, base) + "\n");
+    console.log("Wrote prompt.txt. Paste it into the chat, save the answer as reply.txt, then run: esp-agent load reply.txt" + (opt.sheet ? ` --sheet ${opt.sheet}` : ""));
+  } else if (cmd === "load") {
+    const r = evaluateReply(base, readFileSync(need("the answer file"), "utf8"));
+    if (r.questions?.length) return console.log("The AI asks:\n" + r.questions.map(q => "  ? " + q).join("\n") + "\nAnswer in the same chat, then load the new reply.");
+    report(r, opt.out);
+    if (r.problems.length) { writeFileSync("fix.txt", fixText(r.problems) + "\n"); console.log("\nWrote fix.txt. Paste it into the same chat and load the new answer."); }
+  } else if (cmd === "example") {
+    if (!["fcu", "rtu", "ahu"].includes(arg)) throw new Error("Choose fcu, rtu or ahu");
+    const ex = example(arg);
+    report(evaluateReply(emptyDraft(), JSON.stringify(ex)), opt.out);
+  } else if (cmd === "check") {
+    const c = checkDraft(readSheet(need("a program file")));
+    for (const [k, list] of [["Errors", c.errors], ["Warnings", c.warnings], ["Feedback loops (one scan of delay)", c.feedback]]) if (list.length) console.log(`${k}:\n` + list.map(x => "  - " + x).join("\n"));
+    if (!c.errors.length) console.log("The engine accepts this program."); else process.exitCode = 1;
+  } else if (cmd === "preview") {
+    writeFileSync(opt.out + ".svg", toSvg(readSheet(need("a program file"))));
+    console.log(`Wrote ${opt.out}.svg`);
+  } else if (cmd === "models") console.log((await gemini().models()).join("\n"));
+  else throw new Error(`Unknown command "${cmd}". See esp-agent --help`);
+}
+main().catch(e => { console.error("Error: " + e.message); process.exitCode = 1; });
