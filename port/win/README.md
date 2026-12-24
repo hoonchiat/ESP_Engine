@@ -2,7 +2,7 @@
 
 A native **Windows 11 (x64)** build of ESP_Engine. It runs the *exact same* control
 engine, browser wiresheet + operator dashboard, BACnet/IP server and peer
-data-sharing as the ESP32 firmware — compiled to a plain Windows console executable
+data-sharing as the ESP32 firmware, including **[AI_wiresheet](../../agent/README.md)** — compiled to a plain Windows console executable
 (`ESP_Engine.exe`). No ESP32, no ESP-IDF, and no administrator rights are needed.
 
 The device sources under `main/` and `components/` are **unchanged**. Everything
@@ -18,6 +18,8 @@ onto Win32 / Winsock. The one shared-source change across the whole port is the
 |----------------------|------------|
 | Control engine, Formula VM, link scan, NVS persistence | **Real** (`main/engine.c`, `objects.c`, `expr.c`), identical float results |
 | Web UI (wiresheet + dashboard) | **Real** assets over a hand-written Winsock HTTP/1.1 + WebSocket server |
+| AI_wiresheet panel and simulator | **Real**, the same files the ESP32-S3 serves |
+| Board points (16 UI, 8 AO, 8 DO) | **Typed-in readings**, as on the ESP32-S3 until the board exists; outputs drive nothing |
 | BACnet/IP server (RP/WP/RPM/COV, commandable points) | **Real** (`main/bacnet_bridge.c` + `components/bacnet`) over Winsock UDP 47808 |
 | Peer data-sharing (RemoteInput/Output, dashboard peer binds) | **Real** native Winsock HTTP + RFC 6455 WebSocket clients |
 | GPIO / ADC / WS2812 LED | **Simulated** in software (`src/hwsim.c`) |
@@ -49,6 +51,20 @@ ninja -C build-win web_engine
 ```
 
 The executable is `build-win\web_engine.exe` (rename to `ESP_Engine.exe` to ship).
+Add `-DAI_WIRESHEET=OFF` to the first `cmake` line to leave the AI panel out.
+
+GitHub also builds it for every pull request: open the run, then download
+**ESP_Engine-win64** under *Artifacts*. That copy is not signed.
+
+To check a build, with [Node.js](https://nodejs.org) installed:
+
+```powershell
+node port/win/tools/smoke.mjs build-win/web_engine.exe
+```
+
+It uses its own empty data folder, so your saved program is not touched.
+
+After changing a file of the web page, run `python port/win/tools/gen_assets.py`.
 
 ### Build targets
 
@@ -99,6 +115,15 @@ quit, exit      stop the soft-controller
 
 If stdin is closed or redirected (launched with no console), the server keeps running
 until Ctrl+C.
+
+---
+
+## Try AI_wiresheet
+
+1. Start the program and open `http://127.0.0.1:8080/`.
+2. Press **AI**, open **Settings**, choose the AI service and enter your key.
+3. Ask for an application, such as "fan coil unit", choose the options and press **Build it**.
+4. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
 
 ---
 

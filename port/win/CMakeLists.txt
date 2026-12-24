@@ -1,4 +1,4 @@
-# ESP_Engine - native Windows build (v1.8.1 soft-controller).
+# ESP_Engine - native Windows build (soft-controller).
 #
 # Toolchain: MinGW-w64 GCC (installed under the user profile via scoop, no admin).
 #     cmake -S port/win -B build-win -G Ninja -DCMAKE_C_COMPILER=gcc
@@ -107,7 +107,13 @@ endif()
 # --- Phase 3: full web soft-controller -------------------------------------
 # Engine + browser wiresheet/dashboard over the hand-written HTTP/WS server.
 # BACnet/IP and peer-net still resolve to the stubs (Phase 4); Wi-Fi is a stub.
+# AI_wiresheet is on by default here too; -DAI_WIRESHEET=OFF leaves it out.
+include("${ENGINE_ROOT}/ai_wiresheet.cmake")
+if(AI_WIRESHEET)
+    set(AI_SRCS src/assets_ai_win.c "${MAIN_DIR}/board_io_bench.c")
+endif()
 add_executable(web_engine
+    ${AI_SRCS}
     src/main_win.c
     src/os_win.c
     src/time_win.c
@@ -136,6 +142,9 @@ add_executable(web_engine
     "${BACNET_DIR}/bacnet_objects.c"
     "${CJSON_DIR}/cJSON.c"
 )
+if(AI_WIRESHEET)
+    target_compile_definitions(web_engine PRIVATE ESP_ENGINE_BOARD_IO)
+endif()
 target_include_directories(web_engine PRIVATE "${SHIM_DIR}" "${MAIN_DIR}" "${CJSON_DIR}" "${BACNET_DIR}/include")
 target_compile_options(web_engine PRIVATE
     "SHELL:-include sdkconfig.h" "SHELL:-include port_compat.h")
