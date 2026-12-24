@@ -13,6 +13,10 @@
 #include "lwip/sockets.h"      // close() for the WS socket-close hook
 #include "cJSON.h"
 
+#ifdef ESP_ENGINE_BOARD_IO
+#include <math.h>
+#include "board_io.h"
+#endif
 #include "engine.h"
 #include "objects.h"
 #include "bacnet_bridge.h"
@@ -151,6 +155,11 @@ static char *build_meta_json(void) {
     cJSON *dj = cJSON_AddArrayToObject(root, "dioPins");
     for (int i = 0; i < nd; i++) cJSON_AddItemToArray(dj, cJSON_CreateNumber(dp[i]));
 
+#ifdef ESP_ENGINE_BOARD_IO
+    cJSON_AddBoolToObject(root, "ai", true);      // this build serves the AI panel (/ai.js)
+    cJSON_AddBoolToObject(root, "bench", true);   // terminal readings are typed in (/api/board)
+#endif
+
     // program capacity, so the wiresheet can show counts vs the real limits
     cJSON_AddNumberToObject(root, "maxObjs", MAX_OBJS);
     cJSON_AddNumberToObject(root, "maxLinks", MAX_LINKS);
@@ -213,18 +222,29 @@ static esp_err_t program_post(httpd_req_t *req) {
     }
     buf[total] = '\0';
 
+    // ?keep=1[&rev=N]: change the running program in place (engine_update_json)
+    char q[48], v[16];
+    bool keep = false; long long rev = -1;
+    if (httpd_req_get_url_query_str(req, q, sizeof q) == ESP_OK) {
+        keep = httpd_query_key_value(q, "keep", v, sizeof v) == ESP_OK && v[0] == '1';
+        if (httpd_query_key_value(q, "rev", v, sizeof v) == ESP_OK) rev = strtoll(v, NULL, 10);
+    }
     char err[128] = {0};   // room for the reason + object/slot/value detail
-    esp_err_t e = engine_apply_json(buf, total, err, sizeof(err));
+    esp_err_t e = keep ? engine_update_json(buf, total, rev, err, sizeof(err))
+                       : engine_apply_json(buf, total, err, sizeof(err));
     free(buf);
 
-    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    if (e == ESP_OK) {
+        snprintf(q, sizeof q, "{\"ok\":true,\"rev\":%u}", (unsigned)engine_rev());
+        return httpd_resp_sendstr(req, q);
+    }
 
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "ok", false);
     cJSON_AddStringToObject(r, "error", err[0] ? err : "apply failed");
     char *s = cJSON_PrintUnformatted(r);
     cJSON_Delete(r);
-    httpd_resp_set_status(req, "400 Bad Request");
+    httpd_resp_set_status(req, e == ESP_ERR_INVALID_STATE ? "409 Conflict" : "400 Bad Request");
     esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
     free(s);
     return re;
@@ -752,6 +772,35 @@ static esp_err_t peerwrite_post(httpd_req_t *req) {
     return httpd_resp_sendstr(req, ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
+#ifdef ESP_ENGINE_BOARD_IO
+// POST /api/board {"ui":[ch,value|null]} or {"contact":[ch,bool]} -> what a terminal reads
+// until the board hardware exists (board_io_bench.c). null = sensor fault.
+static esp_err_t board_post(httpd_req_t *req) {
+    httpd_resp_set_type(req, "application/json");
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
+    char buf[129];
+    int total = req->content_len, got = 0;
+    bool ok = total > 0 && total < (int)sizeof buf;
+    while (ok && got < total) {
+        int r = httpd_req_recv(req, buf + got, total - got);
+        if (r <= 0) ok = false; else got += r;
+    }
+    cJSON *j = ok ? cJSON_ParseWithLength(buf, total) : NULL;
+    const cJSON *a = cJSON_GetObjectItem(j, "ui"), *c = cJSON_GetObjectItem(j, "contact");
+    const cJSON *ch = cJSON_GetArrayItem(a ? a : c, 0), *v = cJSON_GetArrayItem(a ? a : c, 1);
+    ok = cJSON_IsNumber(ch) &&
+         (a ? (cJSON_IsNumber(v) || cJSON_IsNull(v)) && board_bench_ui(ch->valueint, cJSON_IsNull(v) ? NAN : (float)v->valuedouble)
+            : cJSON_IsBool(v) && board_bench_contact(ch->valueint, cJSON_IsTrue(v)));
+    cJSON_Delete(j);
+    if (ok) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_set_status(req, "400 Bad Request");
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad terminal or value\"}");
+}
+#endif
+
 void web_api_register(httpd_handle_t server) {
     s_srv = server;
     static const httpd_uri_t meta  = { .uri = "/api/meta",    .method = HTTP_GET,  .handler = meta_get };
@@ -786,6 +835,10 @@ void web_api_register(httpd_handle_t server) {
     httpd_register_uri_handler(server, &pwr);
     httpd_register_uri_handler(server, &edit);
     httpd_register_uri_handler(server, &xpr);
+#ifdef ESP_ENGINE_BOARD_IO
+    static const httpd_uri_t board = { .uri = "/api/board",    .method = HTTP_POST, .handler = board_post };
+    httpd_register_uri_handler(server, &board);
+#endif
     // Pin the live-value broadcaster to the network core so its periodic JSON
     // build + async sends never land on the engine core (no-op on C6).
     xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, CORE_NET);

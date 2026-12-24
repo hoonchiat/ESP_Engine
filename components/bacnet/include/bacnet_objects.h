@@ -1,9 +1,9 @@
 /*
- * bacnet_objects — the device's object store (42 objects) and the
+ * bacnet_objects — the device's object store and the
  * bacnet_object_io_t vtable the APDU layer reads/writes through.
  *
- * Pure C, host-testable. Holds 8 each of AI, AV, BI, BO, BV + 2 AO (42
- * application objects; no multistate objects). The Device object is synthesised
+ * Pure C, host-testable. Holds AI, AO, AV, BI, BO and BV (counts below;
+ * no multistate objects). The Device object is synthesised
  * by bacnet_apdu from the device-info struct + this store's object list.
  * Present_Value is carried as a float across classes; the outputs (AO/BO) and
  * the Analog/Binary Value objects (AV/BV) are commandable (16-level priority
@@ -23,9 +23,18 @@
 extern "C" {
 #endif
 
-#define BACNET_OBJ_PER_TYPE  8       /* instances 0..7 of each class */
+/* Instances of each class (0..n-1). A build with the 16 UI / 8 AO board points has more. */
+#ifdef ESP_ENGINE_BOARD_IO
+#define BACNET_N_INPUTS  16          /* AI and BI */
+#define BACNET_N_AO      8
+#else
+#define BACNET_N_INPUTS  8
+#define BACNET_N_AO      2           /* the ESP32's two DAC channels */
+#endif
+#define BACNET_N_OTHER   8           /* AV, BO and BV */
+#define BACNET_N_OBJS    (2 * BACNET_N_INPUTS + BACNET_N_AO + 3 * BACNET_N_OTHER)
 
-/* Initialise all 42 application objects to defaults (idempotent). */
+/* Initialise all application objects to defaults (idempotent). */
 void bacnet_objects_init(void);
 
 /* The vtable the APDU layer uses. Valid after bacnet_objects_init(). */

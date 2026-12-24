@@ -1,0 +1,8 @@
+build/
+eval/results/
+/prompt.txt
+/fix.txt
+/reply.txt
+/draft.json
+/draft.svg
+node_modules/

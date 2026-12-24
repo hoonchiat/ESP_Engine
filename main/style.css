@@ -39,6 +39,9 @@ body{
 .countro{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
 .countro .cn.warn{color:var(--out)} .countro .cn.over{color:var(--bad);font-weight:600}
 
+#topbar [hidden]{display:none}
+#topbar button.aibtn{color:var(--accent);font-weight:700}
+
 /* layout */
 #app{flex:1;display:flex;min-height:0}
 #library{flex:0 0 184px;background:var(--panel);border-right:1px solid var(--line);
@@ -87,6 +90,8 @@ body{
 #canvas{display:block;outline:none;cursor:default}
 .node rect.body{fill:var(--panel2);stroke:var(--line);stroke-width:1.5;rx:8}
 .node.sel rect.body{stroke:var(--accent);stroke-width:2}
+.node.ai-new rect.body{stroke:var(--good);stroke-width:2.5}
+.node.ai-chg rect.body{stroke:var(--out);stroke-width:2.5}
 .node rect.head{fill:#223049;rx:8}
 .node.cat-input rect.head{fill:#13331f}
 .node.cat-output rect.head{fill:#33280f}

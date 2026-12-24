@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// Scores an AI on the cases in cases.json. Usage: node eval/run.js [--model NAME] [--only TEXT] [--delay SECONDS]
+import "../src/node.js";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { Session } from "../src/agent.js";
+import { gemini, DEFAULT_MODEL } from "../src/providers/gemini.js";
+import { cases, planCases, baseOf, judge, judgePlan } from "./judge.js";
+
+const { values: o } = parseArgs({ options: { model: { type: "string", default: DEFAULT_MODEL }, only: { type: "string", default: "" }, delay: { type: "string", default: "5" } } });
+const results = [];
+const all = [...cases, ...planCases];
+let stopped = "";
+try {
+  const provider = gemini({ key: process.env.GEMINI_API_KEY, model: o.model });
+  for (const c of all.filter(c => c.id.includes(o.only))) {
+    const s = new Session({ provider, base: baseOf(c) });
+    const t0 = Date.now();
+    let r = await s.ask(c.request);
+    const planned = r.plan;
+    if (planned && !c.plan) r = await s.ask("Use your recommendations, keep the terminals and values I gave, and build it now.");
+    const why = c.plan ? judgePlan(c, r) : r.plan ? ["asked twice: " + r.plan.questions.map(q => q.ask).join(" / ")] : r.problems.length ? ["not ready: " + r.problems.join(" | ")] : judge(c, r.draft);
+    results.push({ id: c.id, pass: !why.length, planned: !!planned, requests: s.requests, tokens: s.usage, seconds: Math.round((Date.now() - t0) / 1000), why, reply: s.messages.at(-1).text });
+    console.log(`${why.length ? "FAIL" : "PASS"}  ${c.id}  (${s.requests} request(s), ${results.at(-1).seconds} s)${why.map(w => "\n      " + w).join("")}`);
+    await new Promise(r => setTimeout(r, +o.delay * 1000));
+  }
+} catch (e) { stopped = e.message; }
+const pass = results.filter(r => r.pass).length;
+console.log(`\n${o.model}: ${pass} of ${results.length} run passed; ${all.length} cases exist. The target is 90%.`);
+if (stopped) { console.log("Stopped early: " + stopped); process.exitCode = 1; }
+if (results.length) {
+  mkdirSync(new URL("results/", import.meta.url), { recursive: true });
+  writeFileSync(new URL(`results/${o.model.replace(/[^\w.-]/g, "_")}.json`, import.meta.url), JSON.stringify({ model: o.model, date: new Date().toISOString(), pass, run: results.length, results }, null, 1));
+}

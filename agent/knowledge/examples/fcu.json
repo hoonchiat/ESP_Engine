@@ -1,0 +1,43 @@
+{
+"summary":"4-pipe fan coil unit: modulating cooling and heating valves, variable-speed fan, occupancy contact, condensate switch",
+"edits":[
+{"op":"add","name":"RoomTemp","type":"UniversalInput","set":{"ch":1,"aiInst":0}},
+{"op":"add","name":"Occupied","type":"UniversalContact","set":{"ch":2,"biInst":1}},
+{"op":"add","name":"CondensateHigh","type":"UniversalContact","set":{"ch":3,"biInst":2}},
+{"op":"add","name":"RoomSetpoint","type":"BACnetAV","set":{"inst":0,"relinqDef":23}},
+{"op":"add","name":"SensorOK","type":"Not","set":{"a":"@RoomTemp.fault"}},
+{"op":"add","name":"CondensateOK","type":"Not","set":{"a":"@CondensateHigh"}},
+{"op":"add","name":"CoolOffset","type":"NumericSwitch","set":{"sel":"@Occupied","whenTrue":0.5,"whenFalse":4}},
+{"op":"add","name":"HeatOffset","type":"NumericSwitch","set":{"sel":"@Occupied","whenTrue":0.5,"whenFalse":5}},
+{"op":"add","name":"CoolSP","type":"Add","set":{"a":"@RoomSetpoint","b":"@CoolOffset"}},
+{"op":"add","name":"HeatSP","type":"Subtract","set":{"a":"@RoomSetpoint","b":"@HeatOffset"}},
+{"op":"add","name":"CoolCall","type":"Tstat","set":{"cv":"@RoomTemp","sp":"@CoolSP","diff":0.5,"action":0}},
+{"op":"add","name":"HeatCall","type":"Tstat","set":{"cv":"@RoomTemp","sp":"@HeatSP","diff":0.5,"action":1}},
+{"op":"add","name":"AnyCall","type":"Or","set":{"a":"@CoolCall","b":"@HeatCall"}},
+{"op":"add","name":"FanCall","type":"Or","set":{"a":"@Occupied","b":"@AnyCall"}},
+{"op":"add","name":"FanNoCall","type":"Not","set":{"a":"@FanCall"}},
+{"op":"add","name":"FanIdleTime","type":"OnDelay","set":{"delayMs":120000,"in":"@FanNoCall"}},
+{"op":"add","name":"FanHold","type":"SRLatch","set":{"set":"@FanCall","reset":"@FanIdleTime"}},
+{"op":"add","name":"ValveEnable","type":"And","set":{"a":"@FanHold","b":"@SensorOK"}},
+{"op":"add","name":"CoolEnable","type":"And","set":{"a":"@ValveEnable","b":"@CondensateOK"}},
+{"op":"add","name":"CoolPID","type":"PID","set":{"Kp":30,"Ki":0.05,"sp":"@RoomTemp","pv":"@CoolSP","enable":"@CoolEnable"}},
+{"op":"add","name":"HeatPID","type":"PID","set":{"Kp":30,"Ki":0.05,"sp":"@HeatSP","pv":"@RoomTemp","enable":"@ValveEnable"}},
+{"op":"add","name":"Demand","type":"Maximum","set":{"a":"@CoolPID","b":"@HeatPID"}},
+{"op":"add","name":"SpeedReset","type":"Reset","set":{"inLow":0,"inHigh":100,"outLow":30,"outHigh":100,"in":"@Demand"}},
+{"op":"add","name":"SpeedSelect","type":"NumericSwitch","set":{"sel":"@FanHold","whenTrue":"@SpeedReset","whenFalse":0}},
+{"op":"add","name":"CoolValve","type":"BoardAnalogOutput","set":{"ch":1,"aoInst":0,"in16":"@CoolPID"}},
+{"op":"add","name":"HeatValve","type":"BoardAnalogOutput","set":{"ch":2,"aoInst":1,"in16":"@HeatPID"}},
+{"op":"add","name":"FanSpeed","type":"BoardAnalogOutput","set":{"ch":3,"aoInst":2,"in16":"@SpeedSelect"}},
+{"op":"add","name":"FanStart","type":"BoardBinaryOutput","set":{"ch":1,"boInst":0,"in16":"@FanHold"}},
+{"op":"add","name":"AnyAlarm","type":"Or","set":{"a":"@RoomTemp.fault","b":"@CondensateHigh"}},
+{"op":"add","name":"Alarm","type":"BACnetBV","set":{"inst":0,"in16":"@AnyAlarm"}}
+],
+"tests":[
+{"name":"Cooling when hot, off when satisfied","steps":[{"t":0,"set":{"RoomTemp":27,"Occupied":true,"CondensateHigh":false}},{"t":600,"set":{"RoomTemp":22.8}}],"expect":[{"t":60,"is":{"CoolValve":">50","HeatValve":0,"FanStart":true,"FanSpeed":">60"}},{"t":1500,"is":{"CoolValve":0,"HeatValve":0,"FanStart":true,"FanSpeed":30}}]},
+{"name":"Heating when cold","steps":[{"t":0,"set":{"RoomTemp":19,"Occupied":true,"CondensateHigh":false}}],"expect":[{"t":60,"is":{"HeatValve":">50","CoolValve":0,"FanStart":true}}]},
+{"name":"Unoccupied: off in the setback band, runs outside it","steps":[{"t":0,"set":{"RoomTemp":25,"Occupied":false,"CondensateHigh":false}},{"t":300,"set":{"RoomTemp":28}}],"expect":[{"from":0,"to":290,"is":{"FanStart":false,"CoolValve":0,"HeatValve":0,"FanSpeed":0}},{"t":400,"is":{"FanStart":true,"CoolValve":">10"}}]},
+{"name":"Condensate closes the cooling valve","steps":[{"t":0,"set":{"RoomTemp":27,"Occupied":true,"CondensateHigh":false}},{"t":100,"set":{"CondensateHigh":true}}],"expect":[{"t":90,"is":{"CoolValve":">50","Alarm":false}},{"from":102,"to":300,"is":{"CoolValve":0,"Alarm":true}}]},
+{"name":"Sensor fault closes both valves","steps":[{"t":0,"set":{"RoomTemp":27,"Occupied":true,"CondensateHigh":false}},{"t":100,"set":{"RoomTemp":"fault"}}],"expect":[{"from":102,"to":300,"is":{"CoolValve":0,"HeatValve":0,"Alarm":true,"FanStart":true}}]},
+{"name":"BMS changes the setpoint","steps":[{"t":0,"set":{"RoomTemp":23,"Occupied":true,"CondensateHigh":false}},{"t":60,"set":{"RoomSetpoint":20}}],"expect":[{"t":50,"is":{"CoolValve":0}},{"t":120,"is":{"CoolValve":">50"}}]}
+]
+}

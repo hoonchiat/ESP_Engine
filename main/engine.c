@@ -5,6 +5,9 @@
 #include "app_cores.h"   // CORE_ENGINE / CORE_NET task affinity (no-op on single-core)
 #include "net_remote.h"  // cross-device data sharing (RemoteInput/RemoteOutput targets)
 #include "expr.h"        // Formula object: compile/validate the user expression
+#ifdef ESP_ENGINE_BOARD_IO
+#include "board_io.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,9 +27,11 @@ static const char *TAG = "engine";
 static const char *NVS_NS  = "program";
 static const char *NVS_KEY = "graph";
 
+static int bacnet_group(const obj_type_t *t, const char **slot);
 static program_t       *s_prog = NULL;      // active program (heap)
 static SemaphoreHandle_t s_lock = NULL;
 static volatile uint32_t s_scan_us = 0;     // last scan-cycle duration (microseconds)
+static volatile uint32_t s_rev = 1;         // bumped by every program change; see engine_update_json
 
 // --------------------------------------------------------------------------
 // helpers
@@ -45,6 +50,45 @@ static void init_obj_slots(obj_inst_t *o) {
         else                             o->slots[i].v.f = t->slots[i].def;
     }
 }
+
+// Highest BACnet instance per point group (0 AV, 1 BV, 2 AI, 3 BI, 4 BO, 5 AO). The
+// 16 UI / 8 AO / 8 DO board needs one AI or BI per input and one AO per output; the
+// BACnet object store must grow to match before a firmware target defines the flag.
+#ifdef ESP_ENGINE_BOARD_IO
+static int bac_max_inst(int grp) { return (grp == 2 || grp == 3) ? 15 : 7; }
+#define BAC_AO_RANGE_ERR "BACnet instance out of range"
+#define BAC_RANGE_ERR    "BACnet instance out of range"
+#else
+static int bac_max_inst(int grp) { return (grp == 5) ? 1 : 7; }   // AO limited to the 2 DAC channels
+#define BAC_AO_RANGE_ERR "AO instance must be 0-1"
+#define BAC_RANGE_ERR    "BACnet instance must be 0-7"
+#endif
+
+#ifdef ESP_ENGINE_BOARD_IO
+// Board-point channel rules: ch = -1 is unassigned, otherwise 1..N, and no two objects
+// may share a terminal. *n = the family's channel count. Family: 0 UI, 1 AO, 2 DO, -1 none.
+static int board_family(const obj_type_t *t, int *n) {
+    if (!strcmp(t->name, "UniversalInput") || !strcmp(t->name, "UniversalContact")) { *n = BOARD_UI_COUNT; return 0; }
+    if (!strcmp(t->name, "BoardAnalogOutput")) { *n = BOARD_AO_COUNT; return 1; }
+    if (!strcmp(t->name, "BoardBinaryOutput")) { *n = BOARD_DO_COUNT; return 2; }
+    return -1;
+}
+// Check object o against the first `count` objects of p (o itself is skipped). `ch` is
+// slot 0 of every board type. NULL = ok, else a static reason.
+static const char *board_ch_check(const program_t *p, uint16_t count, const obj_inst_t *o) {
+    int n = 0, m = 0, fam = board_family(obj_type(o->type), &n);
+    if (fam < 0) return NULL;
+    int ch = (int)o->slots[0].v.f;
+    if (ch == -1) return NULL;
+    if (ch < 1 || ch > n) return "board channel out of range";
+    for (uint16_t j = 0; j < count; j++) {
+        const obj_inst_t *q = &p->objs[j];
+        if (q != o && board_family(obj_type(q->type), &m) == fam && (int)q->slots[0].v.f == ch)
+            return "two objects share a board channel";
+    }
+    return NULL;
+}
+#endif
 
 // Build the per-scan link index (program_t.exec_link / exec_link_ofs). Resolves each
 // link's src/dst to object-array indices and groups link indices by the dst's exec
@@ -236,6 +280,7 @@ static void persist_task(void *arg) {
 // Mark the program dirty: persist ~1 s after edits stop. Before the task exists (only
 // during engine_init's own boot-load) fall back to a synchronous write.
 static void persist_schedule(void) {
+    s_rev++;
     if (s_persist_task) xTaskNotifyGive(s_persist_task);
     else                persist_current();
 }
@@ -299,6 +344,7 @@ char *engine_program_json(void) {
     sb_init(&s, 64 + (s_prog ? (size_t)s_prog->obj_count * 360 + (size_t)s_prog->link_count * 52 : 0));
     sb_cstr(&s, "{\"scan_ms\":");
     sb_int(&s, s_prog ? s_prog->scan_ms : 50);
+    sb_cstr(&s, ",\"rev\":"); sb_int(&s, s_rev);          // for a guarded engine_update_json
     sb_cstr(&s, ",\"objects\":[");
     bool first = true;
     if (s_prog) for (uint16_t i = 0; i < s_prog->obj_count; i++) {
@@ -579,7 +625,85 @@ static void free_program(program_t *p) {
     free(p);
 }
 
-esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen) {
+// --------------------------------------------------------------------------
+// In-place update: carry the running state of `old` into `np`
+// --------------------------------------------------------------------------
+// The config a bind() depends on: every CONFIG slot plus the Formula source.
+static bool same_binding(const obj_inst_t *a, const obj_inst_t *b, const obj_type_t *t) {
+    for (int i = 0; i < t->slot_count; i++) {
+        if (t->slots[i].dir != DIR_CONFIG) continue;
+        if (t->slots[i].type == VT_BOOL ? a->slots[i].v.b != b->slots[i].v.b
+                                        : a->slots[i].v.f != b->slots[i].v.f) return false;
+    }
+    return strcmp(a->expr ? a->expr : "", b->expr ? b->expr : "") == 0;
+}
+// Release the priorities this engine wrote (1/5/16) for a commandable point that no
+// object in `np` drives any more. A BMS write at another priority is left alone.
+static void release_bacnet(const obj_inst_t *o, const obj_type_t *t, const program_t *np) {
+    const char *sl = NULL;
+    int g = bacnet_group(t, &sl);
+    bac_pt_t pt;
+    if      (g == 0) pt = BAC_PT_AV;
+    else if (g == 1) pt = BAC_PT_BV;
+    else if (g == 4) pt = BAC_PT_BO;
+    else if (g == 5) pt = BAC_PT_AO;
+    else return;
+    int inst = (int)o->slots[slot_index(t, sl)].v.f;
+    if (inst < 0) return;
+    for (uint16_t i = 0; i < np->obj_count; i++) {
+        const obj_type_t *n = obj_type(np->objs[i].type);
+        const char *ns = NULL;
+        if (bacnet_group(n, &ns) == g && (int)np->objs[i].slots[slot_index(n, ns)].v.f == inst) return;
+    }
+    static const int PR[] = { 1, 5, 16 };
+    for (int k = 0; k < 3; k++) bacnet_cmd(pt, inst, PR[k], 0, true);
+}
+// Swap `np` in for `old` without disturbing what they have in common. Runs with s_lock
+// held, so it falls between two scans. An object is "the same" when id and type match:
+// it keeps its timers, integrals, latches, output values and, if its config is
+// unchanged, its hardware handle. Only objects that are new, gone or reconfigured
+// touch the hardware.
+static void swap_keep(program_t *old, program_t *np) {
+    uint8_t kept[MAX_OBJS] = {0};              // 1 = old object carries on in np
+    uint8_t bind[MAX_OBJS] = {0};              // 1 = np object still needs bind()
+    for (uint16_t i = 0; i < np->obj_count; i++) {
+        obj_inst_t *n = &np->objs[i], *o = find_obj(old, n->id);
+        const obj_type_t *t = obj_type(n->type);
+        bind[i] = 1;
+        if (!o || o->type != n->type) continue;
+        kept[o - old->objs] = 1;
+        memcpy(n->state, o->state, sizeof n->state);
+        for (int k = 0; k < t->slot_count; k++)
+            if (t->slots[k].dir == DIR_OUT) n->slots[k].v = o->slots[k].v;
+        if (same_binding(o, n, t)) {
+            n->hw = o->hw; n->hw2 = o->hw2; n->hw_aux = o->hw_aux;
+            o->hw = o->hw2 = NULL;             // now owned by np
+            bind[i] = 0;
+        } else if (t->unbind) t->unbind(o);
+    }
+    // Wired inputs show their source's value at once instead of a default until the next scan.
+    for (uint16_t i = 0; i < np->link_count; i++) {
+        const link_t *l = &np->links[i];
+        if (l->src_idx != 0xFF && l->dst_idx != 0xFF)
+            np->objs[l->dst_idx].slots[l->dst_slot].v = np->objs[l->src_idx].slots[l->src_slot].v;
+    }
+    for (uint16_t i = 0; i < old->obj_count; i++) {
+        obj_inst_t *o = &old->objs[i];
+        const obj_type_t *t = obj_type(o->type);
+        if (!kept[i] && t->unbind) t->unbind(o);
+        release_bacnet(o, t, np);
+        objects_release_output(o, np);         // an output nobody drives any more goes off
+    }
+    for (uint16_t i = 0; i < np->obj_count; i++) {
+        const obj_type_t *t = obj_type(np->objs[i].type);
+        if (bind[i] && t->bind && t->bind(&np->objs[i]) != ESP_OK)
+            ESP_LOGW(TAG, "bind failed for '%s' (%s)", np->objs[i].name, t->name);
+    }
+}
+
+// keep = false: replace the program outright (every object starts afresh).
+// keep = true: engine_update_json. rev >= 0 must still be the running program's revision.
+static esp_err_t apply_json(const char *json, size_t len, bool keep, long long rev, char *err, size_t errlen) {
     const char *emsg = "error";
     // Optional detail appended to the error so a rejection names the offending
     // object (and slot/value) instead of just the reason. Each failing check
@@ -642,6 +766,10 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
             if (strcmp(np->objs[j].name, o->name) == 0) { emsg = "duplicate object name"; edet_name = o->name; edet_id = o->id; goto fail; }
             if (np->objs[j].id == o->id)                { emsg = "duplicate object id";   edet_name = o->name; edet_id = o->id; goto fail; }
         }
+#ifdef ESP_ENGINE_BOARD_IO
+        { const char *be = board_ch_check(np, i, o);
+          if (be) { emsg = be; edet_name = o->name; edet_id = o->id; edet_slot = "ch"; edet_val = (int)o->slots[0].v.f; edet_hasval = 1; goto fail; } }
+#endif
         int ps = slot_index(t, "pin");
         if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {        // pin = -1 => object disabled, no pin check
             int pin = (int)o->slots[ps].v.f;
@@ -696,13 +824,18 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
             else if (!strcmp(t->name, "BinaryInput"))  { grp = 3; sl = "biInst"; }
             else if (!strcmp(t->name, "BinaryOutput")) { grp = 4; sl = "boInst"; }
             else if (!strcmp(t->name, "AnalogOutput")) { grp = 5; sl = "aoInst"; }
+#ifdef ESP_ENGINE_BOARD_IO
+            else if (!strcmp(t->name, "UniversalInput"))    { grp = 2; sl = "aiInst"; }
+            else if (!strcmp(t->name, "UniversalContact"))  { grp = 3; sl = "biInst"; }
+            else if (!strcmp(t->name, "BoardBinaryOutput")) { grp = 4; sl = "boInst"; }
+            else if (!strcmp(t->name, "BoardAnalogOutput")) { grp = 5; sl = "aoInst"; }
+#endif
             if (grp < 0) continue;
             int si = slot_index(t, sl);
             if (si < 0) continue;
             int inst = (int)np->objs[i].slots[si].v.f;
             if (inst < 0) continue;                       // -1 = not mapped to BACnet
-            int maxinst = (grp == 5) ? 1 : 7;             // AO limited to the 2 DAC channels
-            if (inst > maxinst) { emsg = (grp == 5) ? "AO instance must be 0-1" : "BACnet instance must be 0-7"; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
+            if (inst > bac_max_inst(grp)) { emsg = (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
             for (int k = 0; k < nu; k++)
                 if (used[k].grp == grp && used[k].inst == inst) { emsg = "two objects share a BACnet instance"; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
             used[nu].grp = grp; used[nu].inst = inst; nu++;
@@ -737,17 +870,26 @@ esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errl
 
     // hot-swap under lock
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (rev >= 0 && (uint32_t)rev != s_rev) {
+        xSemaphoreGive(s_lock);
+        free_program(np);
+        if (err) snprintf(err, errlen, "the program changed since it was read");
+        return ESP_ERR_INVALID_STATE;
+    }
     program_t *old = s_prog;
-    if (old) objects_unbind(old);
+    if (old && keep) swap_keep(old, np);
+    else {
+        if (old) objects_unbind(old);
+        objects_bind(np);
+    }
     s_prog = np;
-    objects_bind(np);
     xSemaphoreGive(s_lock);
     free_program(old);                      // frees old objects' expr strings + struct
 
     bacnet_bridge_apply_from_program(np);   // (re)configure BACnet from BACnetServer obj
     net_remote_apply_from_program(np);      // (re)snapshot RemoteInput/RemoteOutput targets
     persist_schedule();
-    ESP_LOGI(TAG, "program applied: %u objects, %u links", np->obj_count, np->link_count);
+    ESP_LOGI(TAG, "program %s: %u objects, %u links", keep ? "updated" : "applied", np->obj_count, np->link_count);
     return ESP_OK;
 
 fail:
@@ -769,6 +911,14 @@ fail:
     free_program(np);
     return ESP_FAIL;
 }
+
+esp_err_t engine_apply_json(const char *json, size_t len, char *err, size_t errlen) {
+    return apply_json(json, len, false, -1, err, errlen);
+}
+esp_err_t engine_update_json(const char *json, size_t len, long long rev, char *err, size_t errlen) {
+    return apply_json(json, len, true, rev, err, errlen);
+}
+uint32_t engine_rev(void) { return s_rev; }
 
 // --------------------------------------------------------------------------
 // clear / scan period / console
@@ -963,6 +1113,12 @@ static int bacnet_group(const obj_type_t *t, const char **slot) {
     if (!strcmp(t->name, "BinaryInput"))  { *slot = "biInst"; return 3; }
     if (!strcmp(t->name, "BinaryOutput")) { *slot = "boInst"; return 4; }
     if (!strcmp(t->name, "AnalogOutput")) { *slot = "aoInst"; return 5; }
+#ifdef ESP_ENGINE_BOARD_IO
+    if (!strcmp(t->name, "UniversalInput"))    { *slot = "aiInst"; return 2; }
+    if (!strcmp(t->name, "UniversalContact"))  { *slot = "biInst"; return 3; }
+    if (!strcmp(t->name, "BoardBinaryOutput")) { *slot = "boInst"; return 4; }
+    if (!strcmp(t->name, "BoardAnalogOutput")) { *slot = "aoInst"; return 5; }
+#endif
     return -1;
 }
 
@@ -983,6 +1139,10 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
         if (strcmp(p->objs[j].name, o->name) == 0) { snprintf(err, errlen, "duplicate object name '%s'", o->name); return err; }
         if (p->objs[j].id == o->id)                { snprintf(err, errlen, "duplicate object id %u", (unsigned)o->id); return err; }
     }
+#ifdef ESP_ENGINE_BOARD_IO
+    { const char *be = board_ch_check(p, p->obj_count, o);
+      if (be) { snprintf(err, errlen, "%s: '%s' ch %d", be, o->name, (int)o->slots[0].v.f); return err; } }
+#endif
     int ps = slot_index(t, "pin");
     if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {   // pin = -1 => object disabled, no pin check
         int pin = (int)o->slots[ps].v.f;
@@ -1013,8 +1173,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
         if (si >= 0) {
             int inst = (int)o->slots[si].v.f;
             if (inst >= 0) {
-                int maxinst = (grp == 5) ? 1 : 7;
-                if (inst > maxinst) { snprintf(err, errlen, "%s", (grp == 5) ? "AO instance must be 0-1" : "BACnet instance must be 0-7"); return err; }
+                if (inst > bac_max_inst(grp)) { snprintf(err, errlen, "%s", (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR); return err; }
                 for (uint16_t j = 0; j < p->obj_count; j++) {
                     const obj_type_t *tj = obj_type(p->objs[j].type);
                     const char *jsl = NULL; int gj = bacnet_group(tj, &jsl);

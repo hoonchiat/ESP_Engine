@@ -5,8 +5,8 @@
 **Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
 **Product Name:** ESP_Engine
 **Product Model Number:** ESP32-C6 / ESP32-WROOM / ESP32-S3
-**Application Software Version:** 1.8.3
-**Firmware Revision:** 1.8.3 (built on ESP-IDF v5.4.4)
+**Application Software Version:** 2.0.0
+**Firmware Revision:** 2.0.0 (built on ESP-IDF v5.4.4)
 **BACnet Protocol Revision:** 23
 
 > Format follows ASHRAE Standard 135 Annex A. The identity fields the Device
@@ -122,6 +122,9 @@ Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
 channels (GPIO25/26); AO points exist and are engine-driven (via the
 `AnalogOutput` object) on **all** targets — the ESP32-WROOM additionally drives a
 physical DAC pin from the effective value.
+
+Firmware built with AI_wiresheet (the ESP32-S3 default) has **16 Analog Inputs
+(0–15), 16 Binary Inputs (0–15) and 8 Analog Outputs (0–7)**; the other counts are the same.
 
 ¹ Input Present_Value is writable only while `Out_Of_Service` is TRUE.
 ² Commandable Present_Value (Analog/Binary **Output** and Analog/Binary

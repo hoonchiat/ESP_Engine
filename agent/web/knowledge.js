@@ -1,0 +1,5 @@
+import rules from "../knowledge/rules.md";
+import fcu from "../knowledge/examples/fcu.json";
+import rtu from "../knowledge/examples/rtu.json";
+import ahu from "../knowledge/examples/ahu.json";
+export const knowledge = { rules, examples: { fcu, rtu, ahu } };

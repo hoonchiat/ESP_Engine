@@ -124,6 +124,7 @@ the browser makes no cross-origin calls at run time.
 | `POST /api/dashboard` | persist the dashboard layout to NVS |
 | `GET /api/slotval` | read one live slot `?id=&idx=\|slot=` (used for peer reads) |
 | `GET /api/peers` | discovered (mDNS) + saved manual peer units |
+| `POST /api/program?keep=1&rev=N` | change the running program without a restart (409 if it changed since `rev`) |
 | `POST /api/peers` | add/remove a saved manual peer `{op, ip, name?}` |
 | `POST /api/peersubs` | register the dashboard's peer subscriptions (device fetches them) |
 | `POST /api/peerwrite` | relay a dashboard write to a peer's slot |

@@ -1,0 +1,7 @@
+[
+ {"id":"plan-fcu-vague","request":"I need control for a fan coil unit.","points":["room|space|zone","fan","valve|cool"],"topics":["2-pipe|4-pipe|two-pipe|four-pipe","modulat|on/off|on-off","speed"]},
+ {"id":"plan-ahu-vague","request":"Typical BMS control for an air handling unit serving an office floor.","points":["supply.*temp|temp.*supply","fan","valve|coil","damper"],"topics":["constant|variable|VAV","economi|outdoor|fresh"]},
+ {"id":"plan-io-question","request":"What sensors and I/O do I need for a duty/standby pump set with automatic changeover?","points":["pump ?1|lead|duty","pump ?2|standby|lag","status|flow|current|proof"],"topics":["changeover|run ?time|rotat|alternat|failure"]},
+ {"id":"plan-vav-vague","request":"VAV box controller","points":["room|space|zone","damper"],"topics":["reheat|cooling only|heating","flow|pressure"]},
+ {"id":"plan-humidity-change","request":"The rooms get too humid. Can we do something about it?","base":"fcu","points":["humid|RH"],"topics":["reheat|overcool|valve|alarm|cool"]}
+]

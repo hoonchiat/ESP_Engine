@@ -49,6 +49,9 @@ could act on the unit, without changing how operators use it:
 v1.7.0 adds the first on-device access control, plus containment for the peer-sharing
 and write paths:
 
+- **AI_wiresheet key:** the AI service's API key lives in the browser and is never sent to
+  the device. Because the page is plain HTTP, an attacker who can alter traffic on the LAN
+  could change the page and read the key, so use one with a spending limit.
 - **Device token (bearer / cluster key):** an optional shared token, set over the serial
   console (`auth set <token>`) or during flashing, and stored in NVS. When set, every
   state-changing endpoint requires `Authorization: Bearer <token>`; reads and `/ws` stay

@@ -1,0 +1,112 @@
+// Checks the engine does not make itself. Errors block the draft; warnings are shown.
+import { catalog, slotOf, slotsOf, typeOf, BOARD, BACNET_VALUE, NOT_FOR_BOARD, callEngine } from "./catalog.js";
+import { toProgram } from "./draft.js";
+
+// known: messages the sheet already had before the change. They are not the change's fault,
+// so they come back as warnings instead of blocking it.
+export function checkDraft(d, known = new Set()) {
+  const cat = catalog(), warnings = [];
+  let errors = [];
+  const wired = (o, slot) => d.links.some(l => l.dst === o.name && l.dstSlot === slot);
+  const used = (o, slot) => d.links.some(l => l.src === o.name && (!slot || l.srcSlot === slot));
+  const val = (o, slot) => o.slots[slot] ?? slotOf(o.type, slot)?.def;
+
+  if (d.objects.length > cat.maxObjs) errors.push(`${d.objects.length} objects; the controller holds ${cat.maxObjs}`);
+  if (d.links.length > cat.maxLinks) errors.push(`${d.links.length} wires; the controller holds ${cat.maxLinks}`);
+  if (!(d.scan_ms >= 10 && d.scan_ms <= 60000)) errors.push(`scan time ${d.scan_ms} ms is outside 10-60000`);
+
+  const seen = new Map();
+  const claim = (key, o) => {
+    if (seen.has(key)) errors.push(`${key} is used by both ${seen.get(key)} and ${o.name}`);
+    else seen.set(key, o.name);
+  };
+  for (const o of d.objects) {
+    const t = typeOf(o.type);
+    if (!t) { errors.push(`${o.name}: unknown type "${o.type}"`); continue; }
+    for (const [k, v] of Object.entries(o.slots)) {
+      const sd = slotOf(o.type, k);
+      if (!sd) errors.push(`${o.name}: ${o.type} has no slot "${k}"`);
+      else if (sd.type === "float" && typeof v !== "number") errors.push(`${o.name}.${k} must be a number`);
+    }
+    if (NOT_FOR_BOARD.has(o.type)) warnings.push(`${o.name}: ${o.type} uses ESP32 pins or another controller, not the UI/AO/DO terminals`);
+
+    const b = BOARD[o.type];
+    if (b) {
+      const ch = val(o, "ch"), n = cat.board[b.term.toLowerCase()];
+      if (ch === -1) warnings.push(`${o.name}: no ${b.term} terminal assigned`);
+      else if (!Number.isInteger(ch) || ch < 1 || ch > n) errors.push(`${o.name}: ${b.term}${ch} does not exist; the board has ${b.term}1-${b.term}${n}`);
+      else claim(`${b.term}${ch}`, o);
+      const inst = val(o, b.inst), max = b.term === "UI" ? 15 : 7;
+      if (inst !== -1) {
+        if (!Number.isInteger(inst) || inst < 0 || inst > max) errors.push(`${o.name}: ${b.inst} must be -1 or 0-${max}`);
+        else claim(`BACnet ${b.bac}${inst}`, o);
+      }
+    }
+    if (BACNET_VALUE[o.type]) {
+      const inst = val(o, "inst");
+      if (!Number.isInteger(inst) || inst < 0 || inst > 7) errors.push(`${o.name}: inst must be 0-7`);
+      else claim(`BACnet ${BACNET_VALUE[o.type]}${inst}`, o);
+    }
+
+    // Priority inputs only act when they are wired: a typed-in value does nothing.
+    for (const p of ["in1", "in5", "in16"]) {
+      if (!slotOf(o.type, p) || wired(o, p)) continue;
+      if (o.slots[p]) errors.push(`${o.name}.${p} has a value but no wire, so it does nothing; wire it, or use relinqDef`);
+      else if (wired(o, "en" + p.slice(2))) errors.push(`${o.name}.en${p.slice(2)} is wired but ${p} is not, so it does nothing`);
+    }
+    if (o.type === "BoardAnalogOutput" || o.type === "BoardBinaryOutput") {
+      if (!["in1", "in5", "in16"].some(p => wired(o, p))) warnings.push(`${o.name}: nothing controls this output`);
+    } else if (t.category === "control" && !used(o)) warnings.push(`${o.name}: its result is not used`);
+    else if (t.category === "input" && !used(o) && val(o, b?.inst) === -1) warnings.push(`${o.name}: this input is not used`);
+
+    if (t.category === "control" && o.type !== "Formula") {
+      const loose = slotsOf(o.type, "in").filter(s => !wired(o, s.name) && o.slots[s.name] === undefined && s.name !== "enable" && !(o.type === "Select") && s.name !== "reset");
+      if (loose.length) warnings.push(`${o.name}: ${loose.map(s => s.name).join(", ")} not wired and left at the default`);
+    }
+    if (o.type === "PID") {
+      if (!(val(o, "outMin") < val(o, "outMax"))) errors.push(`${o.name}: outMin must be below outMax`);
+      if (val(o, "Kp") < 0 || val(o, "Ki") < 0) warnings.push(`${o.name}: negative gain; swap sp and pv instead`);
+    }
+    if (o.type === "Hysteresis" && !(val(o, "lowLimit") < val(o, "highLimit"))) errors.push(`${o.name}: lowLimit must be below highLimit`);
+    if (o.type === "Tstat") {
+      if (!(val(o, "diff") > 0)) errors.push(`${o.name}: diff must be above 0`);
+      if (![0, 1].includes(val(o, "action"))) errors.push(`${o.name}: action must be 0 (cooling) or 1 (heating)`);
+    }
+    if (o.type === "OffDelay") warnings.push(`${o.name}: OffDelay is on for its full delay after every power-up, even if its input was never on`);
+    if (o.type === "Reset" && val(o, "inLow") === val(o, "inHigh")) errors.push(`${o.name}: inLow and inHigh are the same`);
+    if (o.type === "CurveFit") {
+      const n = val(o, "nPts");
+      if (!Number.isInteger(n) || n < 2 || n > 15) errors.push(`${o.name}: nPts must be 2-15`);
+      else for (let k = 2; k <= n; k++) if (!(val(o, "x" + k) > val(o, "x" + (k - 1)))) { errors.push(`${o.name}: x values must rise`); break; }
+    }
+    if (o.type === "UniversalInput") {
+      const sig = val(o, "sigType");
+      if (![0, 1, 2, 3, 4].includes(sig)) errors.push(`${o.name}: sigType must be 0-4`);
+      if (sig >= 3 && val(o, "scaleLow") === val(o, "scaleHigh")) errors.push(`${o.name}: scaleLow and scaleHigh are the same`);
+      if (used(o, "out") && !used(o, "fault") ) warnings.push(`${o.name}: control uses this sensor but nothing uses its fault signal`);
+    }
+    if (o.type === "Formula") {
+      if (!o.expr) errors.push(`${o.name}: Formula has no expression`);
+      else if (o.expr.length > cat.maxExpr) errors.push(`${o.name}: expression is ${o.expr.length} characters; the limit is ${cat.maxExpr}`);
+      else for (const v of "XYZW") {
+        const uses = new RegExp(`\\b${v}\\b`, "i").test(o.expr);
+        if (uses && !wired(o, v) && o.slots[v] === undefined) warnings.push(`${o.name}: ${v} is in the formula but is not wired`);
+        if (!uses && wired(o, v)) warnings.push(`${o.name}: ${v} is wired but is not in the formula`);
+      }
+    }
+  }
+
+  // The engine has the last word: load the draft into it.
+  let feedback = [];
+  warnings.push(...errors.filter(e => known.has(e)));
+  errors = errors.filter(e => !known.has(e));
+  if (!errors.length) {
+    const r = callEngine("run", { program: toProgram(d), duration: 0, watch: [] });
+    if (!r.ok) errors.push(`the engine rejected it: ${r.error}`);
+    else {
+      const name = new Map(d.objects.map(o => [o.id, o.name]));
+      feedback = r.exec.backEdges.map(e => `${name.get(e.src)} -> ${name.get(e.dst)}`);
+    }
+  }
+  return { errors, warnings, feedback };
+}
