@@ -1,8 +1,8 @@
 # ESP_Engine Web Flasher
 
 A single self-contained HTML page that flashes **ESP_Engine** onto an
-**ESP32-C6**, **ESP32-WROOM** (classic ESP32) or **ESP32-S3** over USB, from the
-browser. You pick a firmware **version**, then it **reads the connected chip and
+**ESP32-S3** over USB, from the browser. It can also offer 1.x firmware for the
+**ESP32-C6** and **ESP32-WROOM** (last release: 1.8.3). You pick a firmware **version**, then it **reads the connected chip and
 flashes the matching build**. The firmware and the flashing engine
 ([esptool-js](https://github.com/espressif/esptool-js)) are embedded, so it works
 fully offline.
@@ -26,22 +26,19 @@ fully offline.
 
 Firmware is staged under **`fw/<version>/<chip>/`** (`chip` = `c6` | `esp32` |
 `s3`), each folder holding `bootloader.bin`, `partition-table.bin` and
-`ESP_Engine.bin`. Build each target and stage its three binaries, then regenerate
-the page. For example, for **v1.0.0**:
+`ESP_Engine.bin`. From 2.0.0 there is one chip, `s3`; the `c6` and `esp32` folders are for
+1.x only. Build, stage the three binaries, then regenerate the page. For **v2.0.0**:
 
 ```
-idf.py set-target esp32c6 ; idf.py build   # -> fw\1.0.0\c6\
-idf.py set-target esp32    ; idf.py build   # -> fw\1.0.0\esp32\
-idf.py set-target esp32s3  ; idf.py build   # -> fw\1.0.0\s3\
+idf.py set-target esp32s3 ; idf.py build   # -> fw\2.0.0\s3\
 #   copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
-#        build\ESP_Engine.bin  into each fw\1.0.0\<chip>\
+#        build\ESP_Engine.bin  into fw\2.0.0\s3\
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-(`scratchpad\build_all_targets.ps1` from the session automates the three builds +
-staging.) **`build.ps1` auto-discovers every `fw/<version>/` folder** and lists
+**`build.ps1` auto-discovers every `fw/<version>/` folder** and lists
 them in the dropdown, newest first — so a **future release just adds a new folder**
-(e.g. `fw\1.1.0\c6\`, `fw\1.1.0\esp32\`, `fw\1.1.0\s3\`) and reruns `build.ps1`.
+(e.g. `fw\2.1.0\s3\`) and reruns `build.ps1`.
 No code change needed to offer a new version.
 
 Files here:

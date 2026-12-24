@@ -3,7 +3,7 @@
 // Compiles a user-typed formula over four variables X, Y, Z, W (plus four
 // tunable constants a, b, c, d) into a compact RPN program ONCE, then evaluates
 // it many times with no allocation and a fixed-depth stack (safe to run from the
-// control scan). Used by the Formula object. See reports/"v1.8.0 formula object
+// control scan). Used by the Formula object. See docs/v1/reports/"v1.8.0 formula object
 // scope.md".
 #pragma once
 

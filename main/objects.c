@@ -15,39 +15,27 @@
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
 #include "esp_log.h"
-#include "soc/soc_caps.h"
-#if SOC_DAC_SUPPORTED
-#include "driver/dac_oneshot.h"
-#endif
 
 static const char *TAG = "objects";
 
 // --------------------------------------------------------------------------
-// Pin capability tables (ESP32-C6, conservative defaults)
+// Pin capability tables (ESP32-S3, conservative defaults)
 // --------------------------------------------------------------------------
 #if defined(ESP_ENGINE_HOST_PORT)
 // Host soft-controller (Windows): all peripherals are simulated, so there is no
-// physical pin map to honour. Accept the UNION of every supported board's valid
-// pins (ESP32-C6 + ESP32/WROOM + ESP32-S3) so a program or user-library group backed
+// physical pin map to honour. Accept the UNION of the valid pins of the ESP32-S3 and
+// of the boards 1.x ran on (ESP32-C6, ESP32/WROOM), so a program or user-library group backed
 // up from ANY chip restores and runs here unchanged -- the host is chip-agnostic.
 static const int ADC_PINS[] = { 0,1,2,3,4,5,6,7,8,9,10, 32,33,34,35,36,37,38,39 };
 static const int DIO_PINS[] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,
                                 25,26,27,32,33,38,39,40,41,42,47,48 };
-#elif CONFIG_IDF_TARGET_ESP32
-// ESP32 (WROOM): ADC1 on GPIO32-39 (34-39 input-only); DAC on GPIO25/26.
-static const int ADC_PINS[] = { 32,33,34,35,36,37,38,39 };
-static const int DIO_PINS[] = { 2,4,5,13,14,15,16,17,18,19,21,22,23,25,26,27,32,33 };
-#elif CONFIG_IDF_TARGET_ESP32S3
+#else
 // ESP32-S3: ADC1_CHn = GPIO(n+1), i.e. channel == GPIO-1 (GPIO1-10). Avoid
 // strapping (0,3,45,46), USB (19,20), SPI flash/PSRAM (26-37) and UART0
 // console (43,44). GPIO0 is kept as a DIO (the BOOT button); GPIO48 is the
 // common onboard WS2812.
 static const int ADC_PINS[] = { 1,2,4,5,6,7,8,9,10 };
 static const int DIO_PINS[] = { 0,1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,21,38,39,40,41,42,47,48 };
-#else
-// ESP32-C6: ADC1 on GPIO0-6 (channel == GPIO).
-static const int ADC_PINS[] = { 0, 1, 2, 3, 4, 5, 6 };
-static const int DIO_PINS[] = { 0,1,2,3,4,5,6,7,8,9,10,11,14,15,18,19,20,21,22,23 };
 #endif
 
 const int *valid_adc_pins(int *n) { *n = (int)(sizeof(ADC_PINS)/sizeof(ADC_PINS[0])); return ADC_PINS; }
@@ -66,23 +54,15 @@ bool pin_is_dio(int pin) {
 static int adc_channel_for(int pin) {
 #if defined(ESP_ENGINE_HOST_PORT)
     return pin_is_adc(pin) ? pin : -1;   // simulated ADC; channel == GPIO (hwsim bounds-checks the index)
-#elif CONFIG_IDF_TARGET_ESP32
-    switch (pin) {
-    case 36: return 0; case 37: return 1; case 38: return 2; case 39: return 3;
-    case 32: return 4; case 33: return 5; case 34: return 6; case 35: return 7;
-    default: return -1;
-    }
-#elif CONFIG_IDF_TARGET_ESP32S3
-    return pin_is_adc(pin) ? (pin - 1) : -1;   // S3: ADC1_CHn = GPIO(n+1)
 #else
-    return pin_is_adc(pin) ? pin : -1;   // C6: channel == GPIO (0..6)
+    return pin_is_adc(pin) ? (pin - 1) : -1;   // S3: ADC1_CHn = GPIO(n+1)
 #endif
 }
 
 static uint8_t clamp255(float f) { if (f < 0) f = 0; if (f > 255) f = 255; return (uint8_t)(f + 0.5f); }
 
 // --------------------------------------------------------------------------
-// Shared ADC oneshot unit (ADC1). Channel n maps to GPIO n (0..6) on the C6.
+// Shared ADC oneshot unit (ADC1). See adc_channel_for for the pins.
 // --------------------------------------------------------------------------
 static adc_oneshot_unit_handle_t s_adc = NULL;
 static void adc_ensure(void) {
@@ -516,9 +496,8 @@ static void ub_rgb(obj_inst_t *o) {
 }
 
 // ---- AnalogOutput: slots pin,aoInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio ----
-// Priority arbitration + commandable BACnet AO run on every chip; the physical
-// DAC write exists only where there is a DAC (ESP32-WROOM). On the C6/S3 the pin
-// slot is inert and `out` carries the effective command (not a 0..255 DAC code).
+// Priority arbitration + commandable BACnet AO. The ESP32-S3 has no DAC: `out` carries
+// the effective command, and the pin slot is unused, kept so that 1.x backups load.
 static const slot_def_t sd_anaout[] = {{"pin",DIR_CONFIG,VT_FLOAT,25},{"aoInst",DIR_CONFIG,VT_FLOAT,-1},
                                        {"in1",DIR_IN,VT_FLOAT,0},{"en1",DIR_IN,VT_BOOL,1},
                                        {"in5",DIR_IN,VT_FLOAT,0},{"en5",DIR_IN,VT_BOOL,1},
@@ -533,31 +512,9 @@ static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
                            o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f, relq, &eff, &ap);
     else         local_drive(o,             2,4,6, 3,5,7,
                            o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f, relq, &eff, &ap);
-#if SOC_DAC_SUPPORTED
-    uint8_t v = clamp255(eff);                               // 0..255 DAC code
-    if (o->hw) dac_oneshot_output_voltage((dac_oneshot_handle_t)o->hw, v);
-    o->slots[9].v.f = v;
-#else
-    o->slots[9].v.f = eff;                                   // no DAC: out mirrors the effective command
-#endif
+    o->slots[9].v.f = eff;                                   // out mirrors the effective command
     o->slots[10].v.f = (float)ap;
 }
-#if SOC_DAC_SUPPORTED
-static esp_err_t bd_anaout(obj_inst_t *o) {
-    int pin = (int)o->slots[0].v.f;
-    if (pin < 0) return ESP_OK;   // pin = -1 => disabled
-    dac_channel_t ch;
-    if      (pin == 25) ch = DAC_CHAN_0;
-    else if (pin == 26) ch = DAC_CHAN_1;
-    else return ESP_ERR_INVALID_ARG;
-    dac_oneshot_config_t cfg = { .chan_id = ch };
-    dac_oneshot_handle_t h = NULL;
-    esp_err_t e = dac_oneshot_new_channel(&cfg, &h);
-    if (e == ESP_OK) o->hw = h;
-    return e;
-}
-static void ub_anaout(obj_inst_t *o) { if (o->hw) { dac_oneshot_del_channel((dac_oneshot_handle_t)o->hw); o->hw = NULL; } }
-#endif
 
 // --------------------------------------------------------------------------
 // Formula: out = f(X,Y,Z,W) for a user-typed expression, with four tunable
@@ -681,12 +638,11 @@ static const slot_def_t sd_binout[]= {{"pin",DIR_CONFIG,VT_FLOAT,-1},{"boInst",D
                                       {"in16",DIR_IN,VT_BOOL,0},{"en16",DIR_IN,VT_BOOL,1},
                                       {"relinqDef",DIR_CONFIG,VT_BOOL,0},
                                       {"out",DIR_OUT,VT_BOOL,0},{"prio",DIR_OUT,VT_FLOAT,0}};
-// Onboard addressable-LED GPIO default: S3 DevKitC-1 = 48, C6 = 8 (WROOM has
-// none, so the default is just a placeholder the user overrides).
-#if CONFIG_IDF_TARGET_ESP32S3
-#define RGB_DEF_PIN 48
-#else
+// Onboard addressable-LED GPIO default: S3 DevKitC-1 = 48. The simulated host keeps 8.
+#ifdef ESP_ENGINE_HOST_PORT
 #define RGB_DEF_PIN 8
+#else
+#define RGB_DEF_PIN 48
 #endif
 static const slot_def_t sd_rgb[]   = {{"pin",DIR_CONFIG,VT_FLOAT,RGB_DEF_PIN},{"num",DIR_CONFIG,VT_FLOAT,1},
                                       {"r",DIR_IN,VT_FLOAT,0},{"g",DIR_IN,VT_FLOAT,0},{"b",DIR_IN,VT_FLOAT,0}};
@@ -808,11 +764,7 @@ static const obj_type_t TYPES[] = {
     {"Formula",      CAT_CONTROL, 9, sd_formula,ev_formula,bd_formula,ub_formula},
     {"BinaryOutput", CAT_OUTPUT, 11, sd_binout, ev_binout, bd_binout, NULL  },
     {"RgbLed",       CAT_OUTPUT,  5, sd_rgb,    ev_rgb,    bd_rgb,    ub_rgb},
-#if SOC_DAC_SUPPORTED
-    {"AnalogOutput", CAT_OUTPUT, 12, sd_anaout, ev_anaout, bd_anaout, ub_anaout},
-#else
     {"AnalogOutput", CAT_OUTPUT, 12, sd_anaout, ev_anaout, NULL,      NULL     },
-#endif
 #ifdef ESP_ENGINE_BOARD_IO
     {"UniversalInput",     CAT_INPUT,   9, sd_uniin, ev_uniin, NULL, NULL },
     {"UniversalContact",   CAT_INPUT,   4, sd_unict, ev_unict, NULL, NULL },

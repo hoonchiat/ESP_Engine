@@ -1,0 +1,525 @@
+# ESP_Engine — Object Guide
+
+> **ESP_Engine 1.x** (last release 1.8.3; ESP32-C6, ESP32-WROOM, ESP32-S3). For 2.x, see [the 2.x documentation](../v2/OBJECT_GUIDE.md).
+
+This is the reference for every **object** (function block) in the ESP_Engine
+wiresheet. For installing, wiring, and operating the device, see the
+**[User Guide](USER_GUIDE.md)**.
+
+---
+
+## How objects work
+
+Every object has named **slots**. A slot has a **direction** and a **type**:
+
+**Direction**
+- **config** — a setting. Edited in the property panel, never wired. Includes
+  pins, gains, periods, and BACnet instance numbers.
+- **in** — a left-side input port. Either **wired** from another object's `out`,
+  or left to hold its configured default value.
+- **out** — a right-side output port. Produced by the object each scan.
+
+**Type**
+- **float** — 32-bit floating point (all analog values).
+- **bool** — true/false (all digital/logic values).
+
+**Links** copy one object's `out` slot into another's `in` slot, once per scan,
+and are **type-checked** (bool→bool, float→float). The engine runs every object
+once per cycle in a **deterministic topological order** — each object runs after
+the objects that feed it, so a feed-forward chain settles in **one scan** (not one
+link-hop per scan). Feedback loops are allowed; the cycle's back-edge carries the
+previous scan's value. `GET /api/exec` shows the resolved order and any back-edges.
+
+**Editing values**
+- Changing a **config** or an unwired **in** value in the property panel is
+  applied to the running device **immediately** (`POST /api/slot`).
+- Adding/removing objects or links, moving, renaming, or changing the scan rate
+  is applied **immediately** too (`POST /api/edit`) — there is no Program step.
+  **Undo / Redo** (Ctrl+Z / Ctrl+Y, 2-level) reverses recent changes.
+
+**Per-target availability**
+- `AnalogOutput` exists on **every** target, so logic ports across chips. On the
+  ESP32-WROOM it also drives a physical **DAC** pin; on the C6/S3 (no DAC) the
+  `pin` slot is inert and it acts purely as a commandable **BACnet AO** point.
+- `RgbLed`'s default `pin` is **8** on the C6 and **48** on the S3.
+- The library and pin dropdowns always reflect the board you flashed (read from
+  `/api/meta`).
+
+---
+
+## Quick reference
+
+| Object | Group | In | Out | Purpose |
+| --- | --- | --- | --- | --- |
+| **BinaryInput** | Inputs | — | `out` bool | Read a GPIO as a digital input |
+| **AnalogInput** | Inputs | — | `out` float | Read an ADC GPIO (raw 0–4095) |
+| **Add** / **Subtract** | Control | `a`,`b` float | `out` float | `a ± b` |
+| **Multiply** / **Divide** | Control | `a`,`b` float | `out` float | `a × b` / `a ÷ b` (÷0 → 0) |
+| **Minimum** / **Maximum** | Control | `a`,`b` float | `out` float | smaller / larger of a,b |
+| **Average** | Control | `a`,`b` float | `out` float | `(a + b) / 2` |
+| **AbsValue** / **Negative** | Control | `a` float | `out` float | `|a|` / `−a` |
+| **And** / **Or** / **Xor** | Control | `a`,`b` bool | `out` bool | boolean gate |
+| **Not** | Control | `a` bool | `out` bool | `out = NOT a` |
+| **Equal** / **NotEqual** | Control | `a`,`b` float | `out` bool | `a == b` / `a != b` |
+| **GreaterThan** / **GreaterThanEqual** | Control | `a`,`b` float | `out` bool | `a > b` / `a >= b` |
+| **LessThan** / **LessThanEqual** | Control | `a`,`b` float | `out` bool | `a < b` / `a <= b` |
+| **OnDelay** / **OffDelay** | Control | `in` bool | `out` bool | delayed turn-on / turn-off (`delayMs`) |
+| **OneShot** | Control | `in` bool | `out` bool | fixed pulse on rising edge (`pulseMs`) |
+| **SRLatch** | Control | `set`,`reset` bool | `out` bool | set/reset latch (reset dominant) |
+| **Counter** | Control | `count`,`reset` bool | `out` float | counts rising edges |
+| **NumericSwitch** | Control | `sel` bool,`whenTrue`,`whenFalse` float | `out` float | pick a float by a bool |
+| **BooleanSwitch** | Control | `sel`,`whenTrue`,`whenFalse` bool | `out` bool | pick a bool by a bool |
+| **Select** | Control | `sel` float,`in0..in3` float | `out` float | 4-way multiplexer |
+| **Hysteresis** | Control | `in` float | `out` bool | deadband comparator (`highLimit`/`lowLimit`) |
+| **Reset** | Control | `in` float | `out` float | linear reset/map (clamped) |
+| **Tstat** | Control | `cv`,`sp` float | `out` bool | two-position controller, centred differential + action |
+| **SequenceLinear** | Control | `in` float | `out1..out4` bool | stage `numOut` outputs across `inMin..inMax` |
+| **CurveFit** | Control | `in` float | `out` float | 15-point piecewise-linear lookup table |
+| **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
+| **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
+| **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
+| **RateLimiter** | Control | `target` float | `out` float | Slew-rate limiter |
+| **Formula** | Control | `X`,`Y`,`Z`,`W` float | `out` float | Evaluate a typed math expression `out = f(X,Y,Z,W)` (tunable params `a`–`d`) |
+| **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
+| **RgbLed** | Outputs | `r`,`g`,`b` float | — | Drive a WS2812 LED/strip |
+| **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable AO; DAC output 0–255 on WROOM (16-level priority) |
+| **BACnetServer** | BACnet | — | `online` bool | Configure/enable BACnet/IP |
+| **BACnetAV** | BACnet | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable Analog Value (priority array) |
+| **BACnetBV** | BACnet | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Commandable Binary Value (priority array) |
+| **RemoteAnalogInput** / **RemoteBinaryInput** | Remote | — | `out`,`online` | Read a slot on a peer unit (float / bool) |
+| **RemoteAnalogOutput** / **RemoteBinaryOutput** | Remote | `in`,`enable` | `online` | Write a slot on a peer unit (float / bool) |
+
+† On the WROOM `AnalogOutput` also drives a physical DAC pin; on the C6/S3 it is
+a commandable BACnet-AO point with an inert `pin`. Each slot table below lists
+**default** values exactly as the firmware ships them.
+
+---
+
+## Inputs
+
+### BinaryInput — GPIO → bool
+Reads a digital pin each scan and outputs its level (optionally inverted).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `pin` | config | float | −1 | GPIO to read (−1 = unset) |
+| `pull` | config | float | 1 | Internal resistor: 0 = none, **1 = pull-up**, 2 = pull-down |
+| `invert` | config | bool | false | If true, `out = NOT level` (for active-low wiring, e.g. a button to GND) |
+| `biInst` | config | float | −1 | BACnet **BI** instance 0–7 to publish to (−1 = don't publish) |
+| `out` | out | bool | — | The (optionally inverted) pin level |
+
+*Example — a BOOT button to GND:* `pull` = 1, `invert` = true → `out` is true
+while pressed.
+
+### AnalogInput — ADC → float
+Reads an ADC1 channel each scan. Output is the **raw 12-bit code 0–4095** at
+12 dB attenuation (no voltage scaling).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `pin` | config | float | −1 | ADC-capable GPIO (dropdown shows valid ones for your chip) |
+| `aiInst` | config | float | −1 | BACnet **AI** instance 0–7 (−1 = don't publish) |
+| `out` | out | float | — | Raw ADC reading, 0–4095 |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
+
+> Scale it yourself downstream (e.g. `Reset` for a linear map, `Subtract`/`Add`,
+> or a `RateLimiter` for smoothing). ADC GPIOs: C6 = 0–6, WROOM = 32–39, S3 = 1–10.
+
+---
+
+## Control
+
+The control library follows Niagara's kitControl naming. Math and compare blocks
+take two float inputs `a`,`b` (AbsValue/Negative take one); logic blocks take
+bools.
+
+### Math
+| Object | Slots (in → out) | Result |
+| --- | --- | --- |
+| `Add` | `a`,`b` float → `out` float | `a + b` |
+| `Subtract` | `a`,`b` float → `out` float | `a − b` |
+| `Multiply` | `a`,`b` float → `out` float | `a × b` |
+| `Divide` | `a`,`b` float → `out` float | `a ÷ b` (÷0 → 0) |
+| `Minimum` | `a`,`b` float → `out` float | smaller of a,b |
+| `Maximum` | `a`,`b` float → `out` float | larger of a,b |
+| `Average` | `a`,`b` float → `out` float | `(a + b) / 2` |
+| `AbsValue` | `a` float → `out` float | `|a|` |
+| `Negative` | `a` float → `out` float | `−a` |
+
+### Logic & compare
+Compare blocks take floats `a`,`b` and output a bool; logic gates take bools.
+
+| Object | Slots | Result |
+| --- | --- | --- |
+| `And` / `Or` / `Xor` | `a`,`b` bool → `out` bool | boolean gate |
+| `Not` | `a` bool → `out` bool | `NOT a` |
+| `Equal` / `NotEqual` | `a`,`b` float → `out` bool | `a == b` / `a != b` |
+| `GreaterThan` / `GreaterThanEqual` | `a`,`b` float → `out` bool | `a > b` / `a >= b` |
+| `LessThan` / `LessThanEqual` | `a`,`b` float → `out` bool | `a < b` / `a <= b` |
+
+### Timers & latches
+| Object | Slots | Behaviour |
+| --- | --- | --- |
+| `OnDelay` | `delayMs` cfg; `in` bool → `out` bool | `out` turns true after `in` holds true for `delayMs`; false immediately when `in` is false |
+| `OffDelay` | `delayMs` cfg; `in` bool → `out` bool | `out` turns true at once; stays true for `delayMs` after `in` falls |
+| `OneShot` | `pulseMs` cfg; `in` bool → `out` bool | a rising edge on `in` makes `out` true for `pulseMs` |
+| `SRLatch` | `set`,`reset` bool → `out` bool | set/reset latch; **reset dominant** |
+| `Counter` | `count`,`reset` bool → `out` float | counts rising edges of `count`; `reset` (level) clears to 0 |
+
+### Selectors & switches
+| Object | Slots | Behaviour |
+| --- | --- | --- |
+| `NumericSwitch` | `sel` bool,`whenTrue`,`whenFalse` float → `out` float | `out = sel ? whenTrue : whenFalse` |
+| `BooleanSwitch` | `sel`,`whenTrue`,`whenFalse` bool → `out` bool | boolean version |
+| `Select` | `sel` float,`in0`..`in3` float → `out` float | `out = in[round(sel)]`, clamped to 0–3 |
+| `Hysteresis` | `highLimit`,`lowLimit` cfg; `in` float → `out` bool | true at `in ≥ highLimit`, false at `in ≤ lowLimit`, holds between |
+
+### Setpoint & HVAC
+| Object | Slots | Behaviour |
+| --- | --- | --- |
+| `Reset` | `inLow`,`inHigh`,`outLow`,`outHigh` cfg; `in` float → `out` float | linear map of `in` from the input range to the output range, clamped |
+| `Tstat` | `cv`,`sp` float, `diff`/`action` cfg → `out` bool | two-position control with a centred differential (`sp ± diff/2`); `action` 0 = direct (cooling: `out` on above the band), 1 = reverse (heating: `out` on below it). Hysteresis holds `out` inside the band to stop short-cycling |
+| `SequenceLinear` | `in` float, `inMin`/`inMax`/`numOut` cfg → `out1`..`out4` bool | staged sequencer: energises `numOut` boolean stages one at a time as `in` rises across `inMin..inMax`, first-on / last-off (`out1` leads) |
+| `CurveFit` | `in` float, `nPts` + `x1..x15`/`y1..y15` cfg → `out` float | piecewise-linear lookup: set the first `nPts` (x,y) breakpoints with **x ascending**; `out` interpolates linearly between the two surrounding points and clamps to `y1`/`y_nPts` outside the range. Edit the points in the property panel (the node shows the first rows + "N more"). Non-finite results are forced to 0. |
+
+### PID — proportional-integral-derivative controller
+Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in
+**per-second** terms (the scan `dt` is applied internally).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `Kp` | config | float | 1 | Proportional gain |
+| `Ki` | config | float | 0 | Integral gain (per second) |
+| `Kd` | config | float | 0 | Derivative gain (per second) |
+| `outMin` | config | float | 0 | Output lower clamp |
+| `outMax` | config | float | 100 | Output upper clamp |
+| `sp` | in | float | 0 | Setpoint |
+| `pv` | in | float | 0 | Process variable (measurement) |
+| `enable` | in | bool | true | While false, integral & output reset to 0 |
+| `cv` | out | float | — | Control variable (clamped to outMin…outMax) |
+
+*Error = `sp − pv`.* When the output saturates, the integral term is held
+(anti-windup). Disabling the block zeroes the integrator for a clean restart.
+
+### Multivibrator — square-wave generator
+Free-running oscillator; output toggles between its high and low phases.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `onMs` | config | float | 500 | High-phase duration (ms, min 1) |
+| `offMs` | config | float | 500 | Low-phase duration (ms, min 1) |
+| `enable` | in | bool | true | While false, `out` is held low |
+| `out` | out | bool | — | Square-wave output |
+
+*Use it to blink an LED, pulse a valve, or clock other logic.*
+
+### Ramp — sawtooth / triangle generator
+Periodic analog ramp between `min` and `max`.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `min` | config | float | 0 | Ramp low value |
+| `max` | config | float | 100 | Ramp high value |
+| `periodMs` | config | float | 1000 | Period of one cycle (ms, min 1) |
+| `mode` | config | float | 0 | **0 = sawtooth**, **1 = triangle** |
+| `enable` | in | bool | true | While false, `out` holds at `min` |
+| `out` | out | float | — | Ramp output |
+
+*Drive `RgbLed` channels from Ramps for a smooth pulse/fade.*
+
+### RateLimiter — slew-rate limiter
+Moves `out` toward `target` by at most `rate` units per second — a smoothing /
+soft-start block.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `rate` | config | float | 10 | Maximum change per second (units/s) |
+| `target` | in | float | 0 | Desired value |
+| `out` | out | float | — | Rate-limited value (reaches `target` exactly when close) |
+
+---
+
+### Formula — typed math expression `out = f(X, Y, Z, W)`
+Computes one float output from a math expression you type in the property panel, over
+four inputs `X`,`Y`,`Z`,`W` plus four tunable constants `a`–`d`. The expression is
+**compiled once** (when you Program it or edit it) into a compact token program; each
+scan it is only re-evaluated when one of `X`, `Y`, `Z`, `W` actually changes, so an
+idle Formula costs ~four float comparisons. The expression is edited in the property
+panel's **formula** field (it is not a wire slot) and persists with the program; an
+invalid expression is rejected with the column of the error.
+
+See the **[Formula Guide](FORMULA_GUIDE.md)** for the complete expression language
+(operators, functions, the `W` input and params `a`–`d`) and worked HVAC / chiller /
+BMS examples.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `X` | in | float | 0 | First input variable |
+| `Y` | in | float | 0 | Second input variable |
+| `Z` | in | float | 0 | Third input variable |
+| `W` | in | float | 0 | Fourth input variable |
+| `a`–`d` | config | float | 0 | Tunable constants, usable in the expression (set in the property panel) |
+| `out` | out | float | — | Result of the expression (0 while the expression is empty) |
+
+**Expression syntax**
+
+- **Variables:** `X` `Y` `Z` `W` (case-insensitive). **Params:** `a` `b` `c` `d` —
+  tunable constants set in the property panel (default `0`), usable anywhere a number
+  can; baked in when the formula compiles. **Constants:** `pi`, `e`.
+- **Operators:** `+ - * / % ^` (power), unary `-`. **Comparisons:** `< > <= >= == !=`
+  evaluate to `1` (true) or `0` (false), so they combine with `if(...)`.
+- **Functions:** `abs sqrt sin cos tan asin acos atan exp ln log10 floor ceil round
+  sign` (one argument); `min max pow atan2 mod` (two); `clamp(v, lo, hi)` and
+  `if(cond, a, b)` (three). Trig is in **radians**.
+- **Limit guards** (never produce a fault): division and `mod` by `0` yield `0`;
+  `sqrt` of a negative yields `0`; `asin`/`acos` clamp their argument to `[-1, 1]`;
+  `ln`/`log10` of `≤0` and a negative base to a fractional power yield NaN, which the
+  engine's scan-level backstop then forces to `0`. All math is single-precision.
+- **Bounds:** up to 128 characters, 64 compiled tokens, nesting depth 24.
+
+Examples:
+
+| Expression | Result |
+| --- | --- |
+| `X*Y + Z` | product plus offset |
+| `(X + Y + Z) / 3` | average of the three inputs |
+| `clamp(X, 0, 100)` | limit `X` to 0–100 |
+| `if(X > Y, X, Y)` | the larger of `X`, `Y` (same as `max(X, Y)`) |
+| `X * 9/5 + 32` | °C → °F |
+| `sqrt(X*X + Y*Y)` | vector magnitude |
+| `Z * sin(X)` | amplitude `Z` at angle `X` (radians) |
+| `X*Y + Z*W` | combine all four inputs |
+| `a*X + b` | tunable gain `a` and offset `b` |
+| `if(X > Y, a, b)` | pick tunable constant `a` or `b` |
+
+---
+
+## Outputs
+
+### Commandable outputs & values — the priority model
+
+`BinaryOutput`, `AnalogOutput`, `BACnetAV` and `BACnetBV` are **commandable**: each
+carries a BACnet **16-level priority array** plus a **Relinquish_Default**. Instead
+of a single `in`, they expose three priority inputs — **`in1`, `in5`, `in16`** —
+that command BACnet priorities **1, 5 and 16**, each paired with a boolean
+**enable gate** — **`en1`, `en5`, `en16`**:
+
+- A priority is **active** (commands its value every scan) or **relinquished**
+  (writes **NULL**, so a lower level or a BMS write elsewhere — e.g. operator
+  priority 8 — takes over). A priority P is active when **its input `inP` is wired
+  AND its enable `enP` is true**:  `active(P) = inP wired AND enP`.
+- `enP` is a true/false gate (its wired value, or the stored property literal when
+  unwired) that **defaults true**, so simply wiring `inP` commands that priority.
+  Drive `enP` from logic to **release the priority at runtime** (`enP` = false ⇒
+  NULL) — something a plain value link can't express, since a boolean link only
+  ever commands true/false, never NULL. An **unwired** `inP` never commands,
+  regardless of `enP`.
+- The effective value is the highest-priority (lowest-numbered) non-NULL slot; if
+  all are NULL it falls back to **`relinqDef`**.
+- `out` reports the effective value; **`prio`** reports which priority is currently
+  driving it (**1–16**, or **0** when relinquished to the default).
+
+See the **[BACnet Priority Guide](PRIORITY_GUIDE.md)** for the full arbitration diagram
+and worked override examples (scheduler, operator, safety override, relinquish).
+
+> **Example — timed override that releases cleanly:** wire your override value to
+> `in1` and an "override active" boolean to `en1`. While the boolean is true the
+> point is forced at priority 1; when it goes false, priority 1 relinquishes and
+> the BMS (or `relinqDef`) resumes — no stuck last value.
+
+When mapped to a BACnet instance (`boInst`/`aoInst` ≥ 0, or any `BACnetAV`/`BACnetBV`),
+these feed the real BACnet point's priority array so a BMS can read the array and
+command the other levels. An unmapped `BinaryOutput`/`AnalogOutput` (`boInst`/`aoInst`
+= −1) resolves the same three levels **locally**.
+
+### BinaryOutput — bool → GPIO
+Drives a digital output pin from the effective (priority-resolved) bool.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `pin` | config | float | −1 | GPIO to drive (−1 = unset) |
+| `boInst` | config | float | −1 | BACnet **BO** instance 0–7 (−1 = don't publish / resolve locally) |
+| `in1` | in | bool | false | Value for **priority 1** |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
+| `in5` | in | bool | false | Value for **priority 5** |
+| `en5` | in | bool | true | Enable gate for priority 5 |
+| `in16` | in | bool | false | Value for **priority 16** |
+| `en16` | in | bool | true | Enable gate for priority 16 |
+| `relinqDef` | config | bool | false | Fallback when all priorities are relinquished |
+| `out` | out | bool | — | Effective value driving the pin |
+| `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
+
+### RgbLed — WS2812 addressable LED
+Drives one or more WS2812 ("NeoPixel") LEDs over RMT. Channel values are clamped
+to **0–255**. All pixels show the same colour.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `pin` | config | float | **8** (C6) / **48** (S3) | WS2812 data GPIO |
+| `num` | config | float | 1 | Number of LEDs (1–16) |
+| `r` | in | float | 0 | Red, 0–255 |
+| `g` | in | float | 0 | Green, 0–255 |
+| `b` | in | float | 0 | Blue, 0–255 |
+
+> On the WROOM (no onboard LED) set `pin` to your external data line. On the
+> YD-ESP32-S3, bridge the **"RGB" solder jumper** if the onboard LED stays dark —
+> see the User Guide §10.
+
+### AnalogOutput — commandable AO (DAC on WROOM)
+A commandable analog output driven by the effective (priority-resolved) value.
+Available on **every** target so logic restores across chips. On the ESP32-WROOM
+it also writes an 8-bit **DAC** pin; on the C6/S3 there is no DAC, so the `pin`
+slot is inert and the object acts purely as a commandable **BACnet AO** point.
+Commandable — see the priority model above.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `pin` | config | float | 25 | DAC GPIO on WROOM: **25** (DAC0) or **26** (DAC1); inert on C6/S3 |
+| `aoInst` | config | float | −1 | BACnet **AO** instance **0–1** (−1 = don't publish / resolve locally) |
+| `in1` | in | float | 0 | Value for **priority 1** (DAC code 0–255 on WROOM) |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
+| `in5` | in | float | 0 | Value for **priority 5** |
+| `en5` | in | bool | true | Enable gate for priority 5 |
+| `in16` | in | float | 0 | Value for **priority 16** |
+| `en16` | in | bool | true | Enable gate for priority 16 |
+| `relinqDef` | config | float | 0 | Fallback value when all priorities are relinquished |
+| `out` | out | float | — | Effective value (DAC code 0–255 on WROOM; raw command on C6/S3) |
+| `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
+
+---
+
+## BACnet
+
+ESP_Engine's BACnet/IP server is **off until a `BACnetServer` object is present**
+on the sheet. Point instances run **0–7** for AI/AV/BI/BO/BV, and **0–1** for
+AO. See **[PICS.md](PICS.md)** for the full conformance statement.
+
+Clients can **subscribe to change-of-value (COV)** on any point and receive pushed
+notifications on change instead of polling; analog points (AI/AO/AV) expose a
+writable **`COV_Increment`** property (default 0.1) that sets the significant-change
+threshold. COV is a BACnet-side feature — there is no wiresheet slot for it.
+
+Each analog point (**AI/AO/AV**) carries a configurable **`Units`** property (BACnet
+property 117): pick the engineering unit from the point's **`units`** dropdown on the
+sheet — common HVAC / chiller / BMS units, **metric and imperial** (°C/°F, kPa/psi,
+in. w.c., L/s / CFM / GPM, m³/h, kW / BTU/hr / tons refrigeration, %RH, RPM, Hz, …). It
+defaults to **degrees-Celsius** and is **read-only over BACnet** — configure it in the
+UI, not by WriteProperty. Binary points (BI/BO/BV) have no Units property.
+
+### BACnetServer — configure & enable the server
+One per program. Sets the device identity (instance, UDP port, vendor) and
+starts/stops the server via `enabled`.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `instance` | config | float | 100 | BACnet **device object instance** (device id) |
+| `port` | config | float | 47808 | UDP port (0xBAC0) |
+| `vendor` | config | float | 0 | Vendor identifier |
+| `enabled` | config | bool | true | Run the server while true |
+| `online` | out | bool | — | True while the server is running |
+
+### BACnetAV — Analog Value (commandable, two-way)
+A commandable floating-point point shared with the BMS — see the priority model
+above. The engine owns priorities 1/5/16 (`in1`/`in5`/`in16`); a BMS can command
+any other level and read the full priority array.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `inst` | config | float | 0 | AV instance (0–7) |
+| `in1` | in | float | 0 | Value for **priority 1** |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
+| `in5` | in | float | 0 | Value for **priority 5** |
+| `en5` | in | bool | true | Enable gate for priority 5 |
+| `in16` | in | float | 0 | Value for **priority 16** |
+| `en16` | in | bool | true | Enable gate for priority 16 |
+| `relinqDef` | config | float | 0 | Relinquish_Default (effective value when all priorities are NULL) |
+| `out` | out | float | — | Effective Present_Value (after priority arbitration, incl. BMS writes) |
+| `prio` | out | float | — | Active priority (1–16, or 0 = relinquished to default) |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
+
+- **Engine → BMS:** wire a priority input; the engine commands that priority and
+  the resolved value is the point's Present_Value for clients to read.
+- **BMS → Engine:** a client writes at a priority (default 16, or any level the
+  engine isn't commanding) and `out` follows the arbitrated result.
+
+### BACnetBV — Binary Value (commandable, two-way)
+The boolean counterpart of `BACnetAV`.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `inst` | config | float | 0 | BV instance (0–7) |
+| `in1` | in | bool | false | Value for **priority 1** |
+| `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
+| `in5` | in | bool | false | Value for **priority 5** |
+| `en5` | in | bool | true | Enable gate for priority 5 |
+| `in16` | in | bool | false | Value for **priority 16** |
+| `en16` | in | bool | true | Enable gate for priority 16 |
+| `relinqDef` | config | bool | false | Relinquish_Default |
+| `out` | out | bool | — | Effective Present_Value |
+| `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
+
+---
+
+## Publishing engine values to BACnet — summary
+
+| To expose… | Use | Set |
+| --- | --- | --- |
+| An analog input reading | `AnalogInput` | `aiInst` = 0–7 → **AI** |
+| A binary input state | `BinaryInput` | `biInst` = 0–7 → **BI** |
+| A binary output state | `BinaryOutput` | `boInst` = 0–7 → **BO** |
+| A commandable analog output (+ DAC on WROOM) | `AnalogOutput` | `aoInst` = 0–1 → **AO** |
+| A commandable analog value | `BACnetAV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
+| A commandable binary value | `BACnetBV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
+
+`−1` on any `*Inst` slot means "don't publish". Each instance number should be
+unique within its point family.
+
+---
+
+## Remote (network data sharing)
+
+These objects **read and write a live slot on another ESP_Engine unit** on the same
+network. Each is bound by the peer's **IP address**, the remote object's **id**, and
+the remote **slot index** — in the property panel a **Device → Object → Slot** picker
+fills these in for you (peers come from mDNS auto-discovery plus a manual "add by IP"
+list; see the [User Guide](USER_GUIDE.md)). The `online` output shows whether the
+peer is currently reachable; a read holds its last value when the peer drops.
+
+The fetching/writing runs in the background, **off the scan**, so an unreachable peer
+never stretches the scan period. The **Analog** variants carry a **float**; the
+**Binary** variants carry a **bool** (so they link to boolean logic) — the two share
+the same binding slots, only the data slot's type differs.
+
+### RemoteAnalogInput / RemoteBinaryInput — read a peer's slot
+Subscribes to the peer unit's live stream and copies the chosen slot to `out`.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `ip1`…`ip4` | config | float | 0 | Peer IPv4 address, one octet each (0–255) |
+| `remId` | config | float | −1 | Object **id** on the peer (−1 = unbound) |
+| `remIdx` | config | float | −1 | **Slot index** on that peer object (−1 = unbound) |
+| `pollMs` | config | float | 1000 | Refresh cadence hint (ms) |
+| `out` | out | float / **bool** | — | The peer slot's live value (bool for `RemoteBinaryInput`) |
+| `online` | out | bool | — | True while the peer is reachable |
+
+### RemoteAnalogOutput / RemoteBinaryOutput — write a peer's slot
+Writes `in` to the chosen slot on the peer while `enable` is true (on change, with a
+periodic refresh so it survives a peer reboot).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `ip1`…`ip4` | config | float | 0 | Peer IPv4 address, one octet each (0–255) |
+| `remId` | config | float | −1 | Object **id** on the peer (−1 = unbound) |
+| `remIdx` | config | float | −1 | **Slot index** on that peer object (−1 = unbound) |
+| `writeMs` | config | float | 1000 | Periodic refresh cadence (ms) |
+| `in` | in | float / **bool** | 0 | Value to write (bool for `RemoteBinaryOutput`) |
+| `enable` | in | bool | true | While false, stops writing to the peer |
+| `online` | out | bool | — | True while the last write reached the peer |
+
+> The target slot on the peer must be writable (a `config` or `in` slot) — the same
+> thing a property-panel edit or `POST /api/slot` changes.
+
+---
+
+*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](README.md)*

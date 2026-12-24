@@ -10,6 +10,6 @@
 // Host soft-controller marker. The shared sources are built for a PC that
 // simulates all peripherals, so objects.c selects a chip-agnostic UNION of every
 // supported board's valid GPIO/ADC pins -- a program or user-library group backed
-// up from ANY chip (C6/WROOM/S3) restores and runs unchanged. No ESP target ever
-// defines this, so all three firmware builds are byte-identical.
+// up from the ESP32-S3, or from a C6 or WROOM on 1.x, restores and runs unchanged. The
+// firmware never defines this.
 #define ESP_ENGINE_HOST_PORT     1

@@ -1,5 +1,7 @@
 # ESP_Engine — User Guide
 
+> **ESP_Engine 1.x** (last release 1.8.3; ESP32-C6, ESP32-WROOM, ESP32-S3). For 2.x, see [the 2.x documentation](../v2/USER_GUIDE.md).
+
 ESP_Engine is a small **Niagara-style control engine** for the ESP32, configured
 from a browser **wiresheet**. You drag function-block *objects* onto a sheet and
 wire their slots together — each change applies to the running engine immediately —
@@ -189,13 +191,6 @@ adds almost nothing to the scan. Division or `mod` by zero gives `0`, and other 
 edge cases are guarded so a formula can never fault the scan. See the
 **[Formula Guide](FORMULA_GUIDE.md)** (and the [Object Guide](OBJECT_GUIDE.md) → *Formula*)
 for the full syntax, the params `a`–`d`, and the limit-guard table.
-
-### Describe it to the AI
-
-On firmware built with AI_wiresheet (the ESP32-S3 default), press **AI** and describe an
-application or a change. It is checked and simulated first, then goes live without
-restarting the engine. **Undo** reverses it. Setup, limits and what is sent where:
-[AI_wiresheet](../agent/README.md).
 
 ### Cut, copy, paste & duplicate
 - **Rubber-band** drag selects several objects; click one to select it.
@@ -558,4 +553,4 @@ on C6/S3 and **0x1000** on WROOM; partition table at **0x8000**; app at
 
 ---
 
-*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
+*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](README.md)*

@@ -1,4 +1,4 @@
-// embedded_engine - ESP32-C6 Wi-Fi web server.
+// embedded_engine - ESP32-S3 Wi-Fi web server.
 //
 // Credentials are set over the serial console and persisted in NVS:
 //   wifi_set <ssid> [password]   store credentials

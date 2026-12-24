@@ -1,6 +1,6 @@
 # ESP_Engine
 
-A small **Niagara-style control engine** for the **ESP32** (C6, WROOM, and S3),
+A small **Niagara-style control engine** for the **ESP32-S3**,
 configured from a browser **wiresheet**. You drag function-block objects onto a
 sheet, and wire their slots together — each change applies to the running engine
 immediately, and the device keeps running that logic on a fixed scan straight from
@@ -14,21 +14,23 @@ device joins your network on boot and serves the wiresheet at its IP.
 
 ## Documentation
 
-- **[User Guide](docs/USER_GUIDE.md)** — install, Wi-Fi setup, the wiresheet
-  editor, BACnet, console & API reference, per-board notes, troubleshooting.
-- **[Object Guide](docs/OBJECT_GUIDE.md)** — every function block and its slots.
-- **[Formula Guide](docs/FORMULA_GUIDE.md)** — the Formula block's expression language:
+- **[User Guide](docs/v2/USER_GUIDE.md)** — install, Wi-Fi setup, the wiresheet
+  editor, BACnet, console & API reference, board notes, troubleshooting.
+- **[Object Guide](docs/v2/OBJECT_GUIDE.md)** — every function block and its slots.
+- **[Formula Guide](docs/v2/FORMULA_GUIDE.md)** — the Formula block's expression language:
   operators, functions, the `X`/`Y`/`Z`/`W` inputs and tunable params `a`–`d`, with
   worked HVAC / chiller / BMS examples.
-- **[Control Engine](docs/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
+- **[Control Engine](docs/v2/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
   the scan loop, and how deterministic one-scan execution is achieved.
-- **[BACnet PICS](docs/PICS.md)** — protocol conformance statement.
-- **[BACnet Priority Guide](docs/PRIORITY_GUIDE.md)** — how commandable outputs/values
+- **[BACnet PICS](docs/v2/PICS.md)** — protocol conformance statement.
+- **[BACnet Priority Guide](docs/v2/PRIORITY_GUIDE.md)** — how commandable outputs/values
   arbitrate the 16-level priority array, with examples and diagrams.
-- **[Security](docs/SECURITY.md)** — trust model, hardening, and deployment guidance.
-- **[Device Token Guide](docs/DEVICE_TOKEN_GUIDE.md)** — plain-language, step-by-step
+- **[Security](docs/v2/SECURITY.md)** — trust model, hardening, and deployment guidance.
+- **[Device Token Guide](docs/v2/DEVICE_TOKEN_GUIDE.md)** — plain-language, step-by-step
   setup for locking a unit with a shared token.
 - **[Changelog](CHANGELOG.md)** — version history.
+- **[AI_wiresheet](agent/README.md)** — describe an application and the AI builds it.
+- **[1.x documentation](docs/v1/README.md)** — for units on 1.8.3 and earlier.
 
 ## How it works
 
@@ -45,24 +47,25 @@ device joins your network on boot and serves the wiresheet at its IP.
 
 ## Object library
 
-See the **[Object Guide](docs/OBJECT_GUIDE.md)** for every slot and default.
+See the **[Object Guide](docs/v2/OBJECT_GUIDE.md)** for every slot and default.
 
 | Group | Objects |
 | --- | --- |
 | **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095) |
 | **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter`, and **`Formula`** (type a math expression `out = f(X,Y,Z,W)` with tunable params `a`–`d`) |
-| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable AO on every chip; also drives a **DAC** pin on the WROOM) — outputs are **commandable** (16-level BACnet priority array) |
+| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable BACnet AO) — outputs are **commandable** (16-level BACnet priority array) |
 | **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
 | **Remote** | `RemoteAnalogInput` / `RemoteBinaryInput` (read a live slot on another ESP_Engine unit), `RemoteAnalogOutput` / `RemoteBinaryOutput` (write one) — bound by Device → Object → Slot, with an `online` flag |
 
 All analog values are 32-bit float. The object library and pin dropdowns are
-**data-driven** from `/api/meta`, so they match whichever target you flashed:
+**data-driven** from `/api/meta`:
 
-| Target | Onboard RGB LED | DAC pin (`AnalogOutput`) | ADC input GPIOs |
+| Target | Module | Onboard RGB LED | ADC input GPIOs |
 | --- | --- | --- | --- |
-| **ESP32-C6** | WS2812 on GPIO8 | — (AO engine/BACnet only) | 0–6 |
-| **ESP32-WROOM** | none | GPIO25 / GPIO26 | 32–39 |
-| **ESP32-S3** | WS2812 on GPIO48 | — (AO engine/BACnet only) | 1–10 |
+| **ESP32-S3** | WROOM-1 **N16R8** (16 MB flash, 8 MB octal PSRAM) | WS2812 on GPIO48 | 1, 2, 4–10 |
+
+**ESP32-C6 and ESP32-WROOM:** the last release for these is [v1.8.3](https://github.com/hoonchiat/ESP_Engine/releases/tag/v1.8.3). Version
+2.0.0 and later run on the ESP32-S3 only. Use the [1.x documentation](docs/v1/README.md) with it.
 
 ## Wiresheet UI (served at `http://<device-ip>/`)
 
@@ -96,7 +99,7 @@ a configurable screen to watch and control points without seeing the logic.
 are each **bound to an object slot**, driven live over the same WebSocket, and the
 layout is **stored on the device** (so every client sees the same screen) and is
 **responsive** (stacks full-width on phones). See the
-**[User Guide](docs/USER_GUIDE.md)** for building one.
+**[User Guide](docs/v2/USER_GUIDE.md)** for building one.
 
 ### Network data sharing (peer units)
 
@@ -133,11 +136,11 @@ the browser makes no cross-origin calls at run time.
 
 ## Build & flash
 
-ESP-IDF v5.4.x. Builds for `esp32c6`, `esp32` (WROOM), or `esp32s3`:
+ESP-IDF v5.4.x, for the ESP32-S3:
 
 ```powershell
 . C:\esp\v5.4.4\esp-idf\export.ps1
-idf.py set-target esp32c6        # or: esp32 | esp32s3
+idf.py set-target esp32s3
 idf.py build
 idf.py -p COM7 flash monitor     # your board's COM port
 ```
@@ -183,8 +186,6 @@ Prompt `engine>` on UART0 (115200 baud):
   so a full program (up to 128 objects / 300 links) persists with headroom.
   Credentials and the program are stored in NVS (plaintext; enable NVS encryption
   if required). A full erase or partition change wipes NVS — **Backup** first.
-- On **dual-core boards (S3, WROOM)** the scan is pinned to its own CPU core while
-  Wi-Fi, the web server and BACnet run on the other, so network bursts don't
-  disturb scan timing; the single-core **C6** runs everything on one core
-  (behaviour unchanged).
+- The scan is pinned to its own CPU core while Wi-Fi, the web server and BACnet run
+  on the other, so network bursts don't disturb scan timing.
 - Voltage-scaled analog input and HSV colour are left for later.

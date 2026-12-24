@@ -1,5 +1,7 @@
 # The Control Engine — How It Works, and How Execution Is Deterministic
 
+> **ESP_Engine 1.x** (last release 1.8.3; ESP32-C6, ESP32-WROOM, ESP32-S3). For 2.x, see [the 2.x documentation](../v2/CONTROL_ENGINE.md).
+
 This document explains the internals of the ESP_Engine **control engine**: the data
 model, the per-scan execution loop, the program lifecycle, and — in detail — how
 **deterministic execution order** is achieved so that a change at an input reaches the
@@ -9,7 +11,7 @@ arranged on the wiresheet.
 It is a companion to the [User Guide](USER_GUIDE.md) (operation), the
 [Object Guide](OBJECT_GUIDE.md) (every object and slot), and the
 [Formula Guide](FORMULA_GUIDE.md) (the Formula block's expression language). All code references point at
-[`main/engine.c`](../main/engine.c) and [`main/engine.h`](../main/engine.h).
+[`main/engine.c`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c) and [`main/engine.h`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.h).
 
 ---
 
@@ -37,7 +39,7 @@ drag a slider) ends up mutating that struct and re-persisting it.
 
 ## 2. The data model
 
-Defined in [`engine.h`](../main/engine.h). The entire program is one `program_t`:
+Defined in [`engine.h`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.h). The entire program is one `program_t`:
 
 ```c
 typedef struct {
@@ -132,7 +134,7 @@ searching for the object every cycle (see §3).
 
 ## 3. The scan loop
 
-The scan task — [`scan_task()`](../main/engine.c:162) — wakes every `scan_ms`, takes the
+The scan task — [`scan_task()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L162) — wakes every `scan_ms`, takes the
 program lock, runs one scan, measures it, and sleeps to the next period with
 `vTaskDelayUntil` (fixed cadence, not fixed delay):
 
@@ -149,7 +151,7 @@ for (;;) {
 }
 ```
 
-The scan itself — [`run_scan()`](../main/engine.c:139) — is a single pass over the objects
+The scan itself — [`run_scan()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L139) — is a single pass over the objects
 **in execution order** (`exec[]`). For each object it **pulls** its wired inputs from the
 sources' *current* values, calls `eval()`, then clamps any non-finite float output:
 
@@ -178,7 +180,7 @@ Three details to note:
   scan's** value. Execution **order** therefore decides latency — which is exactly what §4
   controls.
 - **The input pull is O(objects + links), not O(objects × links).** `build_link_index()`
-  ([engine.c:53](../main/engine.c:53)) precomputes, per execution position `k`, the slice
+  ([engine.c:53](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L53)) precomputes, per execution position `k`, the slice
   `exec_link[exec_link_ofs[k] .. exec_link_ofs[k+1])` of links whose destination is that
   object, and resolves each link's `src_idx`/`dst_idx`. The scan never calls `find_obj()`.
 - **NaN/Inf containment.** Overflow, `0/0`, or a bad external write can produce a non-finite
@@ -226,13 +228,13 @@ on to the output.
 > **Result: input→output latency = exactly one scan period for any acyclic signal path,
 > independent of wiresheet arrangement.**
 
-This is computed once per edit in [`compute_exec()`](../main/engine.c:134), which just calls
-[`topo_order()`](../main/engine.c:101) and then `build_link_index()`. The hot path
+This is computed once per edit in [`compute_exec()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L134), which just calls
+[`topo_order()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L101) and then `build_link_index()`. The hot path
 (`run_scan`) is **unchanged** — the behaviour falls out of the ordering alone.
 
 ### 4.3 The algorithm — Kahn's sort, made deterministic
 
-[`topo_order()`](../main/engine.c:101) is Kahn's topological sort with a deterministic
+[`topo_order()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L101) is Kahn's topological sort with a deterministic
 tie-break and a cycle-break:
 
 1. **Compute in-degrees.** `indeg[v]` = number of links into `v` from a **different**
@@ -241,7 +243,7 @@ tie-break and a cycle-break:
 
 2. **Repeatedly emit the best ready object.** An object is *ready* when `indeg == 0` (all
    its feeders have already been placed). Among the ready objects, emit the one with the
-   **smallest key `(category, order, id)`** ([`exec_key_less`](../main/engine.c:83)), append
+   **smallest key `(category, order, id)`** ([`exec_key_less`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L83)), append
    its index to `exec[]`, and decrement `indeg` for each of its link successors; any that
    reaches 0 becomes ready.
 
@@ -297,7 +299,7 @@ per-edit ordering got smarter. **Scan cost is unchanged.**
 
 ### 4.6 Observing the order: `GET /api/exec`
 
-[`engine_exec_json()`](../main/engine.c:400) exposes the resolved order and the feedback
+[`engine_exec_json()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L400) exposes the resolved order and the feedback
 edges so the result is verifiable and the UI can flag loops:
 
 ```json
@@ -315,7 +317,7 @@ became 1-scan unit delays. A pure DAG reports `backEdges: []`.
 
 ### 5.1 Apply (hot-swap)
 
-[`engine_apply_json()`](../main/engine.c:557) turns a posted program into the running one
+[`engine_apply_json()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L557) turns a posted program into the running one
 without stopping the scan:
 
 1. **Allocate a new `program_t` (`np`)** pinned to internal SRAM (see §6).
@@ -351,7 +353,7 @@ because the pointer swap happens under `s_lock`.
 
 Edits are frequent (a drag fires one "move" per object; a slider writes per step), and each
 persist rebuilds the whole-program JSON and commits an NVS blob (a flash erase/write). So
-[`persist_task()`](../main/engine.c:227) **debounces**: an edit pokes the task, which writes
+[`persist_task()`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/engine.c#L227) **debounces**: an edit pokes the task, which writes
 **once after 1 s of quiet**. A burst of edits collapses to a single flash write ~1 s after
 the last one. The in-memory program already changed synchronously under `s_lock`, so the UI
 and `/ws` reflect the change immediately — only the flash write is deferred.

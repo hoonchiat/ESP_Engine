@@ -1,10 +1,12 @@
+# ---- Target: ESP32-S3 only (see also sdkconfig.defaults.esp32s3) ----
+CONFIG_IDF_TARGET="esp32s3"
+
 # ---- Console on UART0 (CH340K USB-UART bridge, e.g. COM7) ----
 # Route logs + the REPL to the same UART the flasher/monitor uses.
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 
 # ---- Flash / partitions ----
 # Custom table enlarges NVS so a full program (objects+links) persists.
-# Target is chosen by `idf.py set-target` (esp32c6 | esp32), not pinned here.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

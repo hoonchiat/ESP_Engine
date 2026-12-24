@@ -4,7 +4,7 @@ Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controll
 
 ## Use it
 
-1. Open the wiresheet and press **AI**. The button appears on firmware built with AI_wiresheet: the ESP32-S3 by default, other chips with `idf.py -DAI_WIRESHEET=ON build`.
+1. Open the wiresheet and press **AI**.
 2. Choose an AI service in Settings:
    - **Google Gemini** with an AI Studio key (free or paid)
    - **Anthropic Claude** with an API key
