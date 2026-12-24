@@ -249,7 +249,7 @@ Comparisons give `1`/`0`, so logic is just arithmetic on those (assume inputs ar
 | `X*W + Y*(1-W)` | crossfade `Y`→`X` by live fraction `W` (0–1) |
 | `clamp(a*X + b, c, d)` | tunable gain `a`, offset `b`, output limits `c`,`d` |
 
-### 4.1 Showcases for the new inputs & params (v1.8.3)
+### 4.1 Showcases for `W` and the params `a`–`d`
 
 The 4th input `W` and the tunable params `a`–`d` unlock patterns that three inputs and
 literal-only constants made awkward. **Every result below is computed by the engine.**
@@ -507,8 +507,7 @@ Reach for a purpose-built block when you need memory, timing, or more I/O:
 
 ---
 
-*Implementation: [`main/expr.c`](../main/expr.c) (compiler + evaluator),
-[`main/objects.c`](../main/objects.c) (the Formula object). Introduced in v1.8.0;
-4th input `W` and tunable params `a`–`d` added in v1.8.3.*
+*Implementation: [`main/expr.c`](../../main/expr.c) (compiler + evaluator),
+[`main/objects.c`](../../main/objects.c) (the Formula object).*
 
-*Companion docs: [User Guide](USER_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [README](../README.md)*
+*Companion docs: [User Guide](USER_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [README](../../README.md)*

@@ -29,7 +29,7 @@ extern "C" {
 #define BACNET_N_AO      8
 #else
 #define BACNET_N_INPUTS  8
-#define BACNET_N_AO      2           /* the ESP32's two DAC channels */
+#define BACNET_N_AO      2           /* as in 1.x */
 #endif
 #define BACNET_N_OTHER   8           /* AV, BO and BV */
 #define BACNET_N_OBJS    (2 * BACNET_N_INPUTS + BACNET_N_AO + 3 * BACNET_N_OTHER)

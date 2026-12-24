@@ -360,7 +360,7 @@ void bacnet_bridge_init(void) {
     s_rt.dm_password = s_dm_pw;
     s_rt.cov = &s_cov;   // DS-COV-B subscription sink (SubscribeCOV -> SimpleACK)
 
-    // BACnet rx + mgr belong to the network stack -> network core (no-op on C6).
+    // BACnet rx + mgr belong to the network stack -> network core.
     xTaskCreatePinnedToCore(mgr_task, "bacnet_mgr", 4096, NULL, 5, NULL, CORE_NET);
 }
 

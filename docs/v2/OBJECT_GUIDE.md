@@ -35,13 +35,11 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
   is applied **immediately** too (`POST /api/edit`) — there is no Program step.
   **Undo / Redo** (Ctrl+Z / Ctrl+Y, 2-level) reverses recent changes.
 
-**Per-target availability**
-- `AnalogOutput` exists on **every** target, so logic ports across chips. On the
-  ESP32-WROOM it also drives a physical **DAC** pin; on the C6/S3 (no DAC) the
-  `pin` slot is inert and it acts purely as a commandable **BACnet AO** point.
-- `RgbLed`'s default `pin` is **8** on the C6 and **48** on the S3.
-- The library and pin dropdowns always reflect the board you flashed (read from
-  `/api/meta`).
+**On the ESP32-S3**
+- `AnalogOutput` is a commandable **BACnet AO** point. The chip has no DAC, so its
+  `pin` slot is unused.
+- `RgbLed`'s default `pin` is **48**.
+- The library and pin dropdowns are read from the device (`/api/meta`).
 
 ---
 
@@ -80,15 +78,14 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **Formula** | Control | `X`,`Y`,`Z`,`W` float | `out` float | Evaluate a typed math expression `out = f(X,Y,Z,W)` (tunable params `a`–`d`) |
 | **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
 | **RgbLed** | Outputs | `r`,`g`,`b` float | — | Drive a WS2812 LED/strip |
-| **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable AO; DAC output 0–255 on WROOM (16-level priority) |
+| **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable BACnet AO (16-level priority) |
 | **BACnetServer** | BACnet | — | `online` bool | Configure/enable BACnet/IP |
 | **BACnetAV** | BACnet | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable Analog Value (priority array) |
 | **BACnetBV** | BACnet | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Commandable Binary Value (priority array) |
 | **RemoteAnalogInput** / **RemoteBinaryInput** | Remote | — | `out`,`online` | Read a slot on a peer unit (float / bool) |
 | **RemoteAnalogOutput** / **RemoteBinaryOutput** | Remote | `in`,`enable` | `online` | Write a slot on a peer unit (float / bool) |
 
-† On the WROOM `AnalogOutput` also drives a physical DAC pin; on the C6/S3 it is
-a commandable BACnet-AO point with an inert `pin`. Each slot table below lists
+† `AnalogOutput` is a commandable BACnet AO point; its `pin` is unused. Each slot table below lists
 **default** values exactly as the firmware ships them.
 
 ---
@@ -103,7 +100,7 @@ Reads a digital pin each scan and outputs its level (optionally inverted).
 | `pin` | config | float | −1 | GPIO to read (−1 = unset) |
 | `pull` | config | float | 1 | Internal resistor: 0 = none, **1 = pull-up**, 2 = pull-down |
 | `invert` | config | bool | false | If true, `out = NOT level` (for active-low wiring, e.g. a button to GND) |
-| `biInst` | config | float | −1 | BACnet **BI** instance 0–7 to publish to (−1 = don't publish) |
+| `biInst` | config | float | −1 | BACnet **BI** instance 0–15 to publish to (−1 = don't publish) |
 | `out` | out | bool | — | The (optionally inverted) pin level |
 
 *Example — a BOOT button to GND:* `pull` = 1, `invert` = true → `out` is true
@@ -116,12 +113,12 @@ Reads an ADC1 channel each scan. Output is the **raw 12-bit code 0–4095** at
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `pin` | config | float | −1 | ADC-capable GPIO (dropdown shows valid ones for your chip) |
-| `aiInst` | config | float | −1 | BACnet **AI** instance 0–7 (−1 = don't publish) |
+| `aiInst` | config | float | −1 | BACnet **AI** instance 0–15 (−1 = don't publish) |
 | `out` | out | float | — | Raw ADC reading, 0–4095 |
 | `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
 
 > Scale it yourself downstream (e.g. `Reset` for a linear map, `Subtract`/`Add`,
-> or a `RateLimiter` for smoothing). ADC GPIOs: C6 = 0–6, WROOM = 32–39, S3 = 1–10.
+> or a `RateLimiter` for smoothing). ADC GPIOs: 1, 2, 4–10.
 
 ---
 
@@ -353,35 +350,33 @@ to **0–255**. All pixels show the same colour.
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `pin` | config | float | **8** (C6) / **48** (S3) | WS2812 data GPIO |
+| `pin` | config | float | **48** | WS2812 data GPIO |
 | `num` | config | float | 1 | Number of LEDs (1–16) |
 | `r` | in | float | 0 | Red, 0–255 |
 | `g` | in | float | 0 | Green, 0–255 |
 | `b` | in | float | 0 | Blue, 0–255 |
 
-> On the WROOM (no onboard LED) set `pin` to your external data line. On the
-> YD-ESP32-S3, bridge the **"RGB" solder jumper** if the onboard LED stays dark —
+> On the YD-ESP32-S3, bridge the **"RGB" solder jumper** if the onboard LED stays dark —
 > see the User Guide §10.
 
-### AnalogOutput — commandable AO (DAC on WROOM)
+### AnalogOutput — commandable AO
 A commandable analog output driven by the effective (priority-resolved) value.
-Available on **every** target so logic restores across chips. On the ESP32-WROOM
-it also writes an 8-bit **DAC** pin; on the C6/S3 there is no DAC, so the `pin`
-slot is inert and the object acts purely as a commandable **BACnet AO** point.
+The ESP32-S3 has no DAC, so the `pin` slot is unused and the object is a commandable
+**BACnet AO** point.
 Commandable — see the priority model above.
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `pin` | config | float | 25 | DAC GPIO on WROOM: **25** (DAC0) or **26** (DAC1); inert on C6/S3 |
-| `aoInst` | config | float | −1 | BACnet **AO** instance **0–1** (−1 = don't publish / resolve locally) |
-| `in1` | in | float | 0 | Value for **priority 1** (DAC code 0–255 on WROOM) |
+| `pin` | config | float | 25 | Unused; kept so that 1.x backups load |
+| `aoInst` | config | float | −1 | BACnet **AO** instance **0–7** (−1 = don't publish / resolve locally) |
+| `in1` | in | float | 0 | Value for **priority 1** |
 | `en1` | in | bool | true | Enable gate for priority 1 (**default on**: a wired `in1` commands; set false to relinquish) |
 | `in5` | in | float | 0 | Value for **priority 5** |
 | `en5` | in | bool | true | Enable gate for priority 5 |
 | `in16` | in | float | 0 | Value for **priority 16** |
 | `en16` | in | bool | true | Enable gate for priority 16 |
 | `relinqDef` | config | float | 0 | Fallback value when all priorities are relinquished |
-| `out` | out | float | — | Effective value (DAC code 0–255 on WROOM; raw command on C6/S3) |
+| `out` | out | float | — | Effective value |
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
 | `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
 
@@ -463,10 +458,10 @@ The boolean counterpart of `BACnetAV`.
 
 | To expose… | Use | Set |
 | --- | --- | --- |
-| An analog input reading | `AnalogInput` | `aiInst` = 0–7 → **AI** |
-| A binary input state | `BinaryInput` | `biInst` = 0–7 → **BI** |
+| An analog input reading | `AnalogInput` | `aiInst` = 0–15 → **AI** |
+| A binary input state | `BinaryInput` | `biInst` = 0–15 → **BI** |
 | A binary output state | `BinaryOutput` | `boInst` = 0–7 → **BO** |
-| A commandable analog output (+ DAC on WROOM) | `AnalogOutput` | `aoInst` = 0–1 → **AO** |
+| A commandable analog output | `AnalogOutput` | `aoInst` = 0–7 → **AO** |
 | A commandable analog value | `BACnetAV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
 | A commandable binary value | `BACnetBV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
 
@@ -520,4 +515,4 @@ periodic refresh so it survives a peer reboot).
 
 ---
 
-*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
+*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*

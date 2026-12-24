@@ -1,5 +1,4 @@
-# ESP32-S3-only overrides (auto-merged on top of sdkconfig.defaults for this
-# target). The ESP32-C6/WROOM ignore this file.
+# ESP32-S3 settings (ESP-IDF merges them on top of sdkconfig.defaults).
 
 # Instruction cache: the S3 default is 16 KB / 32 B line. The real-time control
 # scan runs on APP_CPU (core 1) while Wi-Fi / lwIP / httpd run on PRO_CPU

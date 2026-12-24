@@ -126,7 +126,7 @@ static bool rate_limited(httpd_req_t *req) {
 static char *s_meta_cache = NULL;   // built lazily on first request; lives for the program
 static char *build_meta_json(void) {
     cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "chip", CONFIG_IDF_TARGET);   // "esp32c6" | "esp32" ...
+    cJSON_AddStringToObject(root, "chip", CONFIG_IDF_TARGET);   // "esp32s3"
     cJSON_AddStringToObject(root, "version", ESP_ENGINE_VERSION);
     cJSON *types = cJSON_AddArrayToObject(root, "types");
     for (int i = 0; i < obj_type_count(); i++) {
@@ -840,7 +840,7 @@ void web_api_register(httpd_handle_t server) {
     httpd_register_uri_handler(server, &board);
 #endif
     // Pin the live-value broadcaster to the network core so its periodic JSON
-    // build + async sends never land on the engine core (no-op on C6).
+    // build + async sends never land on the engine core.
     xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, CORE_NET);
     // Build the static meta JSON NOW, during init, while heap is plentiful. Building it
     // lazily on the first HTTP request can land at steady state (WS + net tasks live),

@@ -2,14 +2,14 @@
 
 ESP_Engine is a LAN-connected control engine: it drives physical outputs and shares
 live data with other units, and its operator drives it from a browser on the same
-network. This document describes the intended trust model, what v1.6.1, v1.7.0 and
-v1.7.1 hardened, and the roadmap for the rest.
+network. This document describes the intended trust model, what the
+firmware protects against, and the roadmap for the rest.
 
 ## Trust model
 
 - **The device API is unauthenticated by default; an optional device token gates
   changes.** Out of the box, any host that can reach the unit on port 80 can read its
-  configuration and change it. As of **v1.7.0** you can set a **device token** — over
+  configuration and change it. You can set a **device token** — over
   the serial console or during flashing — that makes every state-changing write require
   that token, while reads stay open (see the
   **[Device Token Guide](DEVICE_TOKEN_GUIDE.md)**). Whether or not a token is set, treat
@@ -25,9 +25,9 @@ v1.7.1 hardened, and the roadmap for the rest.
   not encrypted by default. A party with physical access to the flash can recover them.
   Flash encryption / Secure Boot are not enabled in the stock build.
 
-## What v1.6.1 hardened
+## Browser protection
 
-v1.6.1 is a defence-in-depth pass that closes the ways a **browser on another origin**
+These close the ways a **browser on another origin**
 could act on the unit, without changing how operators use it:
 
 - **CSRF protection:** every state-changing `POST` (and the `/ws` upgrade) rejects a
@@ -44,14 +44,8 @@ could act on the unit, without changing how operators use it:
 - **Credential hygiene:** `/api/status` no longer reads the Wi-Fi passphrase into memory;
   IP parsing on the peer endpoints is stricter.
 
-## What v1.7.0 hardened
+## Access control and containment
 
-v1.7.0 adds the first on-device access control, plus containment for the peer-sharing
-and write paths:
-
-- **AI_wiresheet key:** the AI service's API key lives in the browser and is never sent to
-  the device. Because the page is plain HTTP, an attacker who can alter traffic on the LAN
-  could change the page and read the key, so use one with a spending limit.
 - **Device token (bearer / cluster key):** an optional shared token, set over the serial
   console (`auth set <token>`) or during flashing, and stored in NVS. When set, every
   state-changing endpoint requires `Authorization: Bearer <token>`; reads and `/ws` stay
@@ -68,7 +62,13 @@ and write paths:
   (a drag, a slider sweep) collapses into a single flash commit ~1 s after the last
   change — so rapid or hostile writes cannot amplify into flash wear.
 
-## What v1.7.1 hardened
+## AI_wiresheet
+
+- **AI_wiresheet key:** the AI service's API key lives in the browser and is never sent to
+  the device. Because the page is plain HTTP, an attacker who can alter traffic on the LAN
+  could change the page and read the key, so use one with a spending limit.
+
+## Program writes
 
 - **A malformed program write can no longer wipe the running logic:** a
   `POST /api/program` whose body has no (or a malformed) `"objects"` array is rejected

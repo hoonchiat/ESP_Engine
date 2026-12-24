@@ -1,5 +1,7 @@
 # BACnet Priority Guide — commandable outputs & values
 
+> **ESP_Engine 1.x** (last release 1.8.3; ESP32-C6, ESP32-WROOM, ESP32-S3). For 2.x, see [the 2.x documentation](../v2/PRIORITY_GUIDE.md).
+
 How ESP_Engine's **commandable** BACnet objects arbitrate between the control engine
 and a BMS using the BACnet **16-level priority array**, with worked examples.
 
@@ -183,10 +185,10 @@ A BMS client sees a fully standard commandable object:
 ---
 
 *Implementation: the array + arbitration live in
-[`components/bacnet/bacnet_objects.c`](../components/bacnet/bacnet_objects.c)
+[`components/bacnet/bacnet_objects.c`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/components/bacnet/bacnet_objects.c)
 (`effective()`, `io_set_priority()`, `bacnet_objects_active_priority()`); the engine
-commands slots 1/5/16 through [`main/bacnet_bridge.c`](../main/bacnet_bridge.c)
+commands slots 1/5/16 through [`main/bacnet_bridge.c`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/bacnet_bridge.c)
 (`bacnet_cmd`) from the `inP`/`enP` logic in
-[`main/objects.c`](../main/objects.c).*
+[`main/objects.c`](https://github.com/hoonchiat/ESP_Engine/blob/v1.8.3/main/objects.c).*
 
-*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [User Guide](USER_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../README.md)*
+*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [User Guide](USER_GUIDE.md) · [BACnet PICS](PICS.md) · [README](README.md)*

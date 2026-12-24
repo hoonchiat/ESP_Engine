@@ -34,7 +34,6 @@ idf_component_register(
         esp_adc
         esp_driver_gpio
         esp_driver_rmt
-        esp_driver_dac
         json
         bacnet
         lwip

@@ -1,6 +1,6 @@
-// hwsim.c - simulated GPIO / ADC / RMT (WS2812) / DAC for the Windows port.
+// hwsim.c - simulated GPIO / ADC / RMT (WS2812) for the Windows port.
 // No real hardware: GPIO levels live in a RAM table, ADC reads return a settable
-// simulated raw count, LED/DAC writes are recorded but otherwise inert.
+// simulated raw count, LED writes are recorded but otherwise inert.
 #include <stdint.h>
 #include <stddef.h>
 #include "esp_err.h"
@@ -8,7 +8,6 @@
 #include "esp_adc/adc_oneshot.h"
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
-#include "driver/dac_oneshot.h"
 
 // ---- GPIO ----------------------------------------------------------------
 #define SIM_PINS 64
@@ -71,11 +70,3 @@ esp_err_t rmt_new_bytes_encoder(const rmt_bytes_encoder_config_t *cfg, rmt_encod
     (void)cfg; *out = (rmt_encoder_handle_t)&s_rmt_enc_dummy; return ESP_OK;
 }
 esp_err_t rmt_del_encoder(rmt_encoder_handle_t enc) { (void)enc; return ESP_OK; }
-
-// ---- DAC (unused unless SOC_DAC_SUPPORTED) -------------------------------
-static int s_dac_dummy;
-esp_err_t dac_oneshot_new_channel(const dac_oneshot_config_t *cfg, dac_oneshot_handle_t *out) {
-    (void)cfg; *out = (dac_oneshot_handle_t)&s_dac_dummy; return ESP_OK;
-}
-esp_err_t dac_oneshot_del_channel(dac_oneshot_handle_t h) { (void)h; return ESP_OK; }
-esp_err_t dac_oneshot_output_voltage(dac_oneshot_handle_t h, uint8_t value) { (void)h; (void)value; return ESP_OK; }

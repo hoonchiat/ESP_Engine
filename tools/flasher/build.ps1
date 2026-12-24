@@ -3,13 +3,11 @@
 # you pick a firmware VERSION, reads the connected chip, and flashes the matching
 # build (Web Serial, offline, self-contained).
 #
-# Stage firmware after building each target (from the project root), e.g. for v1.0.0:
-#   idf.py set-target esp32c6 ; idf.py build
+# Stage firmware after building (from the project root), e.g. for v2.0.0:
+#   idf.py set-target esp32s3 ; idf.py build
 #     copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
-#          build\ESP_Engine.bin   ->  tools\flasher\fw\1.0.0\c6\
-#   idf.py set-target esp32    ; idf.py build   (same three -> tools\flasher\fw\1.0.0\esp32\)
-#   idf.py set-target esp32s3  ; idf.py build   (same three -> tools\flasher\fw\1.0.0\s3\)
-# A future release just adds a new folder, e.g. fw\1.1.0\c6\, and reruns this script.
+#          build\ESP_Engine.bin   ->  tools\flasher\fw\2.0.0\s3\
+# The c6 and esp32 folders are only for 1.x firmware (last release: 1.8.3).
 # Then:  powershell -ExecutionPolicy Bypass -File .\build.ps1
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot

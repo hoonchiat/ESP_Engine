@@ -1,8 +1,8 @@
 // board_io.h - board-point I/O interface: 16 universal inputs, 8 analog outputs,
 // 8 digital outputs.
 //
-// Compiled in when ESP_ENGINE_BOARD_IO is defined: by default on the ESP32-S3, on other
-// chips with `idf.py -DAI_WIRESHEET=ON build`. Until the board exists, board_io_bench.c
+// Compiled in when ESP_ENGINE_BOARD_IO is defined: by default, off with
+// `idf.py -DAI_WIRESHEET=OFF build`. Until the board exists, board_io_bench.c
 // implements it with typed-in readings; the hardware driver (input mux + ADC, external
 // DAC, latched DO) will implement the same calls later.
 //

@@ -1,4 +1,4 @@
-// Force-included for the simulator build. Same single-core shape as the C6.
+// Force-included for the simulator build. Single-core, like the Windows build.
 #pragma once
 #define CONFIG_IDF_TARGET "sim"
 #define CONFIG_FREERTOS_UNICORE 1

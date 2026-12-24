@@ -775,10 +775,7 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
             int pin = (int)o->slots[ps].v.f;
             if      (strcmp(t->name, "AnalogInput") == 0)  { if (!pin_is_adc(pin)) { emsg = "pin is not an ADC-capable GPIO on this chip"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; } }
             else if (strcmp(t->name, "AnalogOutput") == 0) {
-                // AnalogOutput's pin is a DAC channel (WROOM) or inert (C6/S3), not a generic GPIO.
-#if SOC_DAC_SUPPORTED
-                if (pin != 25 && pin != 26) { emsg = "AnalogOutput pin must be GPIO25 or 26 (DAC)"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; }
-#endif
+                // AnalogOutput's pin is unused (the ESP32-S3 has no DAC), so any value is fine.
             }
             else                                           { if (!pin_is_dio(pin)) { emsg = "pin is not a valid digital GPIO on this chip"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; } }
         }
@@ -796,17 +793,13 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
     for (uint16_t i = 0; i < np->obj_count; i++) {
         const obj_type_t *ti = obj_type(np->objs[i].type);
         int pi = slot_index(ti, "pin"); if (pi < 0) continue;
-#if !SOC_DAC_SUPPORTED
-        if (strcmp(ti->name, "AnalogOutput") == 0) continue;   // inert pin: never conflicts on non-DAC chips
-#endif
+        if (strcmp(ti->name, "AnalogOutput") == 0) continue;   // unused pin: never conflicts
         int a = (int)np->objs[i].slots[pi].v.f;
         if (a < 0) continue;                                   // pin = -1 => disabled, never conflicts
         for (uint16_t j = i + 1; j < np->obj_count; j++) {
             const obj_type_t *tj = obj_type(np->objs[j].type);
             int pj = slot_index(tj, "pin"); if (pj < 0) continue;
-#if !SOC_DAC_SUPPORTED
             if (strcmp(tj->name, "AnalogOutput") == 0) continue;
-#endif
             if ((int)np->objs[j].slots[pj].v.f == a) { emsg = "two objects share a pin"; edet_name = np->objs[j].name; edet_id = np->objs[j].id; edet_slot = "pin"; edet_val = a; edet_hasval = 1; goto fail; }
         }
     }
@@ -1147,21 +1140,14 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
     if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {   // pin = -1 => object disabled, no pin check
         int pin = (int)o->slots[ps].v.f;
         bool inert_ao = false;
-#if !SOC_DAC_SUPPORTED
         if (strcmp(t->name, "AnalogOutput") == 0) inert_ao = true;   // inert pin: never conflicts
-#endif
         if (!inert_ao) {
             if      (strcmp(t->name, "AnalogInput") == 0) { if (!pin_is_adc(pin)) { snprintf(err, errlen, "pin %d is not an ADC-capable GPIO on this chip", pin); return err; } }
-#if SOC_DAC_SUPPORTED
-            else if (strcmp(t->name, "AnalogOutput") == 0){ if (pin != 25 && pin != 26) { snprintf(err, errlen, "AnalogOutput pin must be GPIO25 or 26 (DAC)"); return err; } }
-#endif
             else                                          { if (!pin_is_dio(pin)) { snprintf(err, errlen, "pin %d is not a valid digital GPIO on this chip", pin); return err; } }
             for (uint16_t j = 0; j < p->obj_count; j++) {
                 const obj_type_t *tj = obj_type(p->objs[j].type);
                 int pj = slot_index(tj, "pin"); if (pj < 0) continue;
-#if !SOC_DAC_SUPPORTED
                 if (strcmp(tj->name, "AnalogOutput") == 0) continue;
-#endif
                 if ((int)p->objs[j].slots[pj].v.f == pin) { snprintf(err, errlen, "pin %d is already used by '%s'", pin, p->objs[j].name); return err; }
             }
         }
@@ -1326,7 +1312,7 @@ void engine_init(void) {
     if (s_prog) { s_prog->scan_ms = 50; compute_exec(s_prog); }
 
     // Pin the scan to its own core on dual-core parts (no-op on the single-core
-    // C6); keeps the control loop off the core running Wi-Fi / lwIP / httpd.
+    // host build); keeps the control loop off the core running Wi-Fi / lwIP / httpd.
     xTaskCreatePinnedToCore(scan_task, "engine_scan", 4096, NULL, 5, NULL, CORE_ENGINE);
 
     // Debounced NVS writer, created BEFORE the boot-load below so its persist_schedule()
