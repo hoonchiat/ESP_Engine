@@ -156,4 +156,5 @@ else()
     # -Wno-pointer-sign: Winsock's send/recv take char* buffers where the ESP socket
     # code passes uint8_t* (lwIP uses void*). Benign, and the ESP sources are unedited.
     target_compile_options(web_engine PRIVATE -Wall -Wno-pointer-sign)
+    target_link_options(web_engine PRIVATE -static)   # no MinGW DLLs needed on the PC
 endif()
