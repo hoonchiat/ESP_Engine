@@ -1,31 +1,31 @@
 #aiPanel [hidden]{display:none!important}
-#aiPanel{flex:0 0 340px;display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
+#aiPanel{flex:0 0 calc(340px*var(--fs));display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
 #aiPanel .ai-head{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);font-weight:700}
 #aiPanel .ai-head span{flex:1}
-#aiPanel button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;font:600 12px system-ui,sans-serif}
+#aiPanel button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;font:600 calc(12px*var(--fs)) system-ui,sans-serif}
 #aiPanel button:hover{border-color:var(--accent)}
 #aiPanel button.go{background:var(--accent2);border-color:var(--accent2);color:#fff}
 #aiPanel button:disabled{opacity:.45;cursor:not-allowed}
 #aiPanel .ai-log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
-#aiPanel .ai-you{align-self:flex-end;max-width:90%;background:#1f3a5f;border-radius:10px 10px 2px 10px;padding:7px 10px;white-space:pre-wrap}
+#aiPanel .ai-you{align-self:flex-end;max-width:90%;background:var(--you);border-radius:10px 10px 2px 10px;padding:7px 10px;white-space:pre-wrap}
 #aiPanel .ai-it{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
 #aiPanel .ai-it.ok{border-left:3px solid var(--good)} #aiPanel .ai-it.bad{border-left:3px solid var(--bad)}
 #aiPanel .ai-it p{margin:0 0 6px;white-space:pre-wrap} #aiPanel .ai-it p:last-child{margin:0}
-#aiPanel .ai-it h4{margin:9px 0 3px;font-size:12px} #aiPanel .ai-it ul{margin:0;padding-left:17px}
+#aiPanel .ai-it h4{margin:9px 0 3px;font-size:calc(12px*var(--fs))} #aiPanel .ai-it ul{margin:0;padding-left:17px}
 #aiPanel .ai-it summary{cursor:pointer;margin-top:8px;color:var(--mut)}
 #aiPanel .ai-it .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
 #aiPanel .ai-wait{color:var(--mut)}
 #aiPanel .ai-ask{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
-#aiPanel textarea,#aiPanel input,#aiPanel select{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:13px/1.4 system-ui,sans-serif}
+#aiPanel textarea,#aiPanel input,#aiPanel select{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:calc(13px*var(--fs))/1.4 system-ui,sans-serif}
 #aiPanel textarea{resize:vertical;min-height:62px}
 #aiPanel .ai-set{padding:12px;overflow:auto;flex:1} #aiPanel .ai-set label{display:block;margin:0 0 11px;color:var(--mut)}
 #aiPanel .ai-set label>input:not([type=checkbox]),#aiPanel .ai-set label>select{margin-top:4px}
 #aiPanel .ai-set input[type=checkbox]{width:auto;margin-right:6px;vertical-align:middle}
 #aiPanel .ai-set p{color:var(--mut);margin:0 0 11px} #aiPanel .ai-set a{color:var(--float)}
-#aiPanel .ai-it.plan{border-left:3px solid var(--accent)} #aiPanel .ai-it.review{border-left:3px solid #d29922} #aiPanel .ai-it[inert]{opacity:.6}
-#aiPanel .ai-io{width:100%;border-collapse:collapse;font-size:12px} #aiPanel .ai-io td{padding:3px 6px 3px 0;border-top:1px solid var(--line);vertical-align:top}
+#aiPanel .ai-it.plan{border-left:3px solid var(--accent)} #aiPanel .ai-it.review{border-left:3px solid var(--out)} #aiPanel .ai-it[inert]{opacity:.6}
+#aiPanel .ai-io{width:100%;border-collapse:collapse;font-size:calc(12px*var(--fs))} #aiPanel .ai-io td{padding:3px 6px 3px 0;border-top:1px solid var(--line);vertical-align:top}
 #aiPanel .ai-io td:first-child{font-weight:600;white-space:nowrap} #aiPanel .ai-io td:last-child,#aiPanel i{color:var(--mut)}
 #aiPanel fieldset{border:0;margin:12px 0 0;padding:0;min-width:0} #aiPanel legend{font-weight:600;padding:0;margin-bottom:3px}
 #aiPanel fieldset label{display:block;padding:3px 0 3px 21px;text-indent:-21px;cursor:pointer} #aiPanel fieldset label input{width:auto;margin:0 8px 0 0;vertical-align:-2px}
 #aiPanel fieldset>input{margin-top:4px}
-@media (max-width:900px){#aiPanel{position:fixed;inset:49px 0 0 auto;width:min(340px,100vw);z-index:50}}
+@media (max-width:900px){#aiPanel{position:fixed;inset:49px 0 0 auto;width:min(calc(340px*var(--fs)),100vw);z-index:50}}

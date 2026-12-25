@@ -17,6 +17,8 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   without a restart. Unchanged objects keep their timers, PID state and outputs; an output
   that nothing drives any more is switched off. `/api/program` now carries `rev`; a stale
   `rev` gets 409.
+- **Light and dark style** for the whole page, and a **text size** choice from 85% to 150%.
+  Each browser remembers its own.
 - **Links go around objects** on the wiresheet (`main/route.js`).
 - **Board points** `UniversalInput`, `UniversalContact`, `BoardAnalogOutput` and
   `BoardBinaryOutput` (16 UI, 8 AO, 8 DO) in AI_wiresheet builds, with typed-in readings
