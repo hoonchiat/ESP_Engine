@@ -22,7 +22,7 @@
 #aiPanel .ai-set label>input:not([type=checkbox]),#aiPanel .ai-set label>select{margin-top:4px}
 #aiPanel .ai-set input[type=checkbox]{width:auto;margin-right:6px;vertical-align:middle}
 #aiPanel .ai-set p{color:var(--mut);margin:0 0 11px} #aiPanel .ai-set a{color:var(--float)}
-#aiPanel .ai-it.plan{border-left:3px solid var(--accent)} #aiPanel .ai-it[inert]{opacity:.6}
+#aiPanel .ai-it.plan{border-left:3px solid var(--accent)} #aiPanel .ai-it.review{border-left:3px solid #d29922} #aiPanel .ai-it[inert]{opacity:.6}
 #aiPanel .ai-io{width:100%;border-collapse:collapse;font-size:12px} #aiPanel .ai-io td{padding:3px 6px 3px 0;border-top:1px solid var(--line);vertical-align:top}
 #aiPanel .ai-io td:first-child{font-weight:600;white-space:nowrap} #aiPanel .ai-io td:last-child,#aiPanel i{color:var(--mut)}
 #aiPanel fieldset{border:0;margin:12px 0 0;padding:0;min-width:0} #aiPanel legend{font-weight:600;padding:0;margin-bottom:3px}

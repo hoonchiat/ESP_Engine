@@ -123,7 +123,8 @@ until Ctrl+C.
 1. Start the program and open `http://127.0.0.1:8080/`.
 2. Press **AI**, open **Settings**, choose the AI service and enter your key.
 3. Ask for an application, such as "fan coil unit", choose the options and press **Build it**.
-4. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
+4. Read the changes and the tests, then press **Put it live**.
+5. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
 
 ---
 

@@ -193,8 +193,8 @@ for the full syntax, the params `a`–`d`, and the limit-guard table.
 ### Describe it to the AI
 
 Press **AI** and describe an
-application or a change. It is checked and simulated first, then goes live without
-restarting the engine. **Undo** reverses it. Setup, limits and what is sent where:
+application or a change. It is checked and simulated, then shown to you with its
+tests. **Put it live** sends it to the controller without restarting the engine. **Undo** reverses it. Setup, limits and what is sent where:
 [AI_wiresheet](../../agent/README.md).
 
 ### Cut, copy, paste & duplicate

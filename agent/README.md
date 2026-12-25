@@ -1,6 +1,6 @@
 # AI_wiresheet
 
-Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controller's own web page. The AI writes it, the page checks it and simulates it with the firmware's own engine code, and it goes live on the wiresheet. Nothing needs installing.
+Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controller's own web page. The AI writes it, the page checks it and simulates it with the firmware's own engine code, and it goes live on the wiresheet when you approve it. Nothing needs installing.
 
 ## Use it
 
@@ -20,7 +20,7 @@ Models that run on your own PC are not supported.
 
 A request that is already clear, such as one that names its terminals, is built straight away. So is one that says "you choose".
 
-The browser needs internet access; the controller does not. A change that fails the checks or its own tests is never sent to the controller. One that passes goes live at once. New objects are outlined in green and changed ones in amber. **Undo** reverses the AI's change and keeps edits made since.
+The browser needs internet access; the controller does not. A change that fails the checks or its own tests is never sent to the controller. One that passes is shown to you first, with every change, the assumptions and what each test checks. **Put it live** sends it to the controller, **Discard** drops it, and typing a correction has the AI redo it. Look for what the tests leave out: the AI wrote them itself. If the wiresheet was edited in the meantime, the change is checked again before it goes live. New objects are outlined in green and changed ones in amber. **Undo** reverses the AI's change and keeps edits made since.
 
 **The control engine is not restarted.** Objects the change does not touch keep their timers, PID state and outputs.
 
@@ -75,4 +75,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 90 %. Gemini 3.5 Flash-Lite, a small model, got 15 of 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. A wrong answer is not always caught: check the result card and try the application before you rely on it.
+The target is 90 %. Gemini 3.5 Flash-Lite, a small model, got 15 of 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.

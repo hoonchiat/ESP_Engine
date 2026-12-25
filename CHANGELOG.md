@@ -9,7 +9,7 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 
 ### Added
 - **AI_wiresheet.** Describe an application or a change in the wiresheet page; the AI's
-  answer is checked and simulated in the browser and goes live. For a vague request it
+  answer is checked and simulated in the browser, and goes live when you approve it. For a vague request it
   first gives the I/O list and the choices to make. In the ESP32-S3
   firmware and the Windows program; `-DAI_WIRESHEET=OFF` leaves it out. See `agent/README.md`.
   When a Gemini model is busy or at its limit, another one answers.
