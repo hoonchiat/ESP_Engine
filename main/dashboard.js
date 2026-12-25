@@ -75,7 +75,7 @@
     make(body, w) {
       const d = mk("div", "", body); const s = w.style;
       d.textContent = s.text || "Label";
-      d.style.fontSize = (s.size || 22) + "px";
+      d.style.fontSize = "calc(" + (Number(s.size) || 22) + "px*var(--fs))";
       d.style.fontWeight = s.weight || "700";
       d.style.fontStyle = s.italic ? "italic" : "normal";
       d.style.textAlign = s.align || "left";
@@ -242,7 +242,7 @@
       if (kind === "button") { el = mk("button", "dw-btn", row); el.textContent = "OFF"; }
       else if (kind === "led") { el = mk("div", "dw-led", row); }
       else { el = mk("div", "dw-sw off", row); }
-      const txt = mk("span", "dw-val", row); txt.style.fontSize = "16px";
+      const txt = mk("span", "dw-val", row); txt.style.fontSize = "calc(16px*var(--fs))";
       const reflect = (on) => { set(on); txt.textContent = on ? "ON" : "OFF"; };
       el.onclick = () => { if (!wr) return; const cur = !!liveCache[key(w.bind)]; writeSlot(w.bind, !cur); reflect(!cur); };
       if (!wr) el.style.cursor = "default";
@@ -634,7 +634,8 @@
   }
   function flash(msg, cls) { const s = $("status"); if (!s) return; s.textContent = msg; s.className = "status " + (cls || ""); setTimeout(() => { if (s.textContent === msg) { s.textContent = ""; s.className = "status"; } }, 2500); }
 
-  function applyTheme() { const d = $("dashStage"); if (d) d.dataset.theme = model.theme || "dark"; }
+  // This browser's choice wins; without one, the theme saved with the dashboard.
+  function applyTheme() { const d = $("dashStage"); if (d) d.dataset.theme = document.documentElement.dataset.theme || model.theme || "dark"; }
 
   // ====================================================================
   // design mode + theme toggles, activation
@@ -742,6 +743,7 @@
                  if (!loaded) { loadFromDevice().then(go); } else go(); },
     serialize,
     load(obj) { loadModel(obj); markDirty(); },      // restore from backup -> needs Save to persist
+    theme(t) { if (t && t !== model.theme) { model.theme = t; markDirty(); } applyTheme(); },   // from the top bar
     undo: dUndoAction, redo: dRedoAction,
     undoState: () => ({ canUndo: dUndo.length > 0, canRedo: dRedo.length > 0 }),
   };
@@ -750,7 +752,6 @@
   ENG.onReady(() => {
     buildPalette();
     const bd = $("btnDesign"); if (bd) bd.onclick = () => setDesign(!design);
-    const bt = $("btnTheme"); if (bt) bt.onclick = () => { model.theme = (model.theme === "dark" ? "light" : "dark"); applyTheme(); markDirty(); };
     const bs = $("btnDashSave"); if (bs) bs.onclick = save;
     loadFromDevice().then(() => { if (ENG.getView() === "dashboard") render(); });
   });

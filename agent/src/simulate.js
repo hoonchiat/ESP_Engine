@@ -74,9 +74,30 @@ function matcher(want) {
   throw new Error(`expected value ${JSON.stringify(want)} is not understood; use true, false, 5, ">5", "<5" or "5..10"`);
 }
 
-// {name, pass, error?, failures[]}. "error" means the scenario itself could not run.
+// Why a check failed: the objects behind it and the values they had at that moment, so the
+// AI can see for example that a latch is held off by its reset.
+function trace(d, program, events, key, t) {
+  const top = resolve(d, key).o, seen = new Set([top.name]), order = [top];
+  for (let i = 0; i < order.length && order.length < 14; i++)
+    for (const l of d.links) if (l.dst === order[i].name && !seen.has(l.src) && order.length < 14) { seen.add(l.src); order.push(find(d, l.src)); }
+  const watch = [];
+  for (const o of order) for (const s of slotsOf(o.type, "out")) watch.push([o.id, s.name]);
+  for (const o of order) for (const l of d.links) if (l.dst === o.name && !seen.has(l.src)) watch.push([find(d, l.src).id, l.srcSlot]);
+  const r = callEngine("run", { program, duration: t, every: 1, events, watch });
+  if (!r.ok || !r.samples.length) return [];
+  const row = r.samples[Math.min(t, r.samples.length - 1)];
+  const value = (o, slot) => { const v = row[watch.findIndex(w => w[0] === o.id && w[1] === slot)]; return slotOf(o.type, slot).type === "bool" ? String(v !== 0) : String(+v.toFixed(2)); };
+  return order.map(o => {
+    const main = mainOut(o.type) || slotsOf(o.type, "out")[0]?.name;
+    const ins = d.links.filter(l => l.dst === o.name).map(l => `${l.dstSlot}=${l.src}.${l.srcSlot} (${value(find(d, l.src), l.srcSlot)})`);
+    const set = slotsOf(o.type, "in").filter(s => o.slots[s.name] !== undefined && !d.links.some(l => l.dst === o.name && l.dstSlot === s.name)).map(s => `${s.name}=${o.slots[s.name]}`);
+    return `${o.name} (${o.type}) is ${value(o, main)}${ins.length + set.length ? ": " + ins.concat(set).join(", ") : ""}`;
+  });
+}
+
+// {name, pass, error?, failures[], trace[]}. "error" means the scenario itself could not run.
 export function runScenario(d, sc) {
-  const res = { name: sc?.name || "unnamed", pass: false, failures: [] };
+  const res = { name: sc?.name || "unnamed", pass: false, failures: [], trace: [] };
   try {
     if (!Array.isArray(sc.steps) || !sc.steps.length) throw new Error('needs a "steps" list');
     if (!Array.isArray(sc.expect) || !sc.expect.length) throw new Error('needs an "expect" list');
@@ -89,7 +110,13 @@ export function runScenario(d, sc) {
       }
     }
     const missing = d.objects.filter(o => o.type === "UniversalInput" && o.slots.ch > 0 && !first.has(o.name) && d.links.some(l => l.src === o.name));
-    if (missing.length) throw new Error(`give a value at t=0 for ${missing.map(o => o.name).join(", ")}`);
+    // A sensor the test does not mention reads something ordinary, not a fault: 22 degrees
+    // C, or the middle of its scale.
+    const usual = missing.map(o => {
+      const get = s => o.slots[s] ?? slotOf(o.type, s).def, v = get("sigType") < TEMP_ONLY ? 22 : (get("scaleLow") + get("scaleHigh")) / 2;
+      events.push(toEvent(d, 0, o.name, v + (get("sigType") < TEMP_ONLY ? get("offset") : 0)));
+      return `${o.name} was not given in the test, so it read ${v}`;
+    });
     events.sort((a, b) => a.t - b.t);
 
     const watch = [], index = new Map();
@@ -107,16 +134,18 @@ export function runScenario(d, sc) {
     });
     const duration = Math.max(...checks.map(c => c.to));   // nothing after the last check matters
     if (duration > 172800) throw new Error("a scenario is limited to 48 hours");
-    const r = callEngine("run", { program: toProgram(d), duration, every: 1, events, watch });
+    const program = toProgram(d), r = callEngine("run", { program, duration, every: 1, events, watch });
     if (!r.ok) throw new Error(r.error);
     if (r.eventError) throw new Error(r.eventError);
+    let why = null;
     for (const c of checks) for (const q of c.is) {
       for (let i = Math.ceil(c.from); i <= Math.floor(Math.max(c.to, Math.ceil(c.from))) && i < r.samples.length; i++) {
         const v = r.samples[i][q.col];
-        if (!q.ok(v)) { res.failures.push(`${q.key} at ${i} s: expected ${JSON.stringify(q.want)}, got ${q.bool ? v !== 0 : +v.toFixed(2)}`); break; }
+        if (!q.ok(v)) { res.failures.push(`${q.key} at ${i} s: expected ${JSON.stringify(q.want)}, got ${q.bool ? v !== 0 : +v.toFixed(2)}`); why ||= { key: q.key, t: i }; break; }
       }
     }
     res.pass = !res.failures.length;
+    if (why) res.trace = [`At ${why.t} s:`, ...trace(d, program, events, why.key, why.t), ...usual];
   } catch (e) { res.error = e.message; }
   return res;
 }

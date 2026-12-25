@@ -481,6 +481,9 @@ static unsigned __stdcall httpd_thread(void *arg) {
                 for (;;) {
                     SOCKET cs=accept(sv->listen_sock,NULL,NULL);
                     if (cs==INVALID_SOCKET) break;
+                    // On Windows an accepted socket inherits the listener's non-blocking mode.
+                    // Without this, a body that arrives after its headers reads as an error.
+                    u_long wait=0; ioctlsocket(cs,FIONBIO,&wait);
                     // Bound blocking recv/send on the single httpd thread: a client that
                     // stalls mid-frame (slow-loris) can otherwise freeze the whole server
                     // and the live ws broadcaster. Generous (loopback/LAN frames are tiny

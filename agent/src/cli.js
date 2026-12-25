@@ -31,13 +31,13 @@ Options:
   --sheet FILE    the current program (a wiresheet backup file works)
   --out NAME      name for the result files (default: draft)
   --model NAME    Gemini model (default: ${DEFAULT_MODEL})
-  --requests N    most AI requests per question (default: 3)
+  --requests N    most AI requests per question (default: 5)
 
 Results are files on this computer. Nothing is sent to a controller.`;
 
 const { values: opt, positionals: [cmd, arg] } = parseArgs({
   allowPositionals: true,
-  options: { sheet: { type: "string" }, out: { type: "string", default: "draft" }, model: { type: "string", default: DEFAULT_MODEL }, requests: { type: "string", default: "3" }, help: { type: "boolean" } },
+  options: { sheet: { type: "string" }, out: { type: "string", default: "draft" }, model: { type: "string", default: DEFAULT_MODEL }, requests: { type: "string", default: "5" }, help: { type: "boolean" } },
 });
 
 const readSheet = f => {
@@ -72,7 +72,7 @@ async function main() {
   if (opt.help || !cmd) return console.log(HELP);
   const base = opt.sheet ? readSheet(opt.sheet) : emptyDraft();
   if (cmd === "draft") {
-    const s = new Session({ provider: gemini({ key: process.env.GEMINI_API_KEY, model: opt.model }), base, maxRequests: Math.max(1, +opt.requests || 3), log: m => console.log(m) });
+    const s = new Session({ provider: gemini({ key: process.env.GEMINI_API_KEY, model: opt.model }), base, maxRequests: Math.max(1, +opt.requests || 5), log: m => console.log(m) });
     let r = await s.ask(need("a description"));
     while (r.plan) {
       showPlan(r);

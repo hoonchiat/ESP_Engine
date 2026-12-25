@@ -42,18 +42,18 @@ function promptForToken() {
     "position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;" +
     "justify-content:center;z-index:99999");
   ov.innerHTML =
-    '<div style="background:#1e222b;color:#e8e8e8;padding:18px 20px;border-radius:10px;' +
-    'min-width:300px;font:14px system-ui,sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.5)">' +
+    '<div style="background:var(--panel);color:var(--ink);padding:18px 20px;border-radius:10px;' +
+    'min-width:300px;font:calc(14px*var(--fs)) system-ui,sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.5)">' +
     '<div style="font-weight:600;margin-bottom:6px">Device access token</div>' +
-    '<div style="font-size:12px;opacity:.75;margin-bottom:12px">This unit requires its token ' +
+    '<div style="font-size:calc(12px*var(--fs));opacity:.75;margin-bottom:12px">This unit requires its token ' +
     'for changes. Reads stay visible without it.</div>' +
     '<input id="authtok" type="password" autocomplete="off" placeholder="paste token" ' +
-    'style="width:100%;box-sizing:border-box;padding:7px 8px;border-radius:6px;border:1px solid #3a4150;' +
-    'background:#12151c;color:#e8e8e8;margin-bottom:12px">' +
+    'style="width:100%;box-sizing:border-box;padding:7px 8px;border-radius:6px;border:1px solid var(--line);' +
+    'background:var(--bg);color:var(--ink);margin-bottom:12px">' +
     '<div style="display:flex;justify-content:flex-end;gap:8px">' +
     '<button id="authclear" style="padding:6px 10px">Clear</button>' +
     '<button id="authcancel" style="padding:6px 10px">Cancel</button>' +
-    '<button id="authsave" style="padding:6px 12px;background:#3b82f6;color:#fff;border:none;' +
+    '<button id="authsave" style="padding:6px 12px;background:var(--accent2);color:#fff;border:none;' +
     'border-radius:6px">Save</button></div></div>';
   document.body.appendChild(ov);
   const inp = ov.querySelector("#authtok");
@@ -90,8 +90,8 @@ function updateAuthIcon() {
   const b = document.getElementById("btnAuth");
   if (!b) return;
   let open, color, title;
-  if (authState === "locked")     { open = false; color = "#34d399"; title = "Device token set — you’re authorized (click to change)"; }
-  else if (authState === "needs") { open = true;  color = "#f59e0b"; title = "Token required for changes — click to enter"; }
+  if (authState === "locked")     { open = false; color = "var(--good)"; title = "Device token set — you’re authorized (click to change)"; }
+  else if (authState === "needs") { open = true;  color = "var(--out)"; title = "Token required for changes — click to enter"; }
   else                            { open = true;  color = "";        title = "No device token (open) — click to set one"; }
   b.innerHTML = authIconSvg(open);
   b.style.color = color;
@@ -125,6 +125,9 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 else verifyAuth();
 
 const SVGNS = "http://www.w3.org/2000/svg";
+// Text size. The sheet is drawn larger or smaller as a whole, in its own coordinates, so
+// objects keep their saved positions; stage scroll distances are sheet units times zoom().
+const zoom = () => Number(document.documentElement.style.getPropertyValue("--fs")) || 1;
 const NODE_W = 172, HEAD_H = 24, ROW_H = 20, PORT_R = 6, SNAP_R = 26;
 
 const $ = (id) => document.getElementById(id);
@@ -310,9 +313,11 @@ function draw() {
 
   // size the canvas so the stage can scroll to reach off-view content
   const stage = canvas.parentElement;
-  let w = stage.clientWidth, h = stage.clientHeight;
+  const k = zoom();
+  let w = stage.clientWidth / k, h = stage.clientHeight / k;
   for (const n of nodes) { w = Math.max(w, n.x + NODE_W + 120); h = Math.max(h, n.y + nodeHeight(n) + 120); }
-  canvas.setAttribute("width", w); canvas.setAttribute("height", h);
+  canvas.setAttribute("width", w * k); canvas.setAttribute("height", h * k);
+  canvas.setAttribute("viewBox", "0 0 " + w + " " + h);
   const bg = $("bg"); if (bg) { bg.setAttribute("width", w); bg.setAttribute("height", h); }
   updateCounts();
   renderMinimap();
@@ -377,8 +382,7 @@ try { const v = localStorage.getItem("eng_minimap"); if (v !== null) minimapOn =
 function renderMinimap() {
   const box = $("minimap"), svg = $("mmsvg");
   if (!box || !svg || box.classList.contains("hidden")) return;
-  const cw = Number(canvas.getAttribute("width")) || 1, ch = Number(canvas.getAttribute("height")) || 1;
-  svg.setAttribute("viewBox", "0 0 " + cw + " " + ch);
+  svg.setAttribute("viewBox", canvas.getAttribute("viewBox") || "0 0 1 1");
   svg.textContent = "";
   for (const l of links) {
     const a = nodeById(l.src), b = nodeById(l.dst); if (!a || !b) continue;
@@ -387,17 +391,16 @@ function renderMinimap() {
   }
   for (const n of nodes)
     mk("rect", { class: "mm-node cat-" + groupOf(typeDef(n.type)), x: n.x, y: n.y, width: NODE_W, height: nodeHeight(n), rx: 6 }, svg);
-  const stage = canvas.parentElement;
-  mk("rect", { class: "mm-view", x: stage.scrollLeft, y: stage.scrollTop, width: stage.clientWidth, height: stage.clientHeight }, svg);
-  positionMinimap();
+  mk("rect", { class: "mm-view" }, svg);
+  updateMinimapView();
 }
 // cheap per-scroll updates: move the viewport rect and re-pin the panel
 function updateMinimapView() {
   const box = $("minimap"); if (!box || box.classList.contains("hidden")) return;
   const r = $("mmsvg") && $("mmsvg").querySelector(".mm-view");
-  if (r) { const s = canvas.parentElement;
-    r.setAttribute("x", s.scrollLeft); r.setAttribute("y", s.scrollTop);
-    r.setAttribute("width", s.clientWidth); r.setAttribute("height", s.clientHeight); }
+  if (r) { const s = canvas.parentElement, k = zoom();
+    r.setAttribute("x", s.scrollLeft / k); r.setAttribute("y", s.scrollTop / k);
+    r.setAttribute("width", s.clientWidth / k); r.setAttribute("height", s.clientHeight / k); }
   positionMinimap();
 }
 function positionMinimap() {
@@ -431,8 +434,8 @@ function initMinimap() {
       const m = svg.getScreenCTM(); if (!m) return;
       const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
       const loc = pt.matrixTransform(m.inverse());          // -> canvas coords
-      stage.scrollLeft = loc.x - stage.clientWidth / 2;
-      stage.scrollTop  = loc.y - stage.clientHeight / 2;
+      stage.scrollLeft = loc.x * zoom() - stage.clientWidth / 2;
+      stage.scrollTop  = loc.y * zoom() - stage.clientHeight / 2;
       updateMinimapView(); e.preventDefault();
     };
     svg.addEventListener("pointerdown", (e) => { panning = true; try { svg.setPointerCapture(e.pointerId); } catch (err) {} pan(e); });
@@ -1348,10 +1351,10 @@ async function applyAiChange(from, to) {
   if (marks.size === r.after.objects.length) marks.clear();        // a whole new sheet: nothing to point out
   redraw();
   const stage = canvas.parentElement, shown = nodes.filter(n => marks.has(n.id));
-  const inView = (n) => n.x + NODE_W > stage.scrollLeft && n.x < stage.scrollLeft + stage.clientWidth && n.y + nodeHeight(n) > stage.scrollTop && n.y < stage.scrollTop + stage.clientHeight;
+  const k = zoom(), inView = (n) => (n.x + NODE_W) * k > stage.scrollLeft && n.x * k < stage.scrollLeft + stage.clientWidth && (n.y + nodeHeight(n)) * k > stage.scrollTop && n.y * k < stage.scrollTop + stage.clientHeight;
   requestAnimationFrame(() => {                                    // after the canvas has its new size
     if (!marks.size) stage.scrollTo({ left: 0, top: 0 });
-    else if (shown.length && !shown.some(inView)) stage.scrollTo({ left: Math.max(0, shown[0].x - 80), top: Math.max(0, shown[0].y - 80), behavior: "smooth" });
+    else if (shown.length && !shown.some(inView)) stage.scrollTo({ left: Math.max(0, shown[0].x * k - 80), top: Math.max(0, shown[0].y * k - 80), behavior: "smooth" });
   });
   return r;
 }
@@ -1736,6 +1739,27 @@ function setView(v) {
   applyMinimap();                         // hide on dashboard, restore on wiresheet
   refreshUndoBtns();                      // enable/disable undo-redo for the active view
 }
+// ---------- light / dark and text size (both remembered in this browser) ----------
+function initLook() {
+  const root = document.documentElement, size = $("textSize");
+  const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  $("btnTheme").addEventListener("click", () => {
+    const dash = currentView === "dashboard";
+    const now = (dash ? $("dashStage") : root).dataset.theme === "light" ? "dark" : "light";
+    root.dataset.theme = now; keep("eng_theme", now);
+    if (window.DASH) window.DASH.theme(dash ? now : "");
+  });
+  size.value = String(zoom());
+  size.addEventListener("change", () => {
+    const stage = canvas.parentElement, was = zoom();       // keep the middle of the view in the middle
+    const x = (stage.scrollLeft + stage.clientWidth / 2) / was, y = (stage.scrollTop + stage.clientHeight / 2) / was;
+    root.style.setProperty("--fs", size.value); keep("eng_textsize", size.value);
+    if (currentView !== "wiresheet") return;                // setView draws the sheet again
+    redraw();
+    stage.scrollLeft = x * zoom() - stage.clientWidth / 2; stage.scrollTop = y * zoom() - stage.clientHeight / 2;
+    updateMinimapView();
+  });
+}
 function initViewSwitch() {
   document.querySelectorAll("#viewSwitch .seg").forEach(b =>
     b.addEventListener("click", () => setView(b.dataset.v)));
@@ -1872,6 +1896,7 @@ async function finishInit() {
   openLive();
   for (const cb of readySubs) { try { cb(); } catch (e) {} }
   readySubs.clear();
+  initLook();
   initViewSwitch();
   setTimeout(ensureDashboard, 1500);      // warm dashboard.js once the load burst is over
 }

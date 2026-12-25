@@ -128,6 +128,11 @@ panel** (right, appears when something is selected). The toolbar across the top
 shows the firmware **version** next to the `ESP_Engine` name, and has the scan
 controls and the **Clear / Undo / Redo / Backup / Restore** buttons.
 
+**Light or dark, and text size.** The half-filled circle in the toolbar switches the whole
+page between dark and light. The **Aa** list next to it sets the text size, from 85% to
+150%; on the canvas the objects grow with their text, and stay where you placed them. Each
+browser remembers its own choice.
+
 ### Add objects
 - **Drag** a type from the library onto the canvas, **or**
 - **Right-click** the canvas to add one at the cursor.
@@ -193,8 +198,8 @@ for the full syntax, the params `a`–`d`, and the limit-guard table.
 ### Describe it to the AI
 
 Press **AI** and describe an
-application or a change. It is checked and simulated first, then goes live without
-restarting the engine. **Undo** reverses it. Setup, limits and what is sent where:
+application or a change. It is checked and simulated, then shown to you with its
+tests. **Put it live** sends it to the controller without restarting the engine. **Undo** reverses it. Setup, limits and what is sent where:
 [AI_wiresheet](../../agent/README.md).
 
 ### Cut, copy, paste & duplicate
@@ -307,8 +312,9 @@ every phone, tablet and PC that opens the controller sees the same screen.
 
 ### Design vs. run
 
-The dashboard toolbar has **Design**, a **theme** toggle (dark/light), and
-**Save**.
+The dashboard toolbar has **Design** and **Save**. Switching between light and dark here
+also changes the dashboard's own style; press **Save** to make that the style for browsers
+that have not chosen one.
 
 - **Design** turns on a **widget palette** (left) and a **properties panel**
   (right). Click a palette item to add that widget; click a widget to select and

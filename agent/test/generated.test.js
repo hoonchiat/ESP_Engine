@@ -20,9 +20,13 @@ test("main/ai.js was built from the current agent sources", async t => {
 });
 
 test("the Windows copy of the page matches main/", () => {
-  const c = text(read("port/win/src/assets_win.c"));
-  for (const f of ["index.html", "app.js", "route.js", "dashboard.js", "style.css"]) {
-    const bytes = c.match(new RegExp(`_binary_${f.replace(".", "_")}_gz_start\\[\\] = \\{([^}]*)\\}`))[1].match(/0x\w\w/g).map(Number);
-    assert.ok(text(gunzipSync(Buffer.from(bytes))) === text(read("main/" + f)), `${f}: run python port/win/tools/gen_assets.py`);
+  const copies = { "assets_win.c": ["index.html", "app.js", "route.js", "dashboard.js", "style.css"], "assets_ai_win.c": ["ai.js", "ai_sim.wasm"] };
+  for (const [file, names] of Object.entries(copies)) {
+    const c = text(read("port/win/src/" + file));
+    for (const f of names) {
+      const bytes = c.match(new RegExp(`_binary_${f.replace(".", "_")}_gz_start\\[\\] = \\{([^}]*)\\}`))[1].match(/0x\w\w/g).map(Number);
+      const copy = gunzipSync(Buffer.from(bytes)), original = read("main/" + f);
+      assert.ok(f.endsWith(".wasm") ? copy.equals(original) : text(copy) === text(original), `${f}: run python port/win/tools/gen_assets.py`);
+    }
   }
 });

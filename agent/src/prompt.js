@@ -2,6 +2,7 @@
 // a small daily request limit can still finish an application.
 import { catalog, NOT_FOR_BOARD } from "./catalog.js";
 import { describeAll } from "./draft.js";
+import { needsPlan } from "./plan.js";
 
 let know;                                                     // {rules, examples:{fcu,rtu,ahu}}
 export const setKnowledge = k => { know = k; };
@@ -37,9 +38,10 @@ export function requestText(request, base) {
   const sheet = base.objects.length
     ? `# The user's current wiresheet\n${base.objects.length} objects, written like "add" edits:\n${lines(describeAll(base))}\n\nMake the change below to this sheet.`
     : "The wiresheet is empty. Create the application below.";
-  return `${sheet}\n\n# Request\n${request}`;
+  const first = needsPlan(base, request) ? "\n\nThe user has not seen the I/O yet, so reply with a plan (io and questions, no edits)." : "";
+  return `${sheet}\n\n# Request\n${request}${first}`;
 }
 
-export function fixText(problems) {
-  return `The draft is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}\n\nReply with the complete corrected JSON object, all edits and tests included. The edits are applied again to the original wiresheet, not to your last draft. Change a test only if the test itself is wrong. If you were planning, reply with the corrected plan.`;
+export function fixText(problems, hints = []) {
+  return `The draft is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}${hints.length ? `\n\nSignal values when a test first failed:\n${hints.join("\n")}` : ""}\n\nReply with the complete corrected JSON object, all edits and tests included. The edits are applied again to the original wiresheet, not to your last draft. Change a test only if the test itself is wrong. If you were planning, reply with the corrected plan.`;
 }

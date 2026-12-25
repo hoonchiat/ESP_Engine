@@ -44,7 +44,9 @@ test("a change leaves existing objects where they are", () => {
 });
 test("scenarios report bad tests as errors, not passes", () => {
   const d = applyEdits(emptyDraft(), example("fcu").edits).draft;
-  assert.match(runScenario(d, { name: "x", steps: [{ t: 0, set: { Occupied: true } }], expect: [{ t: 1, is: { FanStart: true } }] }).error, /RoomTemp/);
+  const cold = runScenario(d, { name: "x", steps: [{ t: 0, set: { Occupied: true } }], expect: [{ t: 60, is: { CoolValve: ">50" } }] });
+  assert.ok(!cold.error && !cold.pass && cold.trace.some(l => l === "RoomTemp was not given in the test, so it read 22"), "a sensor left out reads 22, and the report says so");
+  assert.ok(cold.trace.some(l => /^CoolValve \(BoardAnalogOutput\) is 0: in16=/.test(l)), "the report shows the signals behind the failed check");
   assert.match(runScenario(d, { name: "x", steps: [{ t: 0, set: { CoolPID: 5 } }], expect: [{ t: 1, is: { FanStart: true } }] }).error, /cannot be set/);
   assert.equal(runScenario(d, { name: "x", steps: [{ t: 0, set: { RoomTemp: 27, Occupied: true } }], expect: [{ t: 60, is: { CoolValve: 0 } }] }).pass, false);
 });
@@ -70,4 +72,34 @@ test("a failed reply goes back with the reasons, and stops at the request limit"
 test("the prompt picks the matching example", () => {
   assert.match(systemText("rooftop unit"), /Worked example: Rooftop/);
   assert.match(systemText("an AHU"), /Worked example: Constant-volume/);
+});
+
+test("removing a block never leaves what it fed dead in silence", () => {
+  const base = applyEdits(emptyDraft(), [add("In", "UniversalContact", { ch: 1 }), add("Call", "Not", { a: "@In" }), add("Out", "BoardBinaryOutput", { ch: 1, in16: "@Call" })]).draft;
+  assert.match(applyEdits(base, [{ op: "remove", name: "Call" }]).errors[0], /Out\.in16 was wired to Call\.out/);
+  assert.deepEqual(applyEdits(base, [{ op: "remove", name: "Call" }, { op: "update", name: "Out", set: { in16: "@In" } }]).errors, []);
+  assert.deepEqual(applyEdits(base, [{ op: "remove", name: "Call" }, { op: "remove", name: "Out" }]).errors, []);
+  const swapped = applyEdits(base, [{ op: "remove", name: "Call" }, add("Call", "And", { a: "@In", b: "@In" })]);
+  assert.deepEqual(swapped.errors, []);
+  assert.ok(swapped.draft.links.some(l => l.src === "Call" && l.dst === "Out" && l.dstSlot === "in16"), "a replaced block keeps its wires");
+});
+
+test("a missing comma or bracket is put back, a cut-off reply is not", () => {
+  const good = { edits: [{ op: "add", set: { a: "x}{" } }, { op: "add" }], tests: [{ expect: [{ t: 1, is: { A: true } }] }] }, s = JSON.stringify(good);
+  assert.deepEqual(parseReply(s.replace("}},{", "}}{")), good, "comma between two edits");
+  assert.deepEqual(parseReply(s.slice(0, -1) ), good, "last bracket missing");
+  assert.deepEqual(parseReply(s.replace("true}}]}", "true}]}")), good, "bracket missing inside");
+  assert.deepEqual(parseReply(s + "}"), good, "one bracket too many");
+  assert.equal(parseReply(s.slice(0, 30)), null, "cut off in the middle of a text");
+  assert.match(evaluateReply(emptyDraft(), '{"edits":[{"op" "add"}]}').problems[0], /right after: .*"op"/);
+});
+
+test("a change may not cut off an existing alarm or interlock in silence", () => {
+  const base = applyEdits(emptyDraft(), [add("T", "UniversalInput", { ch: 1 }), add("C", "UniversalContact", { ch: 2 }), add("W", "UniversalContact", { ch: 3 }), add("Any", "Or", { a: "@T.fault", b: "@C" }), add("Alarm", "BoardBinaryOutput", { ch: 1, in16: "@Any" })]).draft;
+  const run = edits => evaluateReply(base, JSON.stringify({ edits, tests: [{ name: "x", steps: [{ t: 0, set: { W: true } }], expect: [{ t: 2, is: { Alarm: true } }] }] }));
+  assert.match(run([{ op: "update", name: "Any", set: { a: "@W" } }]).problems[0], /T\.fault used to go to Any\.a and now reaches nothing/);
+  assert.match(run([{ op: "update", name: "Alarm", set: { in16: "@W" } }]).problems[0], /Any\.out used to go to Alarm\.in16/);
+  const r = run([{ op: "update", name: "Any", set: { b: "@W" } }]);
+  assert.deepEqual(r.problems, []);
+  assert.match(r.check.warnings[0], /C\.out no longer controls anything/);
 });

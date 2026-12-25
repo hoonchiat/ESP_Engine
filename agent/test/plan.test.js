@@ -67,3 +67,21 @@ test("the plan cases can be judged, and building or asking without options fails
   assert.ok(judgePlan(planCases[1], good).length);
 });
 test("the prompt stays small enough for free accounts", () => assert.ok(systemText("ahu").length < 40000, String(systemText("ahu").length)));
+
+test("after a service failure, retry sends the same choices again and builds", async () => {
+  const sent = [], plan = { summary: "p", io: [{ terminal: "UI1", name: "RoomTemp", signal: "10k type 2" }], questions: [{ ask: "Fan?", options: ["A", "B"], recommended: 0 }] };
+  const replies = [plan, null, example("fcu")];
+  const s = new Session({ base: emptyDraft(), provider: { send: async m => { sent.push(structuredClone(m.messages)); const r = replies.shift(); if (!r) throw new Error("busy"); return { text: JSON.stringify(r) }; } } });
+  assert.ok((await s.ask("fan coil unit")).plan);
+  await assert.rejects(s.ask("Build it now with these choices:\n- Fan? B"), /busy/);
+  assert.deepEqual((await s.retry()).problems, []);
+  assert.deepEqual(sent[2], sent[1]);
+  assert.match(sent[2].at(-1).text, /Fan\? B/);
+});
+test("after the last fix round, retry gives the AI more rounds with the problems", async () => {
+  const sent = [], bad = { ...example("fcu"), tests: [] }, replies = [bad, bad, example("fcu")];
+  const s = new Session({ base: emptyDraft(), maxRequests: 2, provider: { send: async m => { sent.push(structuredClone(m.messages)); return { text: JSON.stringify(replies.shift()) }; } } });
+  assert.ok((await s.ask("fan coil unit, just build it")).problems.length);
+  assert.deepEqual((await s.retry()).problems, []);
+  assert.match(sent[2].at(-1).text, /no tests/);
+});

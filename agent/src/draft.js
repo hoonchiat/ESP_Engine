@@ -46,11 +46,24 @@ const near = (word, list) => {
   return hit ? `; did you mean "${hit}"?` : `; valid: ${list.join(", ")}`;
 };
 
+// Signals that did something before and, still being there, now reach nothing: usually an
+// alarm or interlock that a change overwrote instead of combining with its own signal.
+export function orphans(before, after) {
+  const name = new Map(before.objects.map(o => [o.name, after.objects.find(x => x.id === o.id)])), found = new Map();
+  for (const l of before.links) {
+    const src = name.get(l.src), dst = name.get(l.dst);
+    if (!src || !dst || after.links.some(x => x.src === src.name && x.srcSlot === l.srcSlot)) continue;
+    const key = `${src.name}.${l.srcSlot}`;
+    if (!found.has(key)) found.set(key, { key, was: `${dst.name}.${l.dstSlot}`, input: typeOf(src.type).category !== "control" && l.srcSlot === mainOut(src.type) });
+  }
+  return [...found.values()];
+}
+
 // Applies every edit to a copy. Returns {draft, errors}; if errors is not empty the
 // draft must not be used. All edits are read before wires are resolved, so an edit may
 // refer to an object that a later edit adds.
 export function applyEdits(base, edits) {
-  const d = cloneDraft(base), errors = [], wires = [];
+  const d = cloneDraft(base), errors = [], wires = [], lost = [];
   const maxName = catalog().maxName;
   if (!Array.isArray(edits)) return { draft: d, errors: ["edits must be a list"] };
   let nextId = d.objects.reduce((m, o) => Math.max(m, o.id), 0) + 1;
@@ -62,6 +75,7 @@ export function applyEdits(base, edits) {
     if (set === undefined) return;
     if (typeof set !== "object" || set === null || Array.isArray(set)) { errors.push(`${where}: "set" must be an object`); return; }
     for (const [k, v] of Object.entries(set)) {
+      for (let i = lost.length; i--;) if (lost[i].to === o && lost[i].dstSlot === k) lost.splice(i, 1);   // decided by this edit
       const sd = slotOf(o.type, k);
       if (!sd) { errors.push(`${where}: ${o.type} has no slot "${k}"${near(k, [...slotsOf(o.type, "config"), ...slotsOf(o.type, "in")].map(s => s.name))}`); continue; }
       if (sd.dir === "out") { errors.push(`${where}: "${k}" is an output and cannot be set`); continue; }
@@ -112,6 +126,7 @@ export function applyEdits(base, edits) {
       setExpr(o, e, where);
     } else if (e.op === "remove") {
       d.objects = d.objects.filter(x => x !== o);
+      for (const l of d.links) if (l.src === o.name && l.dst !== o.name) lost.push({ ...l, to: find(d, l.dst) });
       d.links = d.links.filter(l => l.src !== o.name && l.dst !== o.name);
     } else {
       const bad = badName(e.to);
@@ -121,6 +136,14 @@ export function applyEdits(base, edits) {
     }
   });
 
+  // An input that lost its source must not go dead in silence. A block replaced under the
+  // same name keeps its wires; any other loss has to be settled by the edits.
+  for (const l of lost) {
+    if (!d.objects.includes(l.to) || wires.some(w => w.o === l.to && w.slot.name === l.dstSlot)) continue;
+    const src = find(d, l.src), out = src && slotOf(src.type, l.srcSlot);
+    if (out?.dir === "out" && out.type === slotOf(l.to.type, l.dstSlot)?.type) d.links.push({ src: l.src, srcSlot: l.srcSlot, dst: l.to.name, dstSlot: l.dstSlot });
+    else errors.push(`${l.to.name}.${l.dstSlot} was wired to ${l.src}.${l.srcSlot}, which your edits remove; wire it to something else, give it a value, or remove ${l.to.name} too`);
+  }
   for (const w of wires) {
     if (!d.objects.includes(w.o)) continue;                     // removed by a later edit
     // A name made on the wiresheet may itself contain a dot, so try the whole text first.

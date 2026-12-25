@@ -117,8 +117,8 @@ Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
 | Binary Output     | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
 | Binary Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
 
-The table is for the standard ESP32-S3 firmware. Firmware built with `-DAI_WIRESHEET=OFF`
-and the Windows build have 8 Analog Inputs (0–7), 8 Binary Inputs (0–7) and 2 Analog Outputs
+The table is for the standard ESP32-S3 firmware and the Windows program. Built with
+`-DAI_WIRESHEET=OFF`, they have 8 Analog Inputs (0–7), 8 Binary Inputs (0–7) and 2 Analog Outputs
 (0–1); the other counts are the same.
 
 ¹ Input Present_Value is writable only while `Out_Of_Service` is TRUE.
