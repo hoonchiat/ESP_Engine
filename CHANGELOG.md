@@ -33,3 +33,7 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - GitHub builds the Windows program too, and runs it through a short test.
 - **Separate documentation for 2.x and 1.x**: `docs/v2/` and `docs/v1/`.
 - The web page is stored and sent gzipped, which frees more than 100 KB of flash.
+
+### Fixed
+- Windows program: a save or an AI change could fail with "receive failed" when the browser
+  sent the program a moment after the request headers.
