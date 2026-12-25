@@ -3,6 +3,7 @@
 // program is not touched.   node port/win/tools/smoke.mjs build-win/web_engine.exe
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -17,6 +18,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const get = async p => { const r = await fetch(base + p); assert.equal(r.status, 200, p); return r; };
 const json = async p => (await get(p)).json();
 const post = async (p, body) => { const r = await fetch(base + p, { method: "POST", body: JSON.stringify(body) }); const t = await r.text(); assert.equal(r.status, 200, `${p}: ${t}`); return t; };
+// A browser may send the body a moment after the headers, and in pieces.
+const slowPost = (p, body) => new Promise((resolve, reject) => {
+  const data = Buffer.from(JSON.stringify(body)), half = data.length >> 1, s = connect(port, "127.0.0.1");
+  let answer = "";
+  s.on("data", d => { answer += d; }); s.on("error", reject); s.on("close", () => resolve(answer));
+  s.on("connect", async () => {
+    s.setNoDelay(true);
+    s.write(`POST ${p} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: ${data.length}\r\n\r\n`);
+    await sleep(300); s.write(data.subarray(0, half));
+    await sleep(300); s.write(data.subarray(half));
+  });
+});
 let child, output = "";
 
 async function start() {
@@ -52,7 +65,8 @@ try {
   console.log(`ok  ESP_Engine ${meta.version ?? ""} on ${meta.chip}, AI panel on`);
 
   const fcu = applyEdits(emptyDraft(), example("fcu").edits).draft;
-  await post("/api/program", toProgram(fcu));
+  assert.match(await slowPost("/api/program", toProgram(fcu)), /^HTTP\/1\.1 200[^]*"ok":true/);
+  console.log("ok  takes a program that arrives slowly");
   await post("/api/board", { ui: [1, 27] });
   await post("/api/board", { contact: [2, true] });
   await until("a fan coil unit runs: 27 C and occupied opens the cooling valve", async () => await out("CoolValve") > 50 && await out("FanStart") === true);
