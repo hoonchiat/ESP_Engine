@@ -12,7 +12,7 @@ Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controll
    - **Copy and paste**, for free ChatGPT, Gemini and Claude accounts and Claude Pro
 3. Type a request and press Send.
 
-**With a free Gemini key**, a model is often busy ("high demand") or at its daily limit. The agent then asks another Gemini model and says so. If all are busy, your plan and choices are kept: press **Try again** later. "Lite" models are fast but make more mistakes, so after two failed attempts the agent asks a full Flash model for help. `gemini-3.5-flash` or newer is the better choice for a complete application.
+**With a free Gemini key**, a model is often busy ("high demand") or at its daily limit. The agent then asks another Gemini model and says so. If all are busy, your plan and choices are kept: press **Try again** later. After two failed attempts of a "Lite" model, the agent asks a full Flash model for help. On 2026-12-25 a free key allowed 20 requests a day for a full Flash model; an application takes 2 to 6. Full models have not been scored yet.
 
 Models that run on your own PC are not supported.
 
