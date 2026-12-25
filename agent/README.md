@@ -8,9 +8,13 @@ Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controll
 2. Choose an AI service in Settings:
    - **Google Gemini** with an AI Studio key (free or paid)
    - **Anthropic Claude** with an API key
-   - **OpenAI**, or any service with the same API, with a key
+   - **OpenAI**, or another online service with the same API, with a key
    - **Copy and paste**, for free ChatGPT, Gemini and Claude accounts and Claude Pro
 3. Type a request and press Send.
+
+**With a free Gemini key**, a model is often busy ("high demand") or at its daily limit. The agent then asks another Gemini model and says so. If all are busy, your plan and choices are kept: press **Try again** later. "Lite" models are fast but make more mistakes, so after two failed attempts the agent asks a full Flash model for help. `gemini-3.5-flash` or newer is the better choice for a complete application.
+
+Models that run on your own PC are not supported.
 
 **Not sure of the details? Say what you know**, such as "air handling unit for an office floor", or ask "what I/O do I need for two duty/standby pumps?". The AI answers with a plan: the I/O list with terminals and signal types, what it will assume, and the choices to make, with a recommendation for each. Pick the options, type a correction if something is wrong, and press **Build it**. Nothing goes on the wiresheet before that. **Copy I/O list** gives a table you can paste into a spreadsheet.
 
@@ -50,7 +54,7 @@ npm run dev 8080 knowledge/examples/fcu.json
 | Part | Job |
 | --- | --- |
 | `web/` | The panel, and the worker that runs checks and simulation |
-| `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to two fix rounds |
+| `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to four fix rounds |
 | `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
 | `src/plan.js` | Checks the AI's plan and lists the terminals a program uses |
 | `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
@@ -71,4 +75,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 90 %. **No AI has been scored yet.**
+The target is 90 %. Gemini 3.5 Flash-Lite, a small model, got 15 of 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. A wrong answer is not always caught: check the result card and try the application before you rely on it.

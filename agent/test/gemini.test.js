@@ -2,7 +2,8 @@
 import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gemini } from "../src/providers/gemini.js";
+import { openai } from "../src/providers/openai.js";
+import { gemini, fallbacks } from "../src/providers/gemini.js";
 
 const answer = (status, body) => ({ ok: status === 200, status, json: async () => body });
 async function withFetch(replies, fn) {
@@ -15,20 +16,41 @@ const ok = answer(200, { candidates: [{ content: { parts: [{ text: "hidden", tho
 
 test("sends the key in a header only, and joins the answer without thoughts", () => withFetch([ok], async calls => {
   const r = await gemini({ key: "SECRET", model: "m" }).send(msg);
-  assert.deepEqual(r, { text: '{"a":1}', usage: { input: 5, output: 5 } });
+  assert.deepEqual(r, { text: '{"a":1}', model: "m", usage: { input: 5, output: 5 } });
   assert.ok(!calls[0].url.includes("SECRET") && !calls[0].init.body.includes("SECRET"));
   assert.equal(calls[0].init.headers["x-goog-api-key"], "SECRET");
   assert.deepEqual(JSON.parse(calls[0].init.body).contents.map(c => c.role), ["user", "model", "user"]);
 }));
 test("waits as told on a per-minute limit, then succeeds", () => withFetch(
   [answer(429, { error: { message: "slow", details: [{ retryDelay: "0.01s" }] } }), ok], async calls => {
-    await gemini({ key: "k" }).send(msg);
+    await gemini({ key: "k", model: "w" }).send(msg);
     assert.equal(calls.length, 2);
   }));
-test("a daily limit stops at once with a clear message", () => withFetch(
-  [answer(429, { error: { message: "quota", details: [{ violations: [{ quotaId: "RequestsPerDay" }] }] } })], async calls => {
-    await assert.rejects(gemini({ key: "k" }).send(msg), /limit reached for today/);
-    assert.equal(calls.length, 1);
-  }));
+const names = answer(200, { models: ["gemini-3.5-flash", "gemini-9.1-flash", "gemini-9.1-flash-tts", "gemini-9.1-pro"].map(n => ({ name: "models/" + n, supportedGenerationMethods: ["generateContent"] })) });
+const busy = answer(503, { error: { message: "high demand", details: [{ retryDelay: "0.01s" }] } });
+const daily = answer(429, { error: { message: "quota", details: [{ violations: [{ quotaId: "RequestsPerDay" }] }] } });
+test("a busy model hands over to the next one, and rests", () => withFetch([busy, busy, names, daily, ok, ok], async calls => {
+  const log = [], g = gemini({ key: "k", model: "busy-one" });
+  assert.equal((await g.send({ ...msg, log: t => log.push(t) })).model, "gemini-9.1-flash");
+  assert.match(log[0], /busy-one is busy.*Asking gemini-flash-latest/);
+  const before = calls.length;
+  globalThis.fetch = (f => async (u, i) => { calls.push({ url: u, init: i }); return u.includes("?pageSize") ? names : ok; })(globalThis.fetch);
+  assert.equal((await g.send(msg)).model, "gemini-9.1-flash");
+  assert.ok(calls.slice(before).every(c => !c.url.includes("busy-one") && !c.url.includes("flash-latest")), "a resting model is not asked");
+}));
+test("newest flash models come first, special ones are left out", () =>
+  assert.deepEqual(fallbacks("x", ["gemini-3.5-flash", "gemini-9.1-flash", "gemini-9.1-flash-tts", "gemini-9.1-pro"]), ["x", "gemini-flash-latest", "gemini-9.1-flash", "gemini-3.5-flash", "gemini-flash-lite-latest"]));
+test("when every model is at its limit the message says so", () => withFetch([daily, answer(200, { models: [] }), daily, daily], () =>
+  assert.rejects(gemini({ key: "k", model: "z" }).send(msg), /busy or at their limit.*for today/)));
+test("a wrong key stops at once", () => withFetch([answer(400, { error: { message: "API key not valid" } })], async calls => {
+  await assert.rejects(gemini({ key: "k", model: "y" }).send(msg), /not valid/);
+  assert.equal(calls.length, 1);
+}));
 test("a blocked or empty answer is an error", () => withFetch([answer(200, { candidates: [{ finishReason: "SAFETY" }] })],
-  () => assert.rejects(gemini({ key: "k" }).send(msg), /SAFETY/)));
+  () => assert.rejects(gemini({ key: "k", model: "s" }).send(msg), /SAFETY/)));
+
+test("OpenAI-type services must be online and need a key", () => {
+  for (const url of ["http://localhost:11434/v1", "https://localhost/v1", "http://192.168.1.5:1234/v1", "https://192.168.1.5/v1", "https://pc.local/v1"]) assert.throws(() => openai({ key: "k", url }), /online service/);
+  assert.throws(() => openai({ url: "https://api.example.com/v1" }), /key is needed/);
+  assert.ok(openai({ key: "k", url: "https://api.example.com/v1" }));
+});

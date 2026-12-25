@@ -3,7 +3,7 @@
 import { Session } from "../src/agent.js";
 import { gemini, DEFAULT_MODEL } from "../src/providers/gemini.js";
 import { claude } from "../src/providers/claude.js";
-import { openai, DEFAULT_URL } from "../src/providers/openai.js";
+import { openai, online, DEFAULT_URL } from "../src/providers/openai.js";
 import { fromProgram } from "../src/draft.js";
 import { LIMITS, answerText } from "../src/plan.js";
 import { workerTools } from "./worker.js";
@@ -12,12 +12,12 @@ import css from "./panel.css";
 const SERVICES = {
   gemini: { label: "Google Gemini (free or paid key)", make: gemini, model: DEFAULT_MODEL, key: "https://aistudio.google.com/apikey" },
   claude: { label: "Anthropic Claude (API key)", make: claude, key: "https://platform.claude.com/settings/keys" },
-  openai: { label: "OpenAI or compatible (API key)", make: openai, url: true, key: "https://platform.openai.com/api-keys" },
+  openai: { label: "OpenAI or another online service (API key)", make: openai, url: true, key: "https://platform.openai.com/api-keys" },
   paste:  { label: "Copy and paste (no key)" },
 };
 const STORE = "ai_wiresheet";
 
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false)); return e; };
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false && k !== 0)); return e; };
 const list = items => el("ul", {}, ...items.map(t => el("li", { textContent: t })));
 const some = (title, items) => items?.length ? [el("h4", { textContent: title }), list(items)] : [];
 const fold = (title, ...kids) => el("details", {}, el("summary", { textContent: title }), ...kids);
@@ -29,6 +29,7 @@ export function startPanel(workerUrl) {
   // The key stays in this browser: for good if "remember" is ticked, else until the tab closes.
   let cfg = { service: "gemini", keys: {}, models: {}, url: "", remember: true };
   try { Object.assign(cfg, JSON.parse(sessionStorage.getItem(STORE) || localStorage.getItem(STORE) || "{}")); } catch { /* start with the defaults */ }
+  if (cfg.url && !online(cfg.url)) cfg.url = "";          // from a version that offered models on the PC
   const save = () => {
     try {
       localStorage.removeItem(STORE); sessionStorage.removeItem(STORE);
@@ -38,7 +39,7 @@ export function startPanel(workerUrl) {
   const service = () => SERVICES[cfg.service] || SERVICES.gemini;
   const model = () => cfg.models[cfg.service] || service().model || "";
   const provider = () => service().make({ key: cfg.keys[cfg.service], model: model(), url: cfg.url });
-  const ready = () => cfg.service === "paste" || !!model() && (!!cfg.keys[cfg.service] || service().url && !!cfg.url);
+  const ready = () => cfg.service === "paste" || !!model() && !!cfg.keys[cfg.service];
 
   const log = el("div", { className: "ai-log" }), settings = el("div", { className: "ai-set" });
   const box = el("textarea", { placeholder: "Describe an application or a change", rows: 3, maxLength: 8000 });
@@ -69,7 +70,7 @@ export function startPanel(workerUrl) {
     settings.replaceChildren(el("label", {}, "AI service", pick), ...(cfg.service === "paste" ? [
       el("p", { textContent: "Works with any chat website, including free ChatGPT and Gemini accounts and Claude Pro. You copy a prompt from here into the chat, then paste the answer back." }),
     ] : [
-      s.url && field("Service address", { value: cfg.url || DEFAULT_URL }, v => { cfg.url = v; }),
+      s.url && field("Service address", { value: cfg.url || DEFAULT_URL }, v => { cfg.url = v; note.textContent = !v || online(v) ? "" : "Use the address of an online service that starts with https://"; }),
       field("API key", { type: "password", autocomplete: "off", value: cfg.keys[cfg.service] || "" }, v => { cfg.keys[cfg.service] = v; }),
       el("p", {}, el("a", { href: s.key, target: "_blank", rel: "noopener noreferrer", textContent: "Get a key" })),
       (() => { const l = field("Model", { value: model(), autocomplete: "off" }, v => { cfg.models[cfg.service] = v; }); l.lastChild.setAttribute("list", "aiModels"); return l; })(), models,
@@ -106,31 +107,35 @@ export function startPanel(workerUrl) {
     box.value = "";
     request(text);
   }
+  // text null: go on with the open conversation after a failure.
   async function request(text) {
     if (busy) return;
     if (!ready()) { show(true); return; }
-    add(el("div", { className: "ai-you", textContent: text }));
+    if (text !== null) add(el("div", { className: "ai-you", textContent: text }));
     setBusy(true);
     const wait = card("", el("p", { className: "ai-wait", textContent: "Reading the wiresheet..." }));
     try {
       if (!open) { const from = await sheet(); open = { from, base: fromProgram(from), said: [] }; }
-      open.said.push(text);
+      if (text !== null) open.said.push(text);
       if (cfg.service === "paste") await pasteRound(text, wait);
       else {
         open.session ||= new Session({ provider: { send: m => provider().send(m) }, base: open.base, tools, log: t => { wait.firstChild.textContent = t; } });
-        const r = await open.session.ask(text);
+        const s = open.session, r = await (text === null && s.messages.length ? s.retry() : s.ask(text ?? open.said.join("\n\n")));
         wait.remove();
         await finish(r);
       }
-    } catch (e) { wait.remove(); failed("Nothing was changed: " + e.message, [], open?.said || [text]); }
+    } catch (e) { wait.remove(); failed("Nothing was changed: " + e.message, []); }
     setBusy(false);
   }
 
-  // Ends the conversation. "Try again" starts a new one with everything the user said.
-  function failed(title, problems, said) {
-    open = null;
+  // The conversation stays open, so "Try again" goes on with the plan and the choices.
+  function failed(title, problems) {
+    const mine = open;
+    const go = (textContent, act) => el("button", { textContent, onclick: () => { if (busy || open !== mine) return; row.inert = true; act(); } });
+    const row = el("div", { className: "row" }, mine && go("Try again", () => request(null)),
+      mine && go("Start over", () => { if (mine.card) mine.card.inert = true; open = null; say("", "Closed. Nothing was changed."); }));
     card("bad", el("p", { textContent: title }), problems.length && list(problems),
-      el("div", { className: "row" }, el("button", { textContent: "Try again", onclick: () => request(said.join("\n\n")) })));
+      mine && el("p", { className: "ai-wait", textContent: "Your request and choices are kept." }), row);
   }
 
   const ioTable = io => el("table", { className: "ai-io" }, ...io.map(p => el("tr", { title: p.why || "" },
@@ -167,8 +172,8 @@ export function startPanel(workerUrl) {
   async function finish(r) {
     if (open.card) open.card.inert = true;                      // answered
     if (r.plan) { planCard(r); return; }                        // keep the session
-    const { from, said } = open;
-    if (r.problems.length) { failed("Nothing was changed. The AI's answer did not pass the checks:", r.problems, said); return; }
+    const { from, session } = open;
+    if (r.problems.length) { failed("Nothing was changed. The AI's answer did not pass the checks:", r.problems); return; }
     open = null;
     const done = await eng.applyAiChange(from, r.program);
     if (!done.ok) { say("bad", "Nothing was changed. The controller refused it: " + done.error); return; }
@@ -176,7 +181,7 @@ export function startPanel(workerUrl) {
     const undo = el("button", { textContent: "Undo", onclick: async () => { undo.disabled = true; const ok = await eng.undoAiChange(done); undo.textContent = ok ? "Undone" : "Undo"; undo.disabled = ok; } });
     for (const b of log.querySelectorAll("button.ai-undo")) b.remove();       // only the latest change
     undo.classList.add("ai-undo");
-    card("ok", el("p", { textContent: r.reply.summary || "Done." }), el("p", { textContent: `Live on the controller. ${r.tests.length} of ${r.tests.length} simulated tests passed.` }),
+    card("ok", el("p", { textContent: r.reply.summary || "Done." }), el("p", { textContent: `Live on the controller. ${r.tests.length} of ${r.tests.length} simulated tests passed.${cfg.service !== "paste" && session?.model && session.model !== model() ? ` Built by ${session.model}, because ${model()} was busy or needed help.` : ""}` }),
       ...some("Assumed", r.reply.assumptions), ...some("Please check", r.check.warnings),
       fold(`${count} change${count === 1 ? "" : "s"}`, ...some("Added", c.added), ...some("Changed", c.changed), ...some("Removed", c.removed)),
       r.io.length && fold(`I/O list: ${r.io.length} point${r.io.length === 1 ? "" : "s"}`, ioTable(r.io), el("div", { className: "row" }, copyIo(r.io))),
@@ -204,7 +209,7 @@ export function startPanel(workerUrl) {
         mine.judged = true;
         if (r.problems.length) {
           card("bad", el("p", { textContent: "Nothing was changed. The answer did not pass the checks:" }), list(r.problems));
-          pasteCard("Copy this back into the same chat, then paste the new answer here.", "Copy the problems", await tools.fixText(r.problems));
+          pasteCard("Copy this back into the same chat, then paste the new answer here.", "Copy the problems", await tools.fixText(r.problems, r.hints));
         } else await finish(r);
       } catch (e) { say("bad", "Nothing was changed: " + e.message); use.disabled = false; }
       setBusy(false);

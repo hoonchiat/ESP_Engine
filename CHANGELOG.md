@@ -12,6 +12,7 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   answer is checked and simulated in the browser and goes live. For a vague request it
   first gives the I/O list and the choices to make. In the ESP32-S3
   firmware and the Windows program; `-DAI_WIRESHEET=OFF` leaves it out. See `agent/README.md`.
+  When a Gemini model is busy or at its limit, another one answers.
 - **Live program update**: `POST /api/program?keep=1[&rev=N]` changes the running program
   without a restart. Unchanged objects keep their timers, PID state and outputs; an output
   that nothing drives any more is switched off. `/api/program` now carries `rev`; a stale
