@@ -1,6 +1,6 @@
 // Compiles the firmware's own engine sources to WebAssembly: main/ai_sim.wasm, which the
-// controller serves to the wiresheet page. Rerun after changing engine.c, objects.c or
-// expr.c (npm test tells you when it is out of date).
+// controller serves to the wiresheet page. Rerun after changing engine.c, objects.c,
+// expr.c or script.c (npm test tells you when it is out of date).
 // Needs zig as the C compiler: pip install ziglang, or set ZIG="path/to/zig".
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,9 +12,9 @@ const agent = join(dirname(fileURLToPath(import.meta.url)), "..");
 const root = join(agent, "..");
 const p = (...a) => join(root, ...a);
 
-const sources = ["agent/sim/engine_sim.c", "main/objects.c", "main/expr.c",
+const sources = ["agent/sim/engine_sim.c", "main/objects.c", "main/expr.c", "main/script.c",
   "port/win/src/hwsim.c", "port/win/src/stubs_net.c", "port/win/third_party/cjson/cJSON.c"];
-const inputs = [...sources, "main/engine.c", "main/engine.h", "main/objects.h", "main/expr.h", "main/board_io.h", "agent/sim/sdkconfig_sim.h"];
+const inputs = [...sources, "main/engine.c", "main/engine.h", "main/objects.h", "main/expr.h", "main/script.h", "main/board_io.h", "agent/sim/sdkconfig_sim.h"];
 export const sourceHash = () => {
   const h = createHash("sha256");
   for (const f of inputs) h.update(readFileSync(p(f), "utf8").replace(/\r\n/g, "\n"));

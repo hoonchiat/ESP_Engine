@@ -10,7 +10,8 @@
 //       ui null = sensor fault. bac = a BMS write at priority 8, null = release.
 //       -> {"ok":true,"exec":{..},"every":s,"samples":[[v,..],..]} or {"ok":false,"error":".."}
 //   Stand-in controller: {"cmd":"init"}, "step" (seconds), "event", "apply", "update" (rev),
-//       "edit" (body), "expr", "program", "live", "exec", "io"
+//       "edit" (body), "expr", "program", "live", "exec", "io", "script" (body), "scripts", "scriptlive" (id)
+//   {"cmd":"check","src":".."}   compiles a script: its slots and variables, or the mistake
 #include "engine.c"
 #include "board_io.h"
 #include <stdarg.h>
@@ -181,7 +182,7 @@ static void run(const cJSON *rq) {
         w[n].id = (uint16_t)as_num(cJSON_GetArrayItem(e, 0));
         const obj_inst_t *o = find_obj(s_prog, w[n].id);
         const char *sl = cJSON_GetStringValue(cJSON_GetArrayItem(e, 1));
-        w[n].slot = o && sl ? slot_index(obj_type(o->type), sl) : -1;
+        w[n].slot = o && sl ? slot_index(obj_type_of(o), sl) : -1;
         if (w[n++].slot < 0) { free(w); fail("watch: no such object or slot"); return; }
     }
 
@@ -242,6 +243,7 @@ static void call(cJSON *rq) {
     if (!cmd) { fail("bad request"); return; }
     if (!strcmp(cmd, "meta")) { meta(); return; }
     if (!strcmp(cmd, "run"))  { run(rq); return; }
+    if (!strcmp(cmd, "check")) { const char *src = cJSON_GetStringValue(cJSON_GetObjectItem(rq, "src")); raw_json(engine_script_check_json(src ? src : "")); return; }
     init();
     if (!strcmp(cmd, "init")) reply(ESP_OK, "");
     else if (!strcmp(cmd, "step")) {
@@ -261,6 +263,17 @@ static void call(cJSON *rq) {
     else if (!strcmp(cmd, "expr"))    reply(engine_set_expr((uint16_t)num(rq, "id", 0), cJSON_GetStringValue(cJSON_GetObjectItem(rq, "expr")), err, sizeof err), err);
     else if (!strcmp(cmd, "program")) raw_json(engine_program_json());
     else if (!strcmp(cmd, "live"))    raw_json(engine_live_json());
+    else if (!strcmp(cmd, "scripts")) raw_json(engine_scripts_json());
+    else if (!strcmp(cmd, "scriptlive")) raw_json(engine_script_live_json((uint16_t)num(rq, "id", 0)));
+    else if (!strcmp(cmd, "script")) {                // POST /api/script
+        const cJSON *b = cJSON_GetObjectItem(rq, "body");
+        const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(b, "name"));
+        int dropped, line = 0, col = 0;
+        if (cJSON_IsTrue(cJSON_GetObjectItem(b, "delete"))) { reply(engine_del_script(name, err, sizeof err), err); return; }
+        if (engine_set_script(name, cJSON_GetStringValue(cJSON_GetObjectItem(b, "rename")), cJSON_GetStringValue(cJSON_GetObjectItem(b, "src")), &dropped, &line, &col, err, sizeof err) == ESP_OK)
+            put("{\"ok\":true,\"dropped\":%d}", dropped);
+        else { fail(err); s_out.len--; put(",\"line\":%d,\"col\":%d}", line, col); }
+    }
     else if (!strcmp(cmd, "exec"))    raw_json(engine_exec_json());
     else if (!strcmp(cmd, "io")) {
         put("{\"ao\":[");

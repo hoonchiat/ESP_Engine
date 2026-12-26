@@ -5,6 +5,7 @@
 #include "app_cores.h"   // CORE_ENGINE / CORE_NET task affinity (no-op on single-core)
 #include "net_remote.h"  // cross-device data sharing (RemoteInput/RemoteOutput targets)
 #include "expr.h"        // Formula object: compile/validate the user expression
+#include "script.h"      // Script objects
 #ifdef ESP_ENGINE_BOARD_IO
 #include "board_io.h"
 #endif
@@ -20,14 +21,19 @@
 #include "nvs.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#ifndef ESP_ENGINE_HOST_PORT
+#include "esp_system.h"      // esp_register_shutdown_handler
+#endif
 #include "esp_heap_caps.h"   // heap_caps_calloc: pin the program to internal RAM (see below)
 #include "cJSON.h"
 
 static const char *TAG = "engine";
 static const char *NVS_NS  = "program";
-static const char *NVS_KEY = "graph";
+static const char *NVS_KEY = "graph", *NVS_RETAIN = "retain";
+#define RETAIN_MS 300000                    // how often changed "retain" variables go to flash
 
 static int bacnet_group(const obj_type_t *t, const char **slot);
+static script_def_t *find_script(const program_t *p, const char *name);
 static program_t       *s_prog = NULL;      // active program (heap)
 static SemaphoreHandle_t s_lock = NULL;
 static volatile uint32_t s_scan_us = 0;     // last scan-cycle duration (microseconds)
@@ -42,7 +48,7 @@ static obj_inst_t *find_obj(program_t *p, uint16_t id) {
 }
 
 static void init_obj_slots(obj_inst_t *o) {
-    const obj_type_t *t = obj_type(o->type);
+    const obj_type_t *t = obj_type_of(o);
     if (!t) return;
     for (int i = 0; i < t->slot_count; i++) {
         o->slots[i].type = t->slots[i].type;
@@ -76,14 +82,14 @@ static int board_family(const obj_type_t *t, int *n) {
 // Check object o against the first `count` objects of p (o itself is skipped). `ch` is
 // slot 0 of every board type. NULL = ok, else a static reason.
 static const char *board_ch_check(const program_t *p, uint16_t count, const obj_inst_t *o) {
-    int n = 0, m = 0, fam = board_family(obj_type(o->type), &n);
+    int n = 0, m = 0, fam = board_family(obj_type_of(o), &n);
     if (fam < 0) return NULL;
     int ch = (int)o->slots[0].v.f;
     if (ch == -1) return NULL;
     if (ch < 1 || ch > n) return "board channel out of range";
     for (uint16_t j = 0; j < count; j++) {
         const obj_inst_t *q = &p->objs[j];
-        if (q != o && board_family(obj_type(q->type), &m) == fam && (int)q->slots[0].v.f == ch)
+        if (q != o && board_family(obj_type_of(q), &m) == fam && (int)q->slots[0].v.f == ch)
             return "two objects share a board channel";
     }
     return NULL;
@@ -126,7 +132,7 @@ static void build_link_index(program_t *p) {
 // field, then id. The old category/`order` intent survives purely as a tie-break;
 // actual data dependencies (the topological constraint below) dominate.
 static int exec_key_less(const program_t *p, int a, int b) {
-    const obj_type_t *ta = obj_type(p->objs[a].type), *tb = obj_type(p->objs[b].type);
+    const obj_type_t *ta = obj_type_of(&p->objs[a]), *tb = obj_type_of(&p->objs[b]);
     int ca = ta ? (int)ta->category : 0x7fff, cb = tb ? (int)tb->category : 0x7fff;
     if (ca != cb)                               return ca < cb;
     if (p->objs[a].order != p->objs[b].order)   return p->objs[a].order < p->objs[b].order;
@@ -182,6 +188,7 @@ static void compute_exec(program_t *p) {
 }
 
 static void run_scan(program_t *p, float dt) {
+    script_scan_begin();
     for (uint16_t k = 0; k < p->obj_count; k++) {
         obj_inst_t *o = &p->objs[p->exec[k]];
         o->in_driven = 0;
@@ -193,7 +200,7 @@ static void run_scan(program_t *p, float dt) {
             o->slots[lk->dst_slot].v = p->objs[lk->src_idx].slots[lk->src_slot].v;
             o->in_driven |= (uint16_t)(1u << lk->dst_slot);
         }
-        const obj_type_t *t = obj_type(o->type);
+        const obj_type_t *t = obj_type_of(o);
         if (t && t->eval) t->eval(o, dt);
         // safety net: never let a NaN/Inf (overflow, 0/0, a bad external write)
         // propagate out of an object into links, the UI or BACnet
@@ -229,23 +236,23 @@ static void scan_task(void *arg) {
 // --------------------------------------------------------------------------
 // NVS blob storage
 // --------------------------------------------------------------------------
-static esp_err_t save_blob(const char *json, size_t len) {
+static esp_err_t save_blob(const char *key, const char *json, size_t len) {
     nvs_handle_t h;
     esp_err_t e = nvs_open(NVS_NS, NVS_READWRITE, &h);
     if (e != ESP_OK) return e;
-    e = nvs_set_blob(h, NVS_KEY, json, len);
+    e = nvs_set_blob(h, key, json, len);
     if (e == ESP_OK) e = nvs_commit(h);
     nvs_close(h);
     return e;
 }
-static esp_err_t load_blob(char **out, size_t *out_len) {
+static esp_err_t load_blob(const char *key, char **out, size_t *out_len) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return ESP_FAIL;
     size_t sz = 0;
-    if (nvs_get_blob(h, NVS_KEY, NULL, &sz) != ESP_OK || sz == 0) { nvs_close(h); return ESP_FAIL; }
+    if (nvs_get_blob(h, key, NULL, &sz) != ESP_OK || sz == 0) { nvs_close(h); return ESP_FAIL; }
     char *buf = malloc(sz + 1);
     if (!buf) { nvs_close(h); return ESP_ERR_NO_MEM; }
-    esp_err_t e = nvs_get_blob(h, NVS_KEY, buf, &sz);
+    esp_err_t e = nvs_get_blob(h, key, buf, &sz);
     nvs_close(h);
     if (e != ESP_OK) { free(buf); return e; }
     buf[sz] = '\0';
@@ -256,7 +263,7 @@ static esp_err_t load_blob(char **out, size_t *out_len) {
 static void persist_current(void) {
     char *c = engine_program_json();
     if (c) {
-        if (save_blob(c, strlen(c)) != ESP_OK) ESP_LOGW(TAG, "persist failed");
+        if (save_blob(NVS_KEY, c, strlen(c)) != ESP_OK) ESP_LOGW(TAG, "persist failed");
         free(c);
     }
 }
@@ -271,10 +278,13 @@ static void persist_current(void) {
 static TaskHandle_t s_persist_task = NULL;
 static void persist_task(void *arg) {
     (void)arg;
+    int64_t saved = esp_timer_get_time();
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);                       // wait for the first edit
-        while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) > 0) { }  // then for 1 s with no further edit
-        persist_current();
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RETAIN_MS)) > 0) {      // the first edit
+            while (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) > 0) { }  // then 1 s with no further edit
+            persist_current();
+        }
+        if (esp_timer_get_time() - saved >= (int64_t)RETAIN_MS * 1000 - 100000) { engine_save_retained(); saved = esp_timer_get_time(); }
     }
 }
 // Mark the program dirty: persist ~1 s after edits stop. Before the task exists (only
@@ -283,6 +293,11 @@ static void persist_schedule(void) {
     s_rev++;
     if (s_persist_task) xTaskNotifyGive(s_persist_task);
     else                persist_current();
+}
+
+static void script_unref(script_def_t *d) {          // s_lock held
+    if (!d || --d->refs > 0) return;
+    script_free(d->prog); free(d->src); free(d);
 }
 
 // --------------------------------------------------------------------------
@@ -338,6 +353,8 @@ static void sb_qstr(sbuf_t *s, const char *p) {
     sb_raw(s, "\"", 1);
 }
 
+static void sb_num(sbuf_t *s, double v) { char t[32]; snprintf(t, sizeof t, "%.10g", v); sb_cstr(s, t); }
+
 char *engine_program_json(void) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     sbuf_t s;
@@ -345,11 +362,19 @@ char *engine_program_json(void) {
     sb_cstr(&s, "{\"scan_ms\":");
     sb_int(&s, s_prog ? s_prog->scan_ms : 50);
     sb_cstr(&s, ",\"rev\":"); sb_int(&s, s_rev);          // for a guarded engine_update_json
-    sb_cstr(&s, ",\"objects\":[");
     bool first = true;
+    if (s_prog && s_prog->script_count) {
+        sb_cstr(&s, ",\"scripts\":[");
+        for (int i = 0; i < s_prog->script_count; i++) {
+            sb_cstr(&s, i ? ",{\"name\":" : "{\"name\":"); sb_qstr(&s, s_prog->scripts[i]->name + 7);
+            sb_cstr(&s, ",\"src\":"); sb_qstr(&s, s_prog->scripts[i]->src); sb_cstr(&s, "}");
+        }
+        sb_cstr(&s, "]");
+    }
+    sb_cstr(&s, ",\"objects\":[");
     if (s_prog) for (uint16_t i = 0; i < s_prog->obj_count; i++) {
         obj_inst_t *o = &s_prog->objs[i];
-        const obj_type_t *t = obj_type(o->type);
+        const obj_type_t *t = obj_type_of(o);
         if (!t) continue;
         if (!first) sb_raw(&s, ",", 1);
         first = false;
@@ -379,8 +404,8 @@ char *engine_program_json(void) {
         link_t *lk = &s_prog->links[i];
         obj_inst_t *src = find_obj(s_prog, lk->src_obj);
         obj_inst_t *dst = find_obj(s_prog, lk->dst_obj);
-        const obj_type_t *ts = src ? obj_type(src->type) : NULL;
-        const obj_type_t *td = dst ? obj_type(dst->type) : NULL;
+        const obj_type_t *ts = src ? obj_type_of(src) : NULL;
+        const obj_type_t *td = dst ? obj_type_of(dst) : NULL;
         if (!ts || !td) continue;
         if (!first) sb_raw(&s, ",", 1);
         first = false;
@@ -404,7 +429,7 @@ char *engine_program_json(void) {
 // the web stack actually run in parallel once pinned to separate cores instead of
 // taking turns on the lock.
 char *engine_live_json(void) {
-    typedef struct { uint16_t id; uint8_t type; slot_val_t slots[MAX_SLOTS]; } snap_t;
+    typedef struct { uint16_t id; const obj_type_t *type; script_def_t *script; slot_val_t slots[MAX_SLOTS]; } snap_t;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     uint16_t n = s_prog ? s_prog->obj_count : 0;
     uint32_t scan_us = s_scan_us;
@@ -412,7 +437,9 @@ char *engine_live_json(void) {
     if (n && !snap) { xSemaphoreGive(s_lock); return NULL; }   // OOM: skip this frame
     for (uint16_t i = 0; i < n; i++) {
         snap[i].id   = s_prog->objs[i].id;
-        snap[i].type = s_prog->objs[i].type;
+        snap[i].type = obj_type_of(&s_prog->objs[i]);
+        snap[i].script = s_prog->objs[i].script;
+        if (snap[i].script) snap[i].script->refs++;     // its slot names are used outside the lock
         memcpy(snap[i].slots, s_prog->objs[i].slots, sizeof(snap[i].slots));
     }
     xSemaphoreGive(s_lock);
@@ -423,7 +450,7 @@ char *engine_live_json(void) {
     sb_int(&s, (long long)scan_us);
     sb_raw(&s, "}", 1);
     for (uint16_t i = 0; i < n; i++) {
-        const obj_type_t *t = obj_type(snap[i].type);
+        const obj_type_t *t = snap[i].type;
         if (!t) continue;
         for (int sidx = 0; sidx < t->slot_count; sidx++) {
             if (t->slots[sidx].dir == DIR_CONFIG) continue;  // config is static; skip
@@ -437,6 +464,9 @@ char *engine_live_json(void) {
         }
     }
     sb_cstr(&s, "]");
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (uint16_t i = 0; i < n; i++) script_unref(snap[i].script);
+    xSemaphoreGive(s_lock);
     free(snap);
     return s.ok ? s.b : NULL;
 }
@@ -547,21 +577,311 @@ static const char *top_value(const char *buf, const char *e, const char *key) {
         if (p < e && *p == ',') p++;
     }
 }
+// --------------------------------------------------------------------------
+// scripts (main/script.c)
+// --------------------------------------------------------------------------
+static cJSON *s_boot_retained;                     // the saved "retain" values, while starting
+
+static script_def_t *find_script(const program_t *p, const char *name) {
+    for (int i = 0; i < p->script_count; i++) if (!strcmp(p->scripts[i]->name + 7, name)) return p->scripts[i];
+    return NULL;
+}
+static const char *script_name_error(const char *n) {
+    if (!n || !((n[0] >= 'A' && n[0] <= 'Z') || (n[0] >= 'a' && n[0] <= 'z'))) return "a script's name must start with a letter";
+    if (strlen(n) >= SCRIPT_NAME_LEN) return "a script's name can have 23 characters at most";
+    for (; *n; n++) if (!((*n >= 'A' && *n <= 'Z') || (*n >= 'a' && *n <= 'z') || (*n >= '0' && *n <= '9') || *n == '_')) return "a script's name can have letters, digits and _ only";
+    return NULL;
+}
+static size_t script_text(const program_t *p, const script_def_t *skip) {
+    size_t n = 0;
+    for (int i = 0; i < p->script_count; i++) if (p->scripts[i] != skip) n += strlen(p->scripts[i]->src);
+    return n;
+}
+static int script_retained(const script_prog_t *p) {
+    int n = 0;
+    for (int i = 0; i < script_var_count(p); i++) { script_var_t v = script_var(p, i); if (v.retain) n += v.len ? v.len : 1; }
+    return n;
+}
+// Retained values of the program; objects of script `was` count as if they used `now`.
+static int retained_count(const program_t *p, const script_def_t *was, const script_prog_t *now) {
+    int n = 0;
+    for (uint16_t i = 0; i < p->obj_count; i++) if (p->objs[i].script) n += script_retained(p->objs[i].script == was ? now : p->objs[i].script->prog);
+    return n;
+}
+static script_def_t *script_def_new(const char *name, const char *src, script_err_t *e) {
+    script_prog_t *prog = script_compile(src, e);
+    script_def_t *d = prog ? calloc(1, sizeof *d) : NULL;
+    char *copy = d ? strdup(src) : NULL;
+    if (!copy) { if (prog) snprintf(e->msg, sizeof e->msg, "out of memory"); script_free(prog); free(d); return NULL; }
+    snprintf(d->name, sizeof d->name, "Script:%s", name);
+    d->src = copy; d->prog = prog; d->refs = 1;
+    script_def_init(d);
+    return d;
+}
+// Reads "scripts" into np. A script the running program already has is shared, which is how
+// an object that did not change keeps its variables. Without "scripts" the running ones stay.
+static const char *parse_scripts(program_t *np, const char *json, const char *end, char *msg, size_t len) {
+    const char *p = top_value(json, end, "scripts");
+    if (!p) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        for (int i = 0; s_prog && i < s_prog->script_count; i++) { np->scripts[i] = s_prog->scripts[i]; np->scripts[i]->refs++; np->script_count++; }
+        xSemaphoreGive(s_lock);
+        return NULL;
+    }
+    if (*p != '[') return "invalid JSON";
+    for (p = sk_ws(p + 1, end); p < end && *p != ']'; ) {
+        const char *ee = *p == '{' ? sk_span(p, end) : NULL;
+        cJSON *j = ee ? cJSON_ParseWithLength(p, (size_t)(ee - p)) : NULL;
+        if (!j) return "invalid JSON";
+        const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name")), *src = cJSON_GetStringValue(cJSON_GetObjectItem(j, "src"));
+        const char *bad = script_name_error(name);
+        if (!bad && !src) bad = "a script has no text";
+        if (!bad && find_script(np, name)) bad = "two scripts have the same name";
+        if (!bad && np->script_count >= MAX_SCRIPTS) bad = "too many scripts";
+        if (!bad && script_text(np, NULL) + strlen(src) > MAX_SCRIPT_TEXT) bad = "the scripts are too long together";
+        if (!bad) {
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            script_def_t *d = s_prog ? find_script(s_prog, name) : NULL;
+            if (d && !strcmp(d->src, src)) d->refs++; else d = NULL;
+            xSemaphoreGive(s_lock);
+            script_err_t e;
+            if (!d && !(d = script_def_new(name, src, &e))) { snprintf(msg, len, "script %s, line %d: %s", name, e.line, e.msg); bad = msg; }
+            if (d) np->scripts[np->script_count++] = d;
+        }
+        cJSON_Delete(j);
+        if (bad) return bad;
+        p = sk_ws(ee, end);
+        if (p < end && *p == ',') p = sk_ws(p + 1, end);
+    }
+    return p < end ? NULL : "invalid JSON";
+}
+
+static int find_var(const script_prog_t *p, const char *name, script_var_t *v) {
+    for (int i = 0; i < script_var_count(p); i++) { *v = script_var(p, i); if (!strcmp(v->name, name)) return i; }
+    return -1;
+}
+// n takes over from o, which has the same script in an older version: retained values and,
+// until it has run, the outputs, both by name. Everything else starts in start().
+static void script_replace(obj_inst_t *n, const obj_inst_t *o) {
+    if (!n->hw) n->hw = script_new(n->script->prog);
+    const obj_type_t *tn = &n->script->type, *to = &o->script->type;
+    for (int i = 0; i < tn->slot_count; i++) {
+        int k = tn->slots[i].dir == DIR_OUT ? slot_index(to, tn->slots[i].name) : -1;
+        if (k >= 0 && to->slots[k].dir == DIR_OUT && to->slots[k].type == tn->slots[i].type) n->slots[i].v = o->slots[k].v;
+    }
+    if (!n->hw || !o->hw) return;
+    for (int i = 0; i < script_var_count(n->script->prog); i++) {
+        script_var_t a = script_var(n->script->prog, i), b;
+        int k = a.retain ? find_var(o->script->prog, a.name, &b) : -1;
+        if (k < 0 || !b.retain || a.type != b.type || !a.len != !b.len) continue;
+        for (int j = 0; j < (a.len ? a.len < b.len ? a.len : b.len : 1); j++) script_set(n->hw, i, j, script_get(o->hw, k, j));
+    }
+}
+// Saved as [{"id":5,"script":"Name","v":{"hours":[1.5]}}]
+static void restore_retained(program_t *p, const cJSON *saved) {
+    const cJSON *e, *v, *x;
+    cJSON_ArrayForEach(e, saved) {
+        const cJSON *id = cJSON_GetObjectItem(e, "id"); const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(e, "script"));
+        obj_inst_t *o = cJSON_IsNumber(id) ? find_obj(p, (uint16_t)id->valuedouble) : NULL;
+        if (!o || !o->script || !o->hw || !name || strcmp(name, o->script->name + 7)) continue;
+        cJSON_ArrayForEach(v, cJSON_GetObjectItem(e, "v")) {
+            script_var_t d; int i = find_var(o->script->prog, v->string, &d), j = 0;
+            if (i >= 0 && d.retain) cJSON_ArrayForEach(x, v) if (cJSON_IsNumber(x)) script_set(o->hw, i, j++, x->valuedouble);
+        }
+    }
+}
+void engine_save_retained(void) {
+    static uint32_t saved;                         // what is in flash, so that it is written only when changed
+    sbuf_t s; sb_init(&s, 256); sb_cstr(&s, "[");
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (uint16_t i = 0; s_prog && i < s_prog->obj_count; i++) {
+        const obj_inst_t *o = &s_prog->objs[i];
+        if (!o->script || !o->hw || !script_retained(o->script->prog)) continue;
+        sb_cstr(&s, s.len > 1 ? ",{\"id\":" : "{\"id\":"); sb_int(&s, o->id); sb_cstr(&s, ",\"script\":"); sb_qstr(&s, o->script->name + 7); sb_cstr(&s, ",\"v\":{");
+        bool first = true;
+        for (int k = 0; k < script_var_count(o->script->prog); k++) {
+            script_var_t v = script_var(o->script->prog, k);
+            if (!v.retain) continue;
+            if (!first) sb_cstr(&s, ",");
+            first = false; sb_qstr(&s, v.name); sb_cstr(&s, ":[");
+            for (int j = 0; j < (v.len ? v.len : 1); j++) { if (j) sb_cstr(&s, ","); sb_num(&s, script_get(o->hw, k, j)); }
+            sb_cstr(&s, "]");
+        }
+        sb_cstr(&s, "}}");
+    }
+    xSemaphoreGive(s_lock);
+    sb_cstr(&s, "]");
+    if (!s.ok) return;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < s.len; i++) h = (h ^ (uint8_t)s.b[i]) * 16777619u;
+    if (h != saved && (s.len > 2 || saved)) { if (save_blob(NVS_RETAIN, s.b, s.len) == ESP_OK) saved = h; else ESP_LOGW(TAG, "saving the retained values failed"); }
+    free(s.b);
+}
+
+esp_err_t engine_set_script(const char *name, const char *new_name, const char *src, int *dropped, int *line, int *col, char *err, size_t errlen) {
+    script_err_t e = {0};
+    *dropped = *line = *col = 0;
+    if (!new_name) new_name = name;
+    const char *bad = script_name_error(name);
+    if (!bad) bad = script_name_error(new_name);
+    if (!bad && !src) bad = "a script has no text";
+    script_def_t *d = bad ? NULL : script_def_new(new_name, src, &e);       // compiled outside the lock
+    if (!d) { snprintf(err, errlen, "%s", bad ? bad : e.msg); *line = e.line; *col = e.col; return ESP_FAIL; }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    program_t *p = s_prog;
+    script_def_t *old = p ? find_script(p, name) : NULL;
+    if (!p) bad = "no program";
+    else if (strcmp(name, new_name) && find_script(p, new_name)) bad = "another script has this name";
+    else if (!old && p->script_count >= MAX_SCRIPTS) bad = "too many scripts";
+    else if (script_text(p, old) + strlen(src) > MAX_SCRIPT_TEXT) bad = "the scripts are too long together";
+    else if (old && retained_count(p, old, d->prog) > MAX_RETAINED) bad = "the scripts retain too many values (500 at most)";
+    if (bad) { script_unref(d); xSemaphoreGive(s_lock); snprintf(err, errlen, "%s", bad); return ESP_FAIL; }
+    if (!old) p->scripts[p->script_count++] = d;
+    else if (!strcmp(old->src, src)) {             // only the name: nothing restarts
+        memcpy(old->name, d->name, sizeof old->name);
+        script_unref(d);
+    } else {
+        const obj_type_t *ta = &old->type, *tb = &d->type;
+        uint16_t w = 0;
+        for (uint16_t i = 0; i < p->link_count; i++) {              // wires follow their slot by name
+            link_t l = p->links[i];
+            const obj_inst_t *so = find_obj(p, l.src_obj), *to = find_obj(p, l.dst_obj);
+            int a = l.src_slot, b = l.dst_slot;
+            if (so && so->script == old) { a = slot_index(tb, ta->slots[l.src_slot].name); if (a >= 0 && (tb->slots[a].dir != DIR_OUT || tb->slots[a].type != ta->slots[l.src_slot].type)) a = -1; }
+            if (to && to->script == old) { b = slot_index(tb, ta->slots[l.dst_slot].name); if (b >= 0 && (tb->slots[b].dir != DIR_IN || tb->slots[b].type != ta->slots[l.dst_slot].type)) b = -1; }
+            if (a < 0 || b < 0) { ++*dropped; continue; }
+            l.src_slot = (uint8_t)a; l.dst_slot = (uint8_t)b;
+            p->links[w++] = l;
+        }
+        p->link_count = w;
+        for (uint16_t i = 0; i < p->obj_count; i++) {
+            if (p->objs[i].script != old) continue;
+            obj_inst_t was = p->objs[i], *o = &p->objs[i];
+            o->script = d; o->hw = NULL;
+            init_obj_slots(o);
+            for (int k = 0; k < tb->slot_count; k++) {              // settings and typed-in inputs too
+                int j = tb->slots[k].dir == DIR_OUT ? -1 : slot_index(ta, tb->slots[k].name);
+                if (j >= 0 && ta->slots[j].dir != DIR_OUT && ta->slots[j].type == tb->slots[k].type) o->slots[k].v = was.slots[j].v;
+            }
+            script_replace(o, &was);
+            script_delete(was.hw);
+        }
+        for (int i = 0; i < p->script_count; i++) if (p->scripts[i] == old) p->scripts[i] = d;
+        script_unref(old);
+        compute_exec(p);
+    }
+    xSemaphoreGive(s_lock);
+    persist_schedule();
+    return ESP_OK;
+}
+esp_err_t engine_del_script(const char *name, char *err, size_t errlen) {
+    int used = 0, at = -1;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    program_t *p = s_prog;
+    for (int i = 0; p && name && i < p->script_count; i++) if (!strcmp(p->scripts[i]->name + 7, name)) at = i;
+    if (at >= 0) for (uint16_t i = 0; i < p->obj_count; i++) used += p->objs[i].script == p->scripts[at];
+    if (at < 0) snprintf(err, errlen, "there is no such script");
+    else if (used) snprintf(err, errlen, "%d object%s this script", used, used == 1 ? " uses" : "s use");
+    else {
+        script_unref(p->scripts[at]);
+        for (int i = at; i + 1 < p->script_count; i++) p->scripts[i] = p->scripts[i + 1];
+        p->script_count--;
+    }
+    xSemaphoreGive(s_lock);
+    if (at < 0 || used) return ESP_FAIL;
+    persist_schedule();
+    return ESP_OK;
+}
+
+static void sb_script_slots(sbuf_t *s, const script_prog_t *p) {
+    static const char *const DIR[] = { "config", "in", "out" };
+    int n; const slot_def_t *d = script_slots(p, &n);
+    for (int i = 0; i < n; i++) {
+        sb_cstr(s, i ? ",{\"name\":" : "{\"name\":"); sb_qstr(s, d[i].name);
+        sb_cstr(s, ",\"dir\":"); sb_qstr(s, DIR[d[i].dir]);
+        sb_cstr(s, d[i].type == VT_BOOL ? ",\"type\":\"bool\",\"def\":" : ",\"type\":\"float\",\"def\":"); sb_float(s, d[i].def);
+        if (script_slot_is_int(p, i)) sb_cstr(s, ",\"int\":true");
+        if (script_slot_doc(p, i)[0]) { sb_cstr(s, ",\"doc\":"); sb_qstr(s, script_slot_doc(p, i)); }
+        sb_cstr(s, "}");
+    }
+}
+static void sb_script_vars(sbuf_t *s, const script_prog_t *p, const script_inst_t *in) {
+    static const char T[] = "bift", *const N[] = { "bool", "int", "float", "timer" };
+    for (int i = 0; i < script_var_count(p); i++) {
+        script_var_t v = script_var(p, i);
+        sb_cstr(s, i ? ",{\"name\":" : "{\"name\":"); sb_qstr(s, v.name);
+        sb_cstr(s, ",\"type\":"); sb_qstr(s, N[strchr(T, v.type) - T]);
+        if (v.len) { sb_cstr(s, ",\"len\":"); sb_int(s, v.len); }
+        if (v.retain) sb_cstr(s, ",\"retain\":true");
+        if (in) {
+            int n = v.len > 20 ? 20 : v.len;       // enough to look at
+            sb_cstr(s, v.len ? ",\"v\":[" : ",\"v\":");
+            for (int k = 0; k < (v.len ? n : 1); k++) {
+                double x = script_get(in, i, k);
+                if (k) sb_cstr(s, ",");
+                if (v.type == 'b') sb_cstr(s, x != 0 ? "true" : "false"); else sb_num(s, x);
+            }
+            if (v.len) sb_cstr(s, "]");
+        }
+        sb_cstr(s, "}");
+    }
+}
+char *engine_scripts_json(void) {
+    sbuf_t s; sb_init(&s, 1024); sb_cstr(&s, "[");
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; s_prog && i < s_prog->script_count; i++) {
+        const script_def_t *d = s_prog->scripts[i];
+        sb_cstr(&s, i ? ",{\"name\":" : "{\"name\":"); sb_qstr(&s, d->name + 7);
+        sb_cstr(&s, ",\"slots\":["); sb_script_slots(&s, d->prog); sb_cstr(&s, "]}");
+    }
+    xSemaphoreGive(s_lock);
+    sb_cstr(&s, "]");
+    return s.ok ? s.b : NULL;
+}
+char *engine_script_check_json(const char *src) {
+    script_err_t e; script_prog_t *p = script_compile(src, &e);
+    sbuf_t s; sb_init(&s, 512);
+    if (p) { sb_cstr(&s, "{\"ok\":true,\"slots\":["); sb_script_slots(&s, p); sb_cstr(&s, "],\"vars\":["); sb_script_vars(&s, p, NULL); sb_cstr(&s, "]}"); }
+    else { sb_cstr(&s, "{\"ok\":false,\"line\":"); sb_int(&s, e.line); sb_cstr(&s, ",\"col\":"); sb_int(&s, e.col); sb_cstr(&s, ",\"error\":"); sb_qstr(&s, e.msg); sb_cstr(&s, "}"); }
+    script_free(p);
+    return s.ok ? s.b : NULL;
+}
+char *engine_script_live_json(uint16_t id) {
+    sbuf_t s; sb_init(&s, 1024);
+    char log[SCRIPT_LOG + 1];
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const obj_inst_t *o = s_prog ? find_obj(s_prog, id) : NULL;
+    if (!o || !o->script || !o->hw) sb_cstr(&s, "{\"ok\":false,\"error\":\"not a running script\"}");
+    else {
+        int line; const char *f = script_fault(o->hw, &line);
+        script_log(o->hw, log, sizeof log);
+        sb_cstr(&s, "{\"ok\":true,\"vars\":["); sb_script_vars(&s, o->script->prog, o->hw);
+        sb_cstr(&s, "],\"log\":"); sb_qstr(&s, log);
+        sb_cstr(&s, ",\"steps\":"); sb_int(&s, script_ops(o->hw)); sb_cstr(&s, ",\"maxSteps\":"); sb_int(&s, SCRIPT_LOOP_OPS);
+        if (f[0]) { sb_cstr(&s, ",\"fault\":"); sb_qstr(&s, f); sb_cstr(&s, ",\"line\":"); sb_int(&s, line); }
+        sb_cstr(&s, "}");
+    }
+    xSemaphoreGive(s_lock);
+    return s.ok ? s.b : NULL;
+}
+
 // Read one object element (jo) into np->objs[np->obj_count] WITHOUT incrementing
 // the count; returns NULL on success or a static error message.
 static const char *parse_object(program_t *np, cJSON *jo) {
     obj_inst_t *o = &np->objs[np->obj_count];
     const char *tn = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "type"));
     int ti = tn ? obj_type_index(tn) : -1;
-    if (ti < 0) return "unknown object type";
+    o->script = tn && !strncmp(tn, "Script:", 7) ? find_script(np, tn + 7) : NULL;
+    if (o->script) ti = OBJ_TYPE_SCRIPT;
+    if (ti < 0) return tn && !strncmp(tn, "Script:", 7) ? "the program has no script for an object" : "unknown object type";
     o->type = (uint8_t)ti;
-    const obj_type_t *t = obj_type(ti);
+    const obj_type_t *t = obj_type_of(o);
 
     cJSON *jid = cJSON_GetObjectItem(jo, "id");
     o->id = cJSON_IsNumber(jid) ? (uint16_t)jid->valuedouble : (uint16_t)(np->obj_count + 1);
     const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "name"));
     if (nm && nm[0]) strlcpy(o->name, nm, sizeof(o->name));
-    else snprintf(o->name, sizeof(o->name), "%s_%u", t->name, (unsigned)o->id);
+    else snprintf(o->name, sizeof(o->name), "%.17s_%u", o->script ? t->name + 7 : t->name, (unsigned)o->id);
 
     cJSON *jord = cJSON_GetObjectItem(jo, "order"); o->order = cJSON_IsNumber(jord) ? (uint8_t)jord->valuedouble : 0;
     cJSON *jx = cJSON_GetObjectItem(jo, "x"); o->x = cJSON_IsNumber(jx) ? (int16_t)jx->valuedouble : 0;
@@ -601,7 +921,7 @@ static const char *parse_link(program_t *np, cJSON *jl) {
     obj_inst_t *src = find_obj(np, (uint16_t)js->valuedouble);
     obj_inst_t *dst = find_obj(np, (uint16_t)jd->valuedouble);
     if (!src || !dst) return "link references missing object";
-    const obj_type_t *ts = obj_type(src->type), *td = obj_type(dst->type);
+    const obj_type_t *ts = obj_type_of(src), *td = obj_type_of(dst);
     int si = slot_index(ts, ss), di = slot_index(td, ds);
     if (si < 0 || di < 0) return "link references missing slot";
     if (ts->slots[si].dir != DIR_OUT) return "link source must be an OUT slot";
@@ -622,6 +942,9 @@ static const char *parse_link(program_t *np, cJSON *jl) {
 static void free_program(program_t *p) {
     if (!p) return;
     for (uint16_t i = 0; i < p->obj_count; i++) if (p->objs[i].expr) free(p->objs[i].expr);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < p->script_count; i++) script_unref(p->scripts[i]);
+    xSemaphoreGive(s_lock);
     free(p);
 }
 
@@ -630,6 +953,7 @@ static void free_program(program_t *p) {
 // --------------------------------------------------------------------------
 // The config a bind() depends on: every CONFIG slot plus the Formula source.
 static bool same_binding(const obj_inst_t *a, const obj_inst_t *b, const obj_type_t *t) {
+    if (a->script) return a->script == b->script;      // a script reads its settings every scan
     for (int i = 0; i < t->slot_count; i++) {
         if (t->slots[i].dir != DIR_CONFIG) continue;
         if (t->slots[i].type == VT_BOOL ? a->slots[i].v.b != b->slots[i].v.b
@@ -651,7 +975,7 @@ static void release_bacnet(const obj_inst_t *o, const obj_type_t *t, const progr
     int inst = (int)o->slots[slot_index(t, sl)].v.f;
     if (inst < 0) return;
     for (uint16_t i = 0; i < np->obj_count; i++) {
-        const obj_type_t *n = obj_type(np->objs[i].type);
+        const obj_type_t *n = obj_type_of(&np->objs[i]);
         const char *ns = NULL;
         if (bacnet_group(n, &ns) == g && (int)np->objs[i].slots[slot_index(n, ns)].v.f == inst) return;
     }
@@ -668,10 +992,15 @@ static void swap_keep(program_t *old, program_t *np) {
     uint8_t bind[MAX_OBJS] = {0};              // 1 = np object still needs bind()
     for (uint16_t i = 0; i < np->obj_count; i++) {
         obj_inst_t *n = &np->objs[i], *o = find_obj(old, n->id);
-        const obj_type_t *t = obj_type(n->type);
+        const obj_type_t *t = obj_type_of(n);
         bind[i] = 1;
-        if (!o || o->type != n->type) continue;
+        if (!o || o->type != n->type || (n->script && strcmp(n->script->name, o->script->name))) continue;
         kept[o - old->objs] = 1;
+        if (n->script != o->script) {          // the script was changed: it starts again
+            script_replace(n, o);
+            bind[i] = !n->hw;
+            continue;
+        }
         memcpy(n->state, o->state, sizeof n->state);
         for (int k = 0; k < t->slot_count; k++)
             if (t->slots[k].dir == DIR_OUT) n->slots[k].v = o->slots[k].v;
@@ -689,13 +1018,13 @@ static void swap_keep(program_t *old, program_t *np) {
     }
     for (uint16_t i = 0; i < old->obj_count; i++) {
         obj_inst_t *o = &old->objs[i];
-        const obj_type_t *t = obj_type(o->type);
+        const obj_type_t *t = obj_type_of(o);
         if (!kept[i] && t->unbind) t->unbind(o);
         release_bacnet(o, t, np);
         objects_release_output(o, np);         // an output nobody drives any more goes off
     }
     for (uint16_t i = 0; i < np->obj_count; i++) {
-        const obj_type_t *t = obj_type(np->objs[i].type);
+        const obj_type_t *t = obj_type_of(&np->objs[i]);
         if (bind[i] && t->bind && t->bind(&np->objs[i]) != ESP_OK)
             ESP_LOGW(TAG, "bind failed for '%s' (%s)", np->objs[i].name, t->name);
     }
@@ -713,7 +1042,7 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
     const char *edet_slot = NULL;  // slot name, or NULL to omit the slot
     long long   edet_val  = 0;     // offending numeric value for that slot
     int         edet_hasval = 0;   // 1 if edet_val is meaningful
-    char        fbuf[96];          // holds a formatted formula-error reason for emsg
+    char        fbuf[176];         // holds a formatted formula-error reason for emsg
     const char *end = json + len;
     const char *root = sk_ws(json, end);
     if (root >= end || *root != '{') { if (err) snprintf(err, errlen, "invalid JSON"); return ESP_FAIL; }
@@ -729,6 +1058,9 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
 
     const char *smv = top_value(json, end, "scan_ms");
     if (smv) { int v = (int)strtod(smv, NULL); if (v < 10) v = 10; if (v > 60000) v = 60000; np->scan_ms = v; }
+
+    emsg = parse_scripts(np, json, end, fbuf, sizeof fbuf);
+    if (emsg) goto fail;
 
     // objects: parse each array element on its own to bound peak memory
     const char *objs = top_value(json, end, "objects");
@@ -761,7 +1093,7 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
     // validate names, ids, pins
     for (uint16_t i = 0; i < np->obj_count; i++) {
         obj_inst_t *o = &np->objs[i];
-        const obj_type_t *t = obj_type(o->type);
+        const obj_type_t *t = obj_type_of(o);
         for (uint16_t j = 0; j < i; j++) {
             if (strcmp(np->objs[j].name, o->name) == 0) { emsg = "duplicate object name"; edet_name = o->name; edet_id = o->id; goto fail; }
             if (np->objs[j].id == o->id)                { emsg = "duplicate object id";   edet_name = o->name; edet_id = o->id; goto fail; }
@@ -770,7 +1102,7 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
         { const char *be = board_ch_check(np, i, o);
           if (be) { emsg = be; edet_name = o->name; edet_id = o->id; edet_slot = "ch"; edet_val = (int)o->slots[0].v.f; edet_hasval = 1; goto fail; } }
 #endif
-        int ps = slot_index(t, "pin");
+        int ps = pin_slot(t);
         if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {        // pin = -1 => object disabled, no pin check
             int pin = (int)o->slots[ps].v.f;
             if      (strcmp(t->name, "AnalogInput") == 0)  { if (!pin_is_adc(pin)) { emsg = "pin is not an ADC-capable GPIO on this chip"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; } }
@@ -789,16 +1121,17 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
             expr_free(tp);
         }
     }
+    if (retained_count(np, NULL, NULL) > MAX_RETAINED) { emsg = "the scripts retain too many values (500 at most)"; goto fail; }
     // duplicate pin across objects
     for (uint16_t i = 0; i < np->obj_count; i++) {
-        const obj_type_t *ti = obj_type(np->objs[i].type);
-        int pi = slot_index(ti, "pin"); if (pi < 0) continue;
+        const obj_type_t *ti = obj_type_of(&np->objs[i]);
+        int pi = pin_slot(ti); if (pi < 0) continue;
         if (strcmp(ti->name, "AnalogOutput") == 0) continue;   // unused pin: never conflicts
         int a = (int)np->objs[i].slots[pi].v.f;
         if (a < 0) continue;                                   // pin = -1 => disabled, never conflicts
         for (uint16_t j = i + 1; j < np->obj_count; j++) {
-            const obj_type_t *tj = obj_type(np->objs[j].type);
-            int pj = slot_index(tj, "pin"); if (pj < 0) continue;
+            const obj_type_t *tj = obj_type_of(&np->objs[j]);
+            int pj = pin_slot(tj); if (pj < 0) continue;
             if (strcmp(tj->name, "AnalogOutput") == 0) continue;
             if ((int)np->objs[j].slots[pj].v.f == a) { emsg = "two objects share a pin"; edet_name = np->objs[j].name; edet_id = np->objs[j].id; edet_slot = "pin"; edet_val = a; edet_hasval = 1; goto fail; }
         }
@@ -809,7 +1142,7 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
         struct { int grp, inst; } used[MAX_OBJS];
         int nu = 0;
         for (uint16_t i = 0; i < np->obj_count; i++) {
-            const obj_type_t *t = obj_type(np->objs[i].type);
+            const obj_type_t *t = obj_type_of(&np->objs[i]);
             int grp = -1; const char *sl = NULL;
             if      (!strcmp(t->name, "BACnetAV"))     { grp = 0; sl = "inst"; }
             else if (!strcmp(t->name, "BACnetBV"))     { grp = 1; sl = "inst"; }
@@ -872,8 +1205,13 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
     program_t *old = s_prog;
     if (old && keep) swap_keep(old, np);
     else {
+        for (uint16_t i = 0; old && i < np->obj_count; i++) {      // a script's retained values outlive a new download
+            obj_inst_t *n = &np->objs[i], *o = n->script ? find_obj(old, n->id) : NULL;
+            if (o && o->script && !strcmp(o->script->name, n->script->name)) script_replace(n, o);
+        }
         if (old) objects_unbind(old);
         objects_bind(np);
+        if (s_boot_retained) restore_retained(np, s_boot_retained);
     }
     s_prog = np;
     xSemaphoreGive(s_lock);
@@ -953,7 +1291,7 @@ static void link_conflict_msg(program_t *p, obj_inst_t *o, const obj_type_t *t, 
                               const link_t *lk, char *err, size_t errlen) {
     if (!err || !errlen) return;
     obj_inst_t *src = find_obj(p, lk->src_obj);
-    const obj_type_t *st = src ? obj_type(src->type) : NULL;
+    const obj_type_t *st = src ? obj_type_of(src) : NULL;
     const char *ssn = (st && lk->src_slot < st->slot_count) ? st->slots[lk->src_slot].name : "?";
     snprintf(err, errlen, "'%s' on '%s' is driven by a link from '%s.%s' - remove the link to command it",
              t->slots[si].name, o->name, src ? src->name : "?", ssn);
@@ -967,6 +1305,7 @@ static void link_conflict_msg(program_t *p, obj_inst_t *o, const obj_type_t *t, 
 static void apply_slot_locked(obj_inst_t *o, const obj_type_t *t, int si, double value) {
     if (t->slots[si].type == VT_BOOL) o->slots[si].v.b = (value != 0);
     else                              o->slots[si].v.f = (float)value;
+    if (o->script) return;                 // read by the next scan; nothing else depends on it
     if (t->unbind) t->unbind(o);           // a config change may need a HW re-bind
     if (t->bind)   t->bind(o);
     bacnet_bridge_apply_from_program(s_prog);
@@ -977,7 +1316,7 @@ esp_err_t engine_set_slot(uint16_t id, const char *slot, double value, char *err
     xSemaphoreTake(s_lock, portMAX_DELAY);
     obj_inst_t *o = s_prog ? find_obj(s_prog, id) : NULL;
     if (!o) { if (err) snprintf(err, errlen, "object not found"); xSemaphoreGive(s_lock); return ESP_FAIL; }
-    const obj_type_t *t = obj_type(o->type);
+    const obj_type_t *t = obj_type_of(o);
     int si = slot_index(t, slot);
     if (si < 0 || t->slots[si].dir == DIR_OUT) {
         if (err) snprintf(err, errlen, "no settable slot '%s'", slot ? slot : "");
@@ -996,7 +1335,7 @@ esp_err_t engine_set_slot_idx(uint16_t id, int idx, double value, char *err, siz
     xSemaphoreTake(s_lock, portMAX_DELAY);
     obj_inst_t *o = s_prog ? find_obj(s_prog, id) : NULL;
     if (!o) { if (err) snprintf(err, errlen, "object not found"); xSemaphoreGive(s_lock); return ESP_FAIL; }
-    const obj_type_t *t = obj_type(o->type);
+    const obj_type_t *t = obj_type_of(o);
     if (!t || idx < 0 || idx >= t->slot_count || t->slots[idx].dir == DIR_OUT) {
         if (err) snprintf(err, errlen, "no settable slot idx %d", idx);
         xSemaphoreGive(s_lock); return ESP_FAIL;
@@ -1023,7 +1362,7 @@ esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errle
     {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         obj_inst_t *o0 = s_prog ? find_obj(s_prog, id) : NULL;
-        const obj_type_t *t0 = o0 ? obj_type(o0->type) : NULL;
+        const obj_type_t *t0 = o0 ? obj_type_of(o0) : NULL;
         if (!o0 || !t0 || strcmp(t0->name, "Formula") != 0) {
             xSemaphoreGive(s_lock);
             if (err) snprintf(err, errlen, "object %u is not a Formula", (unsigned)id);
@@ -1045,7 +1384,7 @@ esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errle
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     obj_inst_t *o = s_prog ? find_obj(s_prog, id) : NULL;
-    const obj_type_t *t = o ? obj_type(o->type) : NULL;
+    const obj_type_t *t = o ? obj_type_of(o) : NULL;
     if (!o || !t || strcmp(t->name, "Formula") != 0) {
         xSemaphoreGive(s_lock);
         if (tp) expr_free(tp);
@@ -1072,7 +1411,7 @@ bool engine_read_slot(uint16_t id, int idx, const char *name,
     xSemaphoreTake(s_lock, portMAX_DELAY);
     obj_inst_t *o = s_prog ? find_obj(s_prog, id) : NULL;
     if (o) {
-        const obj_type_t *t = obj_type(o->type);
+        const obj_type_t *t = obj_type_of(o);
         int si = (idx >= 0) ? idx : (t ? slot_index(t, name) : -1);
         if (t && si >= 0 && si < t->slot_count) {
             if (t->slots[si].type == VT_BOOL) { *is_bool = true;  *v = o->slots[si].v.b ? 1.0f : 0.0f; }
@@ -1119,7 +1458,7 @@ static int bacnet_group(const obj_type_t *t, const char **slot) {
 // against the objects already in p. Same rules as engine_apply_json, applied to the
 // single new object. Returns NULL ok, else fills err and returns it.
 static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, size_t errlen) {
-    const obj_type_t *t = obj_type(o->type);
+    const obj_type_t *t = obj_type_of(o);
     if (!t) { snprintf(err, errlen, "unknown object type"); return err; }
     if (!strcmp(t->name, "Formula") && o->expr && o->expr[0]) {
         char feb[48]; int fcol = 0;
@@ -1136,7 +1475,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
     { const char *be = board_ch_check(p, p->obj_count, o);
       if (be) { snprintf(err, errlen, "%s: '%s' ch %d", be, o->name, (int)o->slots[0].v.f); return err; } }
 #endif
-    int ps = slot_index(t, "pin");
+    int ps = pin_slot(t);
     if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {   // pin = -1 => object disabled, no pin check
         int pin = (int)o->slots[ps].v.f;
         bool inert_ao = false;
@@ -1145,8 +1484,8 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
             if      (strcmp(t->name, "AnalogInput") == 0) { if (!pin_is_adc(pin)) { snprintf(err, errlen, "pin %d is not an ADC-capable GPIO on this chip", pin); return err; } }
             else                                          { if (!pin_is_dio(pin)) { snprintf(err, errlen, "pin %d is not a valid digital GPIO on this chip", pin); return err; } }
             for (uint16_t j = 0; j < p->obj_count; j++) {
-                const obj_type_t *tj = obj_type(p->objs[j].type);
-                int pj = slot_index(tj, "pin"); if (pj < 0) continue;
+                const obj_type_t *tj = obj_type_of(&p->objs[j]);
+                int pj = pin_slot(tj); if (pj < 0) continue;
                 if (strcmp(tj->name, "AnalogOutput") == 0) continue;
                 if ((int)p->objs[j].slots[pj].v.f == pin) { snprintf(err, errlen, "pin %d is already used by '%s'", pin, p->objs[j].name); return err; }
             }
@@ -1161,7 +1500,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
             if (inst >= 0) {
                 if (inst > bac_max_inst(grp)) { snprintf(err, errlen, "%s", (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR); return err; }
                 for (uint16_t j = 0; j < p->obj_count; j++) {
-                    const obj_type_t *tj = obj_type(p->objs[j].type);
+                    const obj_type_t *tj = obj_type_of(&p->objs[j]);
                     const char *jsl = NULL; int gj = bacnet_group(tj, &jsl);
                     if (gj != grp) continue;
                     int sj = slot_index(tj, jsl); if (sj < 0) continue;
@@ -1180,9 +1519,11 @@ esp_err_t engine_add_object(struct cJSON *jo, char *err, size_t errlen) {
     const char *pe = parse_object(s_prog, jo);          // writes into objs[obj_count], no increment
     if (pe) { snprintf(err, errlen, "%s", pe); xSemaphoreGive(s_lock); return ESP_FAIL; }
     obj_inst_t *o = &s_prog->objs[s_prog->obj_count];
+    if (o->script && retained_count(s_prog, NULL, NULL) + script_retained(o->script->prog) > MAX_RETAINED) {
+        snprintf(err, errlen, "the scripts retain too many values (%d at most)", MAX_RETAINED); xSemaphoreGive(s_lock); return ESP_FAIL; }
     if (validate_new_object(s_prog, o, err, errlen)) { if (o->expr) { free(o->expr); o->expr = NULL; } xSemaphoreGive(s_lock); return ESP_FAIL; }
     s_prog->obj_count++;
-    const obj_type_t *t = obj_type(o->type);
+    const obj_type_t *t = obj_type_of(o);
     if (t && t->bind) t->bind(o);                       // HW setup for just this object
     compute_exec(s_prog);
     bacnet_bridge_apply_from_program(s_prog);
@@ -1199,7 +1540,7 @@ esp_err_t engine_del_object(uint16_t id, char *err, size_t errlen) {
     for (uint16_t i = 0; i < s_prog->obj_count; i++) if (s_prog->objs[i].id == id) { idx = i; break; }
     if (idx < 0) { snprintf(err, errlen, "object %u not found", (unsigned)id); xSemaphoreGive(s_lock); return ESP_FAIL; }
     obj_inst_t *o = &s_prog->objs[idx];
-    const obj_type_t *t = obj_type(o->type);
+    const obj_type_t *t = obj_type_of(o);
     if (t && t->unbind) t->unbind(o);                   // release this object's HW
     if (o->expr) { free(o->expr); o->expr = NULL; }     // Formula source (unbind no longer frees it)
     // drop every link that touches this object (compact in place)
@@ -1241,7 +1582,7 @@ esp_err_t engine_del_link(uint16_t dst_id, const char *dst_slot, char *err, size
     if (!s_prog) { snprintf(err, errlen, "no program"); xSemaphoreGive(s_lock); return ESP_FAIL; }
     obj_inst_t *d = find_obj(s_prog, dst_id);
     if (!d) { snprintf(err, errlen, "object %u not found", (unsigned)dst_id); xSemaphoreGive(s_lock); return ESP_FAIL; }
-    int di = slot_index(obj_type(d->type), dst_slot);
+    int di = slot_index(obj_type_of(d), dst_slot);
     int found = -1;
     for (uint16_t i = 0; i < s_prog->link_count; i++)
         if (s_prog->links[i].dst_obj == dst_id && s_prog->links[i].dst_slot == (uint8_t)di) { found = (int)i; break; }
@@ -1313,16 +1654,17 @@ void engine_init(void) {
 
     // Pin the scan to its own core on dual-core parts (no-op on the single-core
     // host build); keeps the control loop off the core running Wi-Fi / lwIP / httpd.
-    xTaskCreatePinnedToCore(scan_task, "engine_scan", 4096, NULL, 5, NULL, CORE_ENGINE);
+    xTaskCreatePinnedToCore(scan_task, "engine_scan", 6144, NULL, 5, NULL, CORE_ENGINE);
 
     // Debounced NVS writer, created BEFORE the boot-load below so its persist_schedule()
     // has a task to poke: coalesces a burst of edits into one flash write 1 s after they
     // stop. Background priority on the network core; never runs on the scan core.
-    xTaskCreatePinnedToCore(persist_task, "engine_persist", 4096, NULL, 3, &s_persist_task, CORE_NET);
+    xTaskCreatePinnedToCore(persist_task, "engine_persist", 6144, NULL, 3, &s_persist_task, CORE_NET);
 
     char *json = NULL; size_t sz = 0;
-    if (load_blob(&json, &sz) == ESP_OK && json) {
-        char errbuf[128];
+    if (load_blob(NVS_RETAIN, &json, &sz) == ESP_OK) { s_boot_retained = cJSON_Parse(json); free(json); json = NULL; }
+    if (load_blob(NVS_KEY, &json, &sz) == ESP_OK && json) {
+        char errbuf[224];
         if (engine_apply_json(json, sz, errbuf, sizeof(errbuf)) != ESP_OK)
             ESP_LOGW(TAG, "saved program rejected: %s", errbuf);
         else
@@ -1331,6 +1673,11 @@ void engine_init(void) {
     } else {
         ESP_LOGI(TAG, "no saved program; starting empty");
     }
+    cJSON_Delete(s_boot_retained);
+    s_boot_retained = NULL;
+#ifndef ESP_ENGINE_HOST_PORT
+    esp_register_shutdown_handler(engine_save_retained);   // a restart loses nothing; only a power cut can
+#endif
 
     bacnet_bridge_apply_from_program(s_prog);
 }

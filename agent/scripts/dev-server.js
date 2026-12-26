@@ -24,6 +24,7 @@ export async function startServer({ port = 0, program, host = "127.0.0.1" } = {}
     "/api/edit": b => engine.call("edit", { body: b }),
     "/api/slot": b => engine.call("event", { slot: [b.id, b.slot, b.value] }),
     "/api/expr": b => engine.call("expr", b),
+    "/api/script": b => engine.call("script", { body: b }),
     "/api/board": b => engine.call("event", b),
     "/api/dashboard": b => { dashboard = b; return { ok: true }; },
     "/api/peersubs": () => ({ ok: true }),
@@ -32,6 +33,8 @@ export async function startServer({ port = 0, program, host = "127.0.0.1" } = {}
     "/api/meta": () => ({ ...engine.call("meta"), ai: true, bench: true }),
     "/api/program": () => engine.call("program"),
     "/api/exec": () => engine.call("exec"),
+    "/api/scripts": () => engine.call("scripts"),
+    "/api/script": q => engine.call("scriptlive", { id: +q.get("id") }),
     "/api/dashboard": () => dashboard,
     "/api/peers": () => [],
   };
@@ -39,7 +42,7 @@ export async function startServer({ port = 0, program, host = "127.0.0.1" } = {}
     const url = new URL(req.url, "http://x"), send = (code, type, body) => { res.writeHead(code, { "content-type": type }); res.end(body); };
     const json = o => send(o.conflict ? 409 : o.ok === false ? 400 : 200, "application/json", JSON.stringify(o));
     if (req.method === "GET" && FILES[url.pathname]) return send(200, FILES[url.pathname][1], main(FILES[url.pathname][0]));
-    if (req.method === "GET" && get[url.pathname]) return json(get[url.pathname]());
+    if (req.method === "GET" && get[url.pathname]) return json(get[url.pathname](url.searchParams));
     if (req.method !== "POST" || !post[url.pathname]) return send(404, "text/plain", "not found");
     let body = "";
     req.on("data", d => { body += d; });

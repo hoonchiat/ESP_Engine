@@ -14,6 +14,7 @@ idf_component_register(
          "engine.c"
          "objects.c"
          "expr.c"
+         "script.c"
          "web_api.c"
          "bacnet_bridge.c"
          "dash_store.c"

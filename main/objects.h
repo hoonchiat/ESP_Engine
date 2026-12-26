@@ -10,6 +10,9 @@ extern "C" {
 // Type registry
 int               obj_type_count(void);
 const obj_type_t *obj_type(int idx);
+const obj_type_t *obj_type_of(const obj_inst_t *o);          // also for scripts
+int               pin_slot(const obj_type_t *t);             // the GPIO setting, -1 if none
+void              script_def_init(script_def_t *d);          // fills d->type from d->name and d->prog
 int               obj_type_index(const char *name);          // -1 if unknown
 int               slot_index(const obj_type_t *t, const char *name); // -1
 

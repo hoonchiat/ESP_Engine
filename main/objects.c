@@ -3,6 +3,7 @@
 #include "bacnet_bridge.h"
 #include "net_remote.h"
 #include "expr.h"
+#include "script.h"
 #ifdef ESP_ENGINE_BOARD_IO
 #include "board_io.h"
 #endif
@@ -781,6 +782,25 @@ static const obj_type_t TYPES[] = {
 
 int               obj_type_count(void)      { return NTYPES; }
 const obj_type_t *obj_type(int idx)         { return (idx >= 0 && idx < NTYPES) ? &TYPES[idx] : NULL; }
+
+// Scripts: the compiled code is shared, o->hw holds the variables of this object.
+static esp_err_t bd_script(obj_inst_t *o) {
+    if (!o->hw) o->hw = script_new(o->script->prog);
+    return o->hw ? ESP_OK : ESP_ERR_NO_MEM;
+}
+static void ub_script(obj_inst_t *o) { script_delete(o->hw); o->hw = NULL; }
+static void ev_script(obj_inst_t *o, float dt) {
+    if (o->hw) script_run(o->hw, o->slots, dt);
+    else o->slots[o->script->type.slot_count - 1].v.b = true;      // out of memory: fault
+}
+void script_def_init(script_def_t *d) {
+    int n; const slot_def_t *s = script_slots(d->prog, &n);
+    d->type = (obj_type_t){ d->name, CAT_CONTROL, (uint8_t)n, s, ev_script, bd_script, ub_script };
+}
+const obj_type_t *obj_type_of(const obj_inst_t *o) { return o->type == OBJ_TYPE_SCRIPT ? &o->script->type : obj_type(o->type); }
+// A script may name one of its own slots "pin"; that is not a GPIO.
+int pin_slot(const obj_type_t *t) { return t && t->eval != ev_script ? slot_index(t, "pin") : -1; }
+
 int obj_type_index(const char *name) {
     if (!name) return -1;
     for (int i = 0; i < NTYPES; i++) if (strcmp(TYPES[i].name, name) == 0) return i;
@@ -802,7 +822,7 @@ void objects_init(void) { adc_ensure(); }
 esp_err_t objects_bind(program_t *p) {
     esp_err_t first = ESP_OK;
     for (uint16_t i = 0; i < p->obj_count; i++) {
-        const obj_type_t *t = obj_type(p->objs[i].type);
+        const obj_type_t *t = obj_type_of(&p->objs[i]);
         if (t && t->bind) {
             esp_err_t e = t->bind(&p->objs[i]);
             if (e != ESP_OK) {
@@ -815,7 +835,7 @@ esp_err_t objects_bind(program_t *p) {
 }
 void objects_unbind(program_t *p) {
     for (uint16_t i = 0; i < p->obj_count; i++) {
-        const obj_type_t *t = obj_type(p->objs[i].type);
+        const obj_type_t *t = obj_type_of(&p->objs[i]);
         if (t && t->unbind) t->unbind(&p->objs[i]);
     }
 }
@@ -826,12 +846,13 @@ static bool output_in_use(const program_t *np, uint8_t type, int addr) {
     return false;
 }
 void objects_release_output(const obj_inst_t *o, const program_t *np) {
+    if (o->type == OBJ_TYPE_SCRIPT) return;
     const char *n = TYPES[o->type].name;
     int addr = (int)o->slots[0].v.f;          // pin or board channel: slot 0 of every output
     if (!strcmp(n, "BinaryOutput")) {
         // the pin may also have been given to another object type
         for (uint16_t i = 0; i < np->obj_count; i++) {
-            int ps = slot_index(&TYPES[np->objs[i].type], "pin");
+            int ps = pin_slot(obj_type_of(&np->objs[i]));
             if (ps >= 0 && (int)np->objs[i].slots[ps].v.f == addr) return;
         }
         if (addr >= 0) gpio_set_level(addr, 0);

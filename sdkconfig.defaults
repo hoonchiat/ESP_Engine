@@ -28,3 +28,6 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 # httpd use only 7, which got exhausted and reset a pending asset (blank
 # dashboard). 16 lets httpd run 12 open sockets (web_server.c) with headroom.
 CONFIG_LWIP_MAX_SOCKETS=16
+
+# Scripts are compiled while the saved program loads
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

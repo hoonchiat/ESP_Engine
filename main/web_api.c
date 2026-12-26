@@ -229,7 +229,7 @@ static esp_err_t program_post(httpd_req_t *req) {
         keep = httpd_query_key_value(q, "keep", v, sizeof v) == ESP_OK && v[0] == '1';
         if (httpd_query_key_value(q, "rev", v, sizeof v) == ESP_OK) rev = strtoll(v, NULL, 10);
     }
-    char err[128] = {0};   // room for the reason + object/slot/value detail
+    char err[224] = {0};   // room for the reason + object/slot/value detail
     esp_err_t e = keep ? engine_update_json(buf, total, rev, err, sizeof(err))
                        : engine_apply_json(buf, total, err, sizeof(err));
     free(buf);
@@ -401,6 +401,62 @@ static esp_err_t expr_post(httpd_req_t *req) {
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "ok", false);
     cJSON_AddStringToObject(r, "error", err[0] ? err : "failed");
+    char *s = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
+    free(s);
+    return re;
+}
+
+// GET /api/scripts -> the slots of every script; GET /api/script?id=N -> what one object is doing now
+static esp_err_t send_json(httpd_req_t *req, char *s) {
+    httpd_resp_set_type(req, "application/json");
+    cors(req); sec_headers(req);
+    esp_err_t e = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
+    free(s);
+    return e;
+}
+static esp_err_t scripts_get(httpd_req_t *req) { return send_json(req, engine_scripts_json()); }
+static esp_err_t script_get_live(httpd_req_t *req) {
+    char q[32], v[8] = "0";
+    if (httpd_req_get_url_query_str(req, q, sizeof q) == ESP_OK) httpd_query_key_value(q, "id", v, sizeof v);
+    return send_json(req, engine_script_live_json((uint16_t)atoi(v)));
+}
+// POST /api/script {name, src[, rename]} or {name, delete:true} -> create, change or remove a script
+static esp_err_t script_post(httpd_req_t *req) {
+    httpd_resp_set_type(req, "application/json");
+    sec_headers(req);
+    if (csrf_blocked(req)) return ESP_OK;
+    if (rate_limited(req)) return ESP_OK;
+    if (auth_blocked(req)) return ESP_OK;
+    int total = req->content_len, got = 0;
+    char *buf = total > 0 && total <= 20000 ? malloc((size_t)total + 1) : NULL;
+    while (buf && got < total) {
+        int r = httpd_req_recv(req, buf + got, total - got);
+        if (r <= 0) break;
+        got += r;
+    }
+    cJSON *j = buf && got == total ? cJSON_ParseWithLength(buf, total) : NULL;
+    free(buf);
+    char err[160] = "bad body";
+    int dropped = 0, line = 0, col = 0;
+    esp_err_t e = ESP_FAIL;
+    if (j) {
+        const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
+        if (cJSON_IsTrue(cJSON_GetObjectItem(j, "delete"))) e = engine_del_script(name, err, sizeof err);
+        else e = engine_set_script(name, cJSON_GetStringValue(cJSON_GetObjectItem(j, "rename")),
+                                   cJSON_GetStringValue(cJSON_GetObjectItem(j, "src")), &dropped, &line, &col, err, sizeof err);
+        cJSON_Delete(j);
+    }
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", e == ESP_OK);
+    if (e == ESP_OK) cJSON_AddNumberToObject(r, "dropped", dropped);
+    else {
+        httpd_resp_set_status(req, "400 Bad Request");
+        cJSON_AddStringToObject(r, "error", err);
+        cJSON_AddNumberToObject(r, "line", line);
+        cJSON_AddNumberToObject(r, "col", col);
+    }
     char *s = cJSON_PrintUnformatted(r);
     cJSON_Delete(r);
     esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
@@ -835,6 +891,12 @@ void web_api_register(httpd_handle_t server) {
     httpd_register_uri_handler(server, &pwr);
     httpd_register_uri_handler(server, &edit);
     httpd_register_uri_handler(server, &xpr);
+    static const httpd_uri_t scrs  = { .uri = "/api/scripts",  .method = HTTP_GET,  .handler = scripts_get };
+    static const httpd_uri_t scrg  = { .uri = "/api/script",   .method = HTTP_GET,  .handler = script_get_live };
+    static const httpd_uri_t scrp  = { .uri = "/api/script",   .method = HTTP_POST, .handler = script_post };
+    httpd_register_uri_handler(server, &scrs);
+    httpd_register_uri_handler(server, &scrg);
+    httpd_register_uri_handler(server, &scrp);
 #ifdef ESP_ENGINE_BOARD_IO
     static const httpd_uri_t board = { .uri = "/api/board",    .method = HTTP_POST, .handler = board_post };
     httpd_register_uri_handler(server, &board);

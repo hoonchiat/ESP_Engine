@@ -57,6 +57,7 @@ add_executable(headless_engine
     "${MAIN_DIR}/engine.c"
     "${MAIN_DIR}/objects.c"
     "${MAIN_DIR}/expr.c"
+    "${MAIN_DIR}/script.c"
     "${CJSON_DIR}/cJSON.c"
 )
 target_include_directories(headless_engine PRIVATE "${SHIM_DIR}" "${MAIN_DIR}" "${CJSON_DIR}")
@@ -129,6 +130,7 @@ add_executable(web_engine
     "${MAIN_DIR}/engine.c"
     "${MAIN_DIR}/objects.c"
     "${MAIN_DIR}/expr.c"
+    "${MAIN_DIR}/script.c"
     "${MAIN_DIR}/web_server.c"
     "${MAIN_DIR}/web_api.c"
     "${MAIN_DIR}/auth_store.c"

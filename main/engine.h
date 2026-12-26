@@ -15,13 +15,18 @@
 extern "C" {
 #endif
 
-#define ESP_ENGINE_VERSION "2.0.0"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
+#define ESP_ENGINE_VERSION "2.1.0"   // firmware/app version; surfaced in /api/meta, the UI header, and backups
 
 #define MAX_OBJS     128   // exec[] indices are uint8_t, so 256 is the hard ceiling
 #define MAX_LINKS    300
 #define MAX_SLOTS    34   // CurveFit needs 33 (in,out,nPts + 15 x/y pairs); keep IN slots at index <16 for in_driven
 #define STATE_WORDS  5   // Formula needs 5: last X/Y/Z/W (0..3) + primed (4)
 #define OBJ_NAME_LEN 24
+#define MAX_SCRIPTS     32
+#define SCRIPT_NAME_LEN 24      // with the ending 0
+#define MAX_SCRIPT_TEXT 24000   // characters of all scripts together: the program is one flash record
+#define MAX_RETAINED    500     // retained values of all objects together
+#define OBJ_TYPE_SCRIPT 0xFE    // obj_inst_t.type of every script object
 
 typedef enum { VT_BOOL, VT_FLOAT } val_type_t;
 typedef enum { DIR_CONFIG, DIR_IN, DIR_OUT } slot_dir_t;
@@ -48,6 +53,16 @@ typedef struct {
     void (*unbind)(struct obj_inst *o);      // optional HW teardown
 } obj_type_t;
 
+// A script of the program (main/script.c). Every script is an object type of its own, named
+// "Script:<name>"; any number of objects can use it. Counted by reference, under the engine lock.
+typedef struct script_def {
+    obj_type_t          type;
+    char                name[7 + SCRIPT_NAME_LEN];   // "Script:FanControl"
+    char               *src;
+    struct script_prog *prog;
+    int                 refs;
+} script_def_t;
+
 typedef struct obj_inst {
     uint16_t   id;
     uint8_t    type;                 // index into the object-type table
@@ -62,6 +77,7 @@ typedef struct obj_inst {
     char      *expr;                 // Formula source string (heap; persisted in JSON, NOT the struct).
                                      // Lifecycle: strdup'd in parse_object, compiled to RPN in o->hw by
                                      // bd_formula, freed by ub_formula + the apply/add_object error paths.
+    script_def_t *script;            // the type, when type == OBJ_TYPE_SCRIPT
 } obj_inst_t;
 
 // src_idx/dst_idx: the src/dst object's *array index* (resolved from the ids at
@@ -81,6 +97,7 @@ typedef struct {
     uint16_t   exec_link[MAX_LINKS];
     uint16_t   exec_link_ofs[MAX_OBJS + 1];
     uint32_t   scan_ms;
+    script_def_t *scripts[MAX_SCRIPTS]; uint8_t script_count;
 } program_t;
 
 // Lifecycle ---------------------------------------------------------------
@@ -109,6 +126,15 @@ esp_err_t engine_set_slot_idx(uint16_t id, int idx, double value, char *err, siz
 // Formula object; an invalid expression is rejected with a columned reason in err.
 esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errlen);
 
+// Scripts. Creating or changing one compiles it first; a mistake changes nothing and gives
+// its line and column. On a change every object that uses the script restarts with the new
+// code: settings, retained values and wires are kept by name, and *dropped counts the wires
+// whose slot is gone. new_name (or NULL) renames.
+esp_err_t engine_set_script(const char *name, const char *new_name, const char *src, int *dropped,
+                            int *line, int *col, char *err, size_t errlen);
+esp_err_t engine_del_script(const char *name, char *err, size_t errlen);   // refused while in use
+void      engine_save_retained(void);        // "retain" variables; also done every few minutes
+
 // Live incremental structural edits (wiresheet add/delete between scans, no full
 // reprogram -- other objects keep their runtime state + HW). Each validates, mutates
 // the running program under the scan lock, recomputes exec order where needed, and
@@ -132,6 +158,10 @@ bool engine_read_slot(uint16_t id, int idx, const char *name,
 char     *engine_program_json(void);         // objects + links + scan (config/in)
 char     *engine_live_json(void);            // live slot values for monitoring
 char     *engine_exec_json(void);            // execution order + feedback back-edges (GET /api/exec)
+
+char     *engine_scripts_json(void);         // each script's slots, for the wiresheet
+char     *engine_script_check_json(const char *src);   // compile only: slots and variables, or the mistake
+char     *engine_script_live_json(uint16_t id);        // variables, print() output and fault of one object
 
 uint32_t  engine_get_scan_ms(void);
 esp_err_t engine_set_scan_ms(uint32_t ms);   // persists
