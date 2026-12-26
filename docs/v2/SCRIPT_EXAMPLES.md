@@ -7,7 +7,7 @@ one before you rely on it.
 **To use one:** click **+ New script** in the library, replace the text with the example, and try it in the
 **Test** tab with the values under *Try it*. Then press **Save** and wire its ports.
 New to scripts? Start with the [Script Guide](SCRIPT_GUIDE.md). Every word is explained in the
-[Script Language](SCRIPT_LANGUAGE.md).
+[Script Language](SCRIPT_LANGUAGE.md), and every function in [Script Functions](SCRIPT_FUNCTIONS.md).
 
 | Control | Counting | Equipment | Alarms and signals |
 | --- | --- | --- | --- |

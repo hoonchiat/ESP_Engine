@@ -4,9 +4,10 @@ A **script** is a wiresheet object that you write yourself. You decide its input
 settings, and write what it does in a small language that looks like C or Arduino. It needs
 ESP_Engine 2.1.0 or later, on the ESP32-S3 or on Windows.
 
-This guide shows how to use scripts. There are two companions:
+This guide shows how to use scripts. There are three companions:
 
 - **[Script Examples](SCRIPT_EXAMPLES.md)**: 25 scripts to copy, from a thermostat to pump rotation.
+- **[Script Functions](SCRIPT_FUNCTIONS.md)**: every built-in function, with a full description and an example.
 - **[Script Language](SCRIPT_LANGUAGE.md)**: every word, function, limit and error message.
 
 **Blocks or a script?** Use ordinary blocks for ordinary logic, because anybody can read them on the
@@ -147,7 +148,7 @@ loop() {
 When you save step 2, the wires and settings of step 1 are still there. Only the new ports are empty.
 
 **Ready-made HVAC functions.** Besides `run_hours()` there are `pid()`, `hysteresis()`, `min_on_off()`, `ramp()`, `pwm()`,
-`dewpoint()`, `enthalpy()` and more. See [HVAC functions](SCRIPT_LANGUAGE.md#hvac-functions).
+`dewpoint()`, `enthalpy()` and more. [Script Functions](SCRIPT_FUNCTIONS.md) describes each one, with an example.
 
 **Do something once when an input changes.** Add `change()`, and ask with `changed(Name)` which input it was. The
 example [the last setpoint wins](SCRIPT_EXAMPLES.md#the-last-setpoint-wins) uses it, and

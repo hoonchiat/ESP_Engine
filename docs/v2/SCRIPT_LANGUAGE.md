@@ -2,7 +2,8 @@
 
 The complete reference for the language of the [script object](SCRIPT_GUIDE.md), in ESP_Engine 2.1.0 and later.
 To learn it step by step, start with the [Script Guide](SCRIPT_GUIDE.md). For something to copy, see the
-[Script Examples](SCRIPT_EXAMPLES.md).
+[Script Examples](SCRIPT_EXAMPLES.md). Every built-in function has its own description and example in
+[Script Functions](SCRIPT_FUNCTIONS.md).
 
 1. [The parts of a script](#1-the-parts-of-a-script)
 2. [Types](#2-types)
@@ -488,6 +489,8 @@ There is no clock and no date. For times of the day, use a signal from the BMS, 
 
 ## 11. All built-in functions
 
+This is the short list. For a full description and an example of each one, see **[Script Functions](SCRIPT_FUNCTIONS.md)**.
+
 **Time and changes**
 
 | | Gives | |
@@ -697,4 +700,4 @@ stays as it is.
 
 ---
 
-*Companion docs: [Script Guide](SCRIPT_GUIDE.md) · [Script Examples](SCRIPT_EXAMPLES.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md)*
+*Companion docs: [Script Guide](SCRIPT_GUIDE.md) · [Script Functions](SCRIPT_FUNCTIONS.md) · [Script Examples](SCRIPT_EXAMPLES.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md)*

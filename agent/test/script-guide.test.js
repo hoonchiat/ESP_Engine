@@ -11,7 +11,7 @@ import { evaluateReply } from "../src/agent.js";
 import { FUNCTIONS } from "../src/scriptlang.js";
 
 const doc = name => readFileSync(new URL("../../docs/v2/" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const examples = doc("SCRIPT_EXAMPLES.md"), language = doc("SCRIPT_LANGUAGE.md");
+const examples = doc("SCRIPT_EXAMPLES.md"), language = doc("SCRIPT_LANGUAGE.md"), functions = doc("SCRIPT_FUNCTIONS.md");
 const titles = [...examples.matchAll(/^### (.*)/gm)].map(m => m[1]), tried = new Set();
 const example = title => { const at = examples.indexOf(`### ${title}\n`); assert.ok(at > 0, title); return examples.slice(at).match(/```c\n([^]*?)```/)[1]; };
 const X = o => Object.fromEntries(Object.entries(o).map(([k, v]) => ["X." + k, v]));
@@ -26,7 +26,7 @@ const check = (title, set, is) => {
 };
 
 test("every example in the documents compiles", () => {
-  for (const name of ["SCRIPT_GUIDE.md", "SCRIPT_LANGUAGE.md", "SCRIPT_EXAMPLES.md", "OBJECT_GUIDE.md", "USER_GUIDE.md"]) {
+  for (const name of ["SCRIPT_GUIDE.md", "SCRIPT_LANGUAGE.md", "SCRIPT_EXAMPLES.md", "SCRIPT_FUNCTIONS.md", "OBJECT_GUIDE.md", "USER_GUIDE.md"]) {
     const blocks = [...doc(name).matchAll(/^ *```c\n([^]*?)^ *```/gm)].map(m => m[1]);
     assert.ok(blocks.length, name);
     for (const src of blocks) { const r = compileScript(src); assert.ok(r.ok, `${name} line ${r.line}: ${r.error}\n${src}`); }
@@ -34,6 +34,37 @@ test("every example in the documents compiles", () => {
 });
 test("the language reference lists every function", () => {
   for (const f in FUNCTIONS) assert.ok(language.includes("`" + f + "("), f);
+});
+// Set | Run | Result, as in the Test tab: the first row is set before the script starts
+const unit = { loop: 0.05, s: 1, min: 60, h: 3600 }, pairs = t => [...t.matchAll(/`(\w+) = ([^`]+)`/g)].map(m => [m[1], m[2]]);
+for (const part of functions.split(/^### /m).slice(1)) {
+  const name = part.slice(0, part.indexOf("\n"));
+  test("function reference: " + name, () => {
+    assert.ok(Object.hasOwn(FUNCTIONS, name));
+    const src = part.match(/```c\n([^]*?)```/)[1], rows = [...part.matchAll(/^\| (nothing|`.*?`) \| ([\d.]+) (loop|s|min|h) \|(?: (.*) \|)?$/gm)];
+    assert.match(src, new RegExp("\\b" + name + "\\(")); assert.ok(rows.length);
+    const value = t => t === "true" ? true : t === "false" ? false : +t, e = new Engine(); e.call("init");
+    const r = e.call("apply", { program: { scan_ms: 50, scripts: [{ name: "S", src }], objects: [{ id: 1, type: "Script:S", name: "a", slots: Object.fromEntries(pairs(rows[0][1]).map(([k, v]) => [k, value(v)])) }], links: [] } });
+    assert.ok(r.ok, r.error);
+    let results = 0;
+    for (const [row, set, n, u, result] of rows) {
+      for (const [k, v] of pairs(set)) assert.ok(e.call("event", { slot: [1, k, value(v)] }).ok, row);
+      e.call("step", { seconds: n * unit[u] });
+      const live = e.call("live");
+      for (const [k, v] of pairs(result || "")) {
+        const got = live.find(x => x.slot === k)?.v, digits = (v.split(".")[1] || "").length;
+        assert.ok(typeof got === "boolean" ? String(got) === v : Math.abs(got - v) <= 0.501 * 10 ** -digits, `${row}: ${k} is ${got}`); results++;
+      }
+      assert.equal(live.find(x => x.slot === "fault").v, false, row);
+    }
+    const log = part.match(/The log then shows:\n\n```text\n([^]*?)```/);
+    if (log) assert.equal(e.call("scriptlive", { id: 1 }).log, log[1]); else assert.ok(results);
+  });
+}
+test("the function reference has every function, and links to it", () => {
+  const all = Object.keys(FUNCTIONS).sort();
+  assert.deepEqual([...functions.matchAll(/^### (.*)/gm)].map(m => m[1]).sort(), all);
+  assert.deepEqual([...functions.slice(0, functions.indexOf("\n---")).matchAll(/\]\(#(\w+)\)/g)].map(m => m[1]).sort(), all);
 });
 test("mistakes give the message in the reference", () => {
   const rows = [...language.slice(language.indexOf("\n## 12."), language.indexOf("\n## 13.")).matchAll(/^\| `([^`]+)` \| ([^|]+) \|/gm)];
