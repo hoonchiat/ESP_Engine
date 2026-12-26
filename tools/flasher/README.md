@@ -27,8 +27,9 @@ fully offline.
 ## Rebuilding after a firmware change
 
 GitHub does this for every build: the **package** job in `.github/workflows/ci.yml` makes the
-flasher and the Windows zip. To release a version, download
-**ESP_Engine-release** from the run of `control-engine` and attach its files. By hand:
+flasher and the Windows zip. To release a version, write
+`.github/release-notes/v<version>.md`, then run the **build** workflow on `control-engine` with
+**Publish release** ticked. By hand:
 
 Firmware is staged under **`fw/<version>/<chip>/`** (`chip` = `c6` | `esp32` |
 `s3`), each folder holding `bootloader.bin`, `partition-table.bin` and
