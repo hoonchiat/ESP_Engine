@@ -1,6 +1,6 @@
 # BACnet Protocol Implementation Conformance Statement (PICS)
 
-**Date:** 2026-12-14
+**Date:** 2026-12-26
 **Vendor Name:** DIY Open BAS
 **Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
 **Product Name:** ESP_Engine
@@ -25,8 +25,9 @@ ESP32-S3. The BACnet stack is implemented from scratch
 Input and Binary Input, 8 each of Analog Output, Analog Value, Binary Output and
 Binary Value, plus the Device object** — readable/writable from standard BACnet client
 tools (e.g. YABE, VTS). The points are bridged to the control engine: an
-`AnalogInput` object publishes to an AI, a `BinaryInput` to a BI, a
-`BinaryOutput` to a BO, an `AnalogOutput` to an AO; the `BACnetAV`/`BACnetBV` objects drive AV/BV. The **Analog/Binary Output and
+`AnalogInput` or `UniversalInput` object publishes to an AI, a `BinaryInput` or
+`UniversalContact` to a BI, a `BinaryOutput` or `BoardBinaryOutput` to a BO, an
+`AnalogOutput` or `BoardAnalogOutput` to an AO; the `BACnetAV`/`BACnetBV` objects drive AV/BV. The **Analog/Binary Output and
 Analog/Binary Value objects are all commandable** — each has a 16-level
 Priority_Array and a Relinquish_Default. The engine commands priorities 1, 5 and
 16 (the `in1`/`in5`/`in16` inputs of the corresponding wiresheet object) and a
@@ -173,13 +174,15 @@ CharacterString values use encoding 0 and contain ASCII only (e.g. `AI-0`).
 Not a gateway. All objects are native BACnet objects backed by an in-RAM store.
 Points are bound to the control engine (see the wiresheet):
 
-- **Analog Input n** ← `AnalogInput` object with `aiInst = n` (raw ADC value).
-- **Binary Input n** ← `BinaryInput` object with `biInst = n` (pin state).
+- **Analog Input n** ← `AnalogInput` object with `aiInst = n` (raw ADC value), or
+  `UniversalInput` (scaled value).
+- **Binary Input n** ← `BinaryInput` object with `biInst = n` (pin state), or
+  `UniversalContact` (contact state).
 - **Binary Output n** ← `BinaryOutput` object with `boInst = n`: the object
   commands the point's priorities 1/5/16 from `in1`/`in5`/`in16` and drives the
-  GPIO from the effective value.
-- **Analog Output n** ← `AnalogOutput` object with `aoInst = n`, commanded
-  the same way.
+  GPIO from the effective value. `BoardBinaryOutput` does the same without a GPIO.
+- **Analog Output n** ← `AnalogOutput` object with `aoInst = n`, or
+  `BoardAnalogOutput` (0–100 %), commanded the same way.
 - **Analog/Binary Value n** ↔ `BACnetAV`/`BACnetBV` object with `inst = n`: the
   object commands priorities 1/5/16 (`in1`/`in5`/`in16`); a BACnet client may
   command other priorities. The arbitrated effective value and the active

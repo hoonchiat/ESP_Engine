@@ -7,8 +7,12 @@ data-sharing as the ESP32 firmware, including **[AI_wiresheet](../../agent/READM
 
 The device sources under `main/` and `components/` are **unchanged**. Everything
 Windows-specific lives here, in a *shim layer* that maps the ESP-IDF / FreeRTOS APIs
-onto Win32 / Winsock. The one shared-source change across the whole port is the
-`ESP_ENGINE_VERSION` string.
+onto Win32 / Winsock.
+
+**Just want to run it?** Download **`ESP_Engine-win64-2.0.0.zip`** from the
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0), unzip it and start
+`ESP_Engine.exe`. Then follow [Try AI_wiresheet](#try-ai_wiresheet). The program is not signed,
+so Windows may warn you before the first start.
 
 ---
 
@@ -29,12 +33,12 @@ onto Win32 / Winsock. The one shared-source change across the whole port is the
 
 ---
 
-## Requirements
+## Requirements (to build it)
 
-- **MinGW-w64 GCC** (UCRT). Installed without admin via scoop at
-  `C:\Users\Lim\scoop\apps\mingw\current\bin\`. It is **not** on `PATH` by default, so
-  prepend it for the build shell (see below).
-- **CMake ≥ 3.20** and **Ninja** — the scoop shims are already on `PATH`.
+- **MinGW-w64 GCC** (UCRT). [Scoop](https://scoop.sh) installs it without administrator
+  rights: `scoop install mingw`. If it is not on `PATH`, prepend it for the build shell (see
+  below).
+- **CMake ≥ 3.20** and **Ninja**, also from scoop.
 
 No ESP-IDF, no Python, no network access at build time.
 
@@ -45,7 +49,7 @@ No ESP-IDF, no Python, no network access at build time.
 From the repository root, in a shell with MinGW on `PATH`:
 
 ```powershell
-$env:Path = "C:\Users\Lim\scoop\apps\mingw\current\bin;$env:Path"
+$env:Path = "$env:USERPROFILE\scoop\apps\mingw\current\bin;$env:Path"
 cmake -S port/win -B build-win -G Ninja -DCMAKE_C_COMPILER=gcc
 ninja -C build-win web_engine
 ```
@@ -54,7 +58,7 @@ The executable is `build-win\web_engine.exe` (rename to `ESP_Engine.exe` to ship
 Add `-DAI_WIRESHEET=OFF` to the first `cmake` line to leave the AI panel out.
 
 GitHub also builds it for every pull request: open the run, then download
-**ESP_Engine-win64** under *Artifacts*. That copy is not signed.
+**ESP_Engine-release** under *Artifacts*. It holds the same files as a release.
 
 To check a build, with [Node.js](https://nodejs.org) installed:
 
@@ -81,10 +85,12 @@ After changing a file of the web page, run `python port/win/tools/gen_assets.py`
 ## Run
 
 ```powershell
-build-win\web_engine.exe            # UI at http://127.0.0.1:8080/  (loopback only)
-build-win\web_engine.exe --port 9000
-build-win\web_engine.exe --bind any # reachable from the LAN + enables peer sharing
+.\ESP_Engine.exe            # UI at http://127.0.0.1:8080/  (loopback only)
+.\ESP_Engine.exe --port 9000
+.\ESP_Engine.exe --bind any # reachable from the LAN + enables peer sharing
 ```
+
+A copy you built yourself is `build-win\web_engine.exe`.
 
 ### Command-line options
 
@@ -163,7 +169,6 @@ port/win/
   third_party/cjson/    vendored cJSON
 ```
 
-**Ground rule:** nothing in `main/` or `components/` is edited for the port (the sole
-exception is the `ESP_ENGINE_VERSION` string). All platform differences are absorbed
+**Ground rule:** nothing in `main/` or `components/` is edited for the port. All platform differences are absorbed
 by `port/win/shim` + `port/win/src`, so the ESP32 firmware and the Windows controller
 stay a single codebase.

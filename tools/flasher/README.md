@@ -9,20 +9,25 @@ fully offline.
 
 ## Using it
 
-1. Open **`ESP_Engine-flasher.html`** in **desktop Chrome or Edge** (Web Serial
+1. Download **`ESP_Engine-flasher.html`** from the
+   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in **desktop Chrome or Edge** (Web Serial
    is Chromium-only).
    - If the browser blocks serial from a local file, serve it:
      `python -m http.server 8777` then open `http://localhost:8777/ESP_Engine-flasher.html`.
-2. **Choose firmware** — pick the **version** from the dropdown (newest first);
-   the chip tiles below update to the builds available for that version.
+2. **Choose firmware** — the release holds **2.0.0**. A page built with several versions
+   lists them newest first, and the chip tiles below update to the builds available for that version.
 3. **Connect** — plug in the board, click connect, pick its serial port. The tool
    reads the chip and **auto-selects the matching build** for the chosen version
    (it still lets you flash a mismatch, with a warning).
-4. **Erase & Flash** — full-chip erase then write; the board reboots.
+4. **Erase & Flash** — full-chip erase then write; the board reboots. This wipes the saved
+   program and Wi-Fi details, so take a **Backup** from the unit's web page first.
    After flashing, set Wi-Fi on the serial console (`wifi_set <ssid> <pass>`),
    then open the device IP for the wiresheet.
 
 ## Rebuilding after a firmware change
+
+GitHub does this for every build: the **package** job in `.github/workflows/ci.yml` makes the
+flasher and the Windows zip, and a pushed version tag puts them on a draft release. By hand:
 
 Firmware is staged under **`fw/<version>/<chip>/`** (`chip` = `c6` | `esp32` |
 `s3`), each folder holding `bootloader.bin`, `partition-table.bin` and

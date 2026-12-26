@@ -49,6 +49,8 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | --- | --- | --- | --- | --- |
 | **BinaryInput** | Inputs | — | `out` bool | Read a GPIO as a digital input |
 | **AnalogInput** | Inputs | — | `out` float | Read an ADC GPIO (raw 0–4095) |
+| **UniversalInput** ‡ | Inputs | — | `out` float,`fault` bool | Sensor or 0–10 V / 4–20 mA on UI1–UI16 |
+| **UniversalContact** ‡ | Inputs | — | `out` bool | Dry contact on UI1–UI16 |
 | **Add** / **Subtract** | Control | `a`,`b` float | `out` float | `a ± b` |
 | **Multiply** / **Divide** | Control | `a`,`b` float | `out` float | `a × b` / `a ÷ b` (÷0 → 0) |
 | **Minimum** / **Maximum** | Control | `a`,`b` float | `out` float | smaller / larger of a,b |
@@ -79,13 +81,20 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
 | **RgbLed** | Outputs | `r`,`g`,`b` float | — | Drive a WS2812 LED/strip |
 | **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable BACnet AO (16-level priority) |
+| **BoardAnalogOutput** ‡ | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | AO1–AO8 in percent (16-level priority) |
+| **BoardBinaryOutput** ‡ | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | DO1–DO8 (16-level priority) |
 | **BACnetServer** | BACnet | — | `online` bool | Configure/enable BACnet/IP |
 | **BACnetAV** | BACnet | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable Analog Value (priority array) |
 | **BACnetBV** | BACnet | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Commandable Binary Value (priority array) |
 | **RemoteAnalogInput** / **RemoteBinaryInput** | Remote | — | `out`,`online` | Read a slot on a peer unit (float / bool) |
 | **RemoteAnalogOutput** / **RemoteBinaryOutput** | Remote | `in`,`enable` | `online` | Write a slot on a peer unit (float / bool) |
 
-† `AnalogOutput` is a commandable BACnet AO point; its `pin` is unused. Each slot table below lists
+† `AnalogOutput` is a commandable BACnet AO point; its `pin` is unused.
+
+‡ For a 16 UI / 8 AO / 8 DO board that is not designed yet. Input readings are typed in on the
+wiresheet, and outputs drive no terminal. The AI builds with these objects.
+
+Each slot table below lists
 **default** values exactly as the firmware ships them.
 
 ---
@@ -119,6 +128,36 @@ Reads an ADC1 channel each scan. Output is the **raw 12-bit code 0–4095** at
 
 > Scale it yourself downstream (e.g. `Reset` for a linear map, `Subtract`/`Add`,
 > or a `RateLimiter` for smoothing). ADC GPIOs: 1, 2, 4–10.
+
+### UniversalInput — UI1–UI16 → float
+An analog input of the planned 16 UI / 8 AO / 8 DO board. Until the board exists, select the
+object and type what the terminal should read, in the signal's own unit (°C, V or mA).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `ch` | config | float | −1 | Terminal 1–16 (−1 = unset). A terminal can be used once |
+| `sigType` | config | float | 0 | **0** = 10k type 2, 1 = 10k type 3, 2 = PT1000, 3 = 0–10 V, 4 = 4–20 mA |
+| `scaleLow` | config | float | 0 | Value at 0 V or 4 mA (types 3 and 4) |
+| `scaleHigh` | config | float | 100 | Value at 10 V or 20 mA (types 3 and 4) |
+| `offset` | config | float | 0 | Added to the result, for calibration |
+| `aiInst` | config | float | −1 | BACnet **AI** instance 0–15 (−1 = don't publish) |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C) |
+| `out` | out | float | — | Temperature in °C, or the scaled value |
+| `fault` | out | bool | — | True when there is no valid reading, or below 3.6 mA on 4–20 mA |
+
+> On a fault, `out` **holds its last good value**. Use `fault` in your logic to go to a safe
+> state. The input is faulted until it gets its first reading, also after a restart.
+
+### UniversalContact — UI1–UI16 → bool
+A dry contact on the same terminals. Select the object to open or close it by hand until the
+board exists.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `ch` | config | float | −1 | Terminal 1–16 (−1 = unset), shared with `UniversalInput` |
+| `invert` | config | bool | false | If true, `out` is true while the contact is open |
+| `biInst` | config | float | −1 | BACnet **BI** instance 0–15 (−1 = don't publish) |
+| `out` | out | bool | — | True while the contact is closed |
 
 ---
 
@@ -293,7 +332,8 @@ Examples:
 
 ### Commandable outputs & values — the priority model
 
-`BinaryOutput`, `AnalogOutput`, `BACnetAV` and `BACnetBV` are **commandable**: each
+`BinaryOutput`, `AnalogOutput`, `BoardAnalogOutput`, `BoardBinaryOutput`, `BACnetAV` and
+`BACnetBV` are **commandable**: each
 carries a BACnet **16-level priority array** plus a **Relinquish_Default**. Instead
 of a single `in`, they expose three priority inputs — **`in1`, `in5`, `in16`** —
 that command BACnet priorities **1, 5 and 16**, each paired with a boolean
@@ -380,6 +420,20 @@ Commandable — see the priority model above.
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
 | `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). Dropdown on the sheet; read-only over BACnet |
 
+### BoardAnalogOutput / BoardBinaryOutput — AO1–AO8, DO1–DO8
+The outputs of the planned board. **Commandable**, see the priority model above. They work in
+logic and over BACnet, but drive no terminal until the board exists.
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `ch` | config | float | −1 | Terminal 1–8 (−1 = unset). A terminal can be used once |
+| `aoInst` / `boInst` | config | float | −1 | BACnet **AO** / **BO** instance 0–7 (−1 = don't publish / resolve locally) |
+| `in1`, `in5`, `in16` | in | float / bool | 0 / false | Values for priorities 1, 5 and 16 |
+| `en1`, `en5`, `en16` | in | bool | true | Enable gates for those priorities |
+| `relinqDef` | config | float / bool | 0 / false | Value when all priorities are relinquished |
+| `out` | out | float / bool | — | Effective value. The analog output is a percentage, limited to 0–100 |
+| `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
+
 ---
 
 ## BACnet
@@ -458,10 +512,10 @@ The boolean counterpart of `BACnetAV`.
 
 | To expose… | Use | Set |
 | --- | --- | --- |
-| An analog input reading | `AnalogInput` | `aiInst` = 0–15 → **AI** |
-| A binary input state | `BinaryInput` | `biInst` = 0–15 → **BI** |
-| A binary output state | `BinaryOutput` | `boInst` = 0–7 → **BO** |
-| A commandable analog output | `AnalogOutput` | `aoInst` = 0–7 → **AO** |
+| An analog input reading | `AnalogInput`, `UniversalInput` | `aiInst` = 0–15 → **AI** |
+| A binary input state | `BinaryInput`, `UniversalContact` | `biInst` = 0–15 → **BI** |
+| A binary output state | `BinaryOutput`, `BoardBinaryOutput` | `boInst` = 0–7 → **BO** |
+| A commandable analog output | `AnalogOutput`, `BoardAnalogOutput` | `aoInst` = 0–7 → **AO** |
 | A commandable analog value | `BACnetAV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
 | A commandable binary value | `BACnetBV` | `inst`; wire `in1`/`in5`/`in16` (+`en*` to release), read `out`/`prio` |
 
