@@ -215,8 +215,8 @@ for the full syntax, the params `a`–`d`, and the limit-guard table.
 5. **Put it live** sends it to the controller. The engine does not restart. **Undo**
    reverses it, **Discard** drops it.
 
-The request and the whole wiresheet go to the AI service. Services, limits and safety:
-[AI_wiresheet](../../agent/README.md).
+The request and the whole wiresheet go to the AI service. Setup, limits and
+many examples: [AI User Guide](AI_GUIDE.md).
 
 ### Cut, copy, paste & duplicate
 - **Rubber-band** drag selects several objects; click one to select it.
@@ -579,11 +579,11 @@ partition table at **0x8000**; app at
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` drives no voltage | Expected — the ESP32-S3 has no DAC. It still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
 | A block shows `fault=T` | A `UniversalInput` has no reading yet. Select it and type one (see §11). |
-| The AI says a model is busy or at its limit | Common with a free Gemini key. Your request and choices are kept: press **Try again** later. See [AI_wiresheet](../../agent/README.md). |
+| The AI says a model is busy or at its limit | Common with a free Gemini key. Your request and choices are kept: press **Try again** later. See the [AI User Guide](AI_GUIDE.md#9-problems-and-answers). |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | An edit or restore is rejected | The status line (and the `POST /api/edit` / `POST /api/program` error) names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). The device is left unchanged. Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
 | Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |
 
 ---
 
-*Companion docs: [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*
+*Companion docs: [AI User Guide](AI_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*

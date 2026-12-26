@@ -25,6 +25,8 @@ device joins your network on boot and serves the wiresheet at its IP.
 
 - **[User Guide](docs/v2/USER_GUIDE.md)** — install, Wi-Fi setup, the wiresheet
   editor, BACnet, console & API reference, board notes, troubleshooting.
+- **[AI User Guide](docs/v2/AI_GUIDE.md)** — set up an AI service, build your first
+  application, and examples to copy.
 - **[Object Guide](docs/v2/OBJECT_GUIDE.md)** — every function block and its slots.
 - **[Formula Guide](docs/v2/FORMULA_GUIDE.md)** — the Formula block's expression language:
   operators, functions, the `X`/`Y`/`Z`/`W` inputs and tunable params `a`–`d`, with

@@ -132,6 +132,8 @@ until Ctrl+C.
 4. Read the changes and the tests, then press **Put it live**.
 5. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
 
+The [AI User Guide](../../docs/v2/AI_GUIDE.md) explains each step and has many examples.
+
 ---
 
 ## Persistence
