@@ -124,7 +124,7 @@ async function save() {
   const r = await eng.saveScript(name, src);
   busy = false;
   if (!r.ok) { if (r.line) mistake = r; else note = ["bad", "Not saved: " + r.error]; paint(); header(); return; }
-  base = src; fault = null; vars.clear();
+  base = src; asked++; fault = null; vars.clear();
   if (dirty()) drafts[name] = ta.value; else delete drafts[name];
   keepDrafts();
   note = r.dropped ? ["warn", `Saved. ${r.dropped} wire${r.dropped > 1 ? "s were" : " was"} removed because the slot is gone or has another type.`] : ["ok", "Saved." + (n ? " " + (n === 1 ? "The object runs" : n + " objects run") + " the new text." : "")];
@@ -133,7 +133,7 @@ async function save() {
 async function restart() {
   busy = true; header();
   const r = await eng.saveScript(name, base);
-  busy = false; fault = null; note = r.ok ? ["ok", "Restarted."] : ["bad", "Not restarted: " + r.error];
+  busy = false; asked++; fault = null; note = r.ok ? ["ok", "Restarted."] : ["bad", "Not restarted: " + r.error];
   header(); poll();
 }
 async function rename() {
@@ -164,14 +164,15 @@ pick.onchange = () => open(pick.value);
 
 // ---------- live values ----------
 let fault = null, polling = 0, usedBy = "";
+let asked = 0;                 // a save or restart makes an answer that is still on its way out of date
 async function poll() {
   clearTimeout(polling);
   if (root.hidden || !name) return;
   const now = users().map(n => n.id + n.name).join();
   if (now !== usedBy) { usedBy = now; header(); lowerPart(); return; }
   if (tab === "live" && id && !document.hidden) {
-    const at = id, r = await fetch("/api/script?id=" + id).then(x => x.json()).catch(() => null);
-    if (at === id && tab === "live" && r?.ok) {
+    const at = id, ask = asked, r = await fetch("/api/script?id=" + id).then(x => x.json()).catch(() => null);
+    if (at === id && ask === asked && tab === "live" && r?.ok) {
       vars = new Map(r.vars.map(v => [v.name, v.v]));
       const n = eng.nodeById(id), t = n && eng.typeDef(n.type);
       if (t) for (const s of t.slots) if (s.name !== "fault") vars.set(s.name, n.vals[s.name]);

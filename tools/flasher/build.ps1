@@ -3,10 +3,10 @@
 # you pick a firmware VERSION, reads the connected chip, and flashes the matching
 # build (Web Serial, offline, self-contained).
 #
-# Stage firmware after building (from the project root), e.g. for v2.0.0:
+# Stage firmware after building (from the project root), e.g. for v2.1.0:
 #   idf.py set-target esp32s3 ; idf.py build
 #     copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
-#          build\ESP_Engine.bin   ->  tools\flasher\fw\2.0.0\s3\
+#          build\ESP_Engine.bin   ->  tools\flasher\fw\2.1.0\s3\
 # The c6 and esp32 folders are only for 1.x firmware (last release: 1.8.3).
 # Then:  powershell -ExecutionPolicy Bypass -File .\build.ps1
 $ErrorActionPreference = 'Stop'

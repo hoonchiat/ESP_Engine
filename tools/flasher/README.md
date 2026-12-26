@@ -10,11 +10,11 @@ fully offline.
 ## Using it
 
 1. Download **`ESP_Engine-flasher.html`** from the
-   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in **desktop Chrome or Edge** (Web Serial
+   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0) and open it in **desktop Chrome or Edge** (Web Serial
    is Chromium-only).
    - If the browser blocks serial from a local file, serve it:
      `python -m http.server 8777` then open `http://localhost:8777/ESP_Engine-flasher.html`.
-2. **Choose firmware** — the release holds **2.0.0**. A page built with several versions
+2. **Choose firmware** — the release holds **2.1.0**. A page built with several versions
    lists them newest first, and the chip tiles below update to the builds available for that version.
 3. **Connect** — plug in the board, click connect, pick its serial port. The tool
    reads the chip and **auto-selects the matching build** for the chosen version
@@ -34,12 +34,12 @@ flasher and the Windows zip. To release a version, write
 Firmware is staged under **`fw/<version>/<chip>/`** (`chip` = `c6` | `esp32` |
 `s3`), each folder holding `bootloader.bin`, `partition-table.bin` and
 `ESP_Engine.bin`. From 2.0.0 there is one chip, `s3`; the `c6` and `esp32` folders are for
-1.x only. Build, stage the three binaries, then regenerate the page. For **v2.0.0**:
+1.x only. Build, stage the three binaries, then regenerate the page. For **v2.1.0**:
 
 ```
-idf.py set-target esp32s3 ; idf.py build   # -> fw\2.0.0\s3\
+idf.py set-target esp32s3 ; idf.py build   # -> fw\2.1.0\s3\
 #   copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
-#        build\ESP_Engine.bin  into fw\2.0.0\s3\
+#        build\ESP_Engine.bin  into fw\2.1.0\s3\
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 

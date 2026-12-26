@@ -9,8 +9,8 @@ The device sources under `main/` and `components/` are **unchanged**. Everything
 Windows-specific lives here, in a *shim layer* that maps the ESP-IDF / FreeRTOS APIs
 onto Win32 / Winsock.
 
-**Just want to run it?** Download **`ESP_Engine-win64-2.0.0.zip`** from the
-[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0), unzip it and start
+**Just want to run it?** Download **`ESP_Engine-win64-2.1.0.zip`** from the
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0), unzip it and start
 `ESP_Engine.exe`. Then follow [Try AI_wiresheet](#try-ai_wiresheet). The program is not signed,
 so Windows may warn you before the first start.
 
@@ -20,7 +20,7 @@ so Windows may warn you before the first start.
 
 | Subsystem            | On Windows |
 |----------------------|------------|
-| Control engine, Formula VM, link scan, NVS persistence | **Real** (`main/engine.c`, `objects.c`, `expr.c`), identical float results |
+| Control engine, Formula and Script VMs, link scan, NVS persistence | **Real** (`main/engine.c`, `objects.c`, `expr.c`, `script.c`), identical float results |
 | Web UI (wiresheet + dashboard) | **Real** assets over a hand-written Winsock HTTP/1.1 + WebSocket server |
 | AI_wiresheet panel and simulator | **Real**, the same files the ESP32-S3 serves |
 | Board points (16 UI, 8 AO, 8 DO) | **Typed-in readings**, as on the ESP32-S3 until the board exists; outputs drive nothing |

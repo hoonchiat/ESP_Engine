@@ -47,9 +47,9 @@ flash, 8 MB octal PSRAM). The last release for the **ESP32-C6** and **ESP32-WROO
 A single web page holds the firmware and writes it over USB. It works offline.
 
 1. Download **`ESP_Engine-flasher.html`** from the
-   [2.0.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in **desktop
+   [2.1.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0) and open it in **desktop
    Chrome or Edge** (Firefox, Safari and phones cannot reach the serial port).
-2. **Choose firmware** — 2.0.0 for the ESP32-S3 is already selected. Under
+2. **Choose firmware** — 2.1.0 for the ESP32-S3 is already selected. Under
    **Provisioning** you can enter the Wi-Fi details and a
    [device token](DEVICE_TOKEN_GUIDE.md), or untick it and set them later (§3).
 3. **Connect & verify chip** — plug the board in over USB, click connect, pick the
@@ -80,7 +80,7 @@ idf.py -p COM7 flash monitor     # use your board's COM port
 ### No board? Run it on Windows
 
 The same engine and web page run on a Windows 11 PC: download
-**`ESP_Engine-win64-2.0.0.zip`** from the same release, unzip it and start `ESP_Engine.exe`.
+**`ESP_Engine-win64-2.1.0.zip`** from the same release, unzip it and start `ESP_Engine.exe`.
 See the [Windows guide](../../port/win/README.md).
 
 ---
@@ -200,6 +200,27 @@ adds almost nothing to the scan. Division or `mod` by zero gives `0`, and other 
 edge cases are guarded so a formula can never fault the scan. See the
 **[Formula Guide](FORMULA_GUIDE.md)** (and the [Object Guide](OBJECT_GUIDE.md) → *Formula*)
 for the full syntax, the params `a`–`d`, and the limit-guard table.
+
+### Script object — write your own block
+
+1. In the library, under **Scripts**, click **+ New script**. The editor opens beside the sheet.
+2. Declare the slots at the top (`input`, `output`, `config`) and write what happens in
+   `loop()`, which runs in every scan:
+
+   ```c
+   input  float RoomTemp = 22;
+   output bool  Fan;
+   config float Limit = 25;
+
+   loop() {
+     Fan = RoomTemp > Limit;
+   }
+   ```
+3. Try it in the **Test** tab. Then press **Save** to run it on the controller, and wire its ports.
+
+The editor colours the text, suggests words and names, marks mistakes and shows live values.
+You can use one script in many objects, each with its own settings. The language, timers and examples:
+**[Script Guide](SCRIPT_GUIDE.md)**.
 
 ### Describe it to the AI
 
@@ -510,6 +531,9 @@ your own tools the same way. Pages from another address can only read `/api/meta
 | `POST /api/edit` | Apply one incremental edit: add/del object, add/del link, move, rename, scan |
 | `POST /api/slot` | Live-edit one slot `{id, slot\|idx, value}` without reprogramming |
 | `POST /api/expr` | Change a Formula object's expression `{id, expr}` |
+| `GET /api/scripts` | Every script with its slots |
+| `GET /api/script?id=N` | Live variables, print log and fault of a script object |
+| `POST /api/script` | Add, change, rename or delete a script; see the [Script Guide](SCRIPT_GUIDE.md#15-api) |
 | `POST /api/board` | What a board input reads, until the board exists: `{"ui":[ch, value]}` (`null` = sensor fault) or `{"contact":[ch, true]}` |
 | `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
 | `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |

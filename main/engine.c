@@ -737,7 +737,7 @@ esp_err_t engine_set_script(const char *name, const char *new_name, const char *
     else if (old && retained_count(p, old, d->prog) > MAX_RETAINED) bad = "the scripts retain too many values (500 at most)";
     if (bad) { script_unref(d); xSemaphoreGive(s_lock); snprintf(err, errlen, "%s", bad); return ESP_FAIL; }
     if (!old) p->scripts[p->script_count++] = d;
-    else if (!strcmp(old->src, src)) {             // only the name: nothing restarts
+    else if (strcmp(name, new_name) && !strcmp(old->src, src)) {   // only the name: nothing restarts
         memcpy(old->name, d->name, sizeof old->name);
         script_unref(d);
     } else {

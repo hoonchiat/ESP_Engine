@@ -860,6 +860,10 @@ int script_var_count(const script_prog_t *p) { return p->nvars; }
 script_var_t script_var(const script_prog_t *p, int i) { const var_t *v = &p->vars[i]; return (script_var_t){ v->name, "vbift"[v->type], v->len, v->retain }; }
 double script_get(const script_inst_t *s, int i, int k) {
   const var_t *v = &s->p->vars[i]; const cell_t *c = &s->g[v->addr + (v->type == T_TIMER ? 2 * k : k)];
+  if (s->set && i >= s->p->nslots - 1) {           // a value to retain, waiting for the first run
+    int at = k; for (int j = s->p->nslots - 1; j < i; j++) at += s->p->vars[j].len ? s->p->vars[j].len : 1;
+    if (s->set[at]) c = &s->kept[at];
+  }
   return v->type == T_FLOAT ? (double)c->f : v->type == T_TIMER ? c->i / 1000.0 : (double)c->i;
 }
 void script_set(script_inst_t *s, int i, int k, double x) {

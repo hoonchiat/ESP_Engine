@@ -355,6 +355,22 @@ fit a fan coil unit, rooftop unit or air handling unit. Use terminals that are f
 | This unit has no return fan. Remove the return fan start, speed, status and its alarm. Leave the rest. | ✔ |
 | Rename Cool1 to Compressor1 and Cool2 to Compressor2. Change nothing else. | |
 
+### Scripts
+
+A [script](SCRIPT_GUIDE.md) is an object written in a small C-like language. The AI writes one when
+you ask for it, or when blocks do the job badly. These requests have not been
+scored with a real model yet.
+
+| Request |
+| --- |
+| Write a script that counts the run hours of a fan. Fan status contact on UI1, closed = running. Show the hours on BACnet AV0. It has to survive a power cut. A true/false service reminder on BV0 when the hours reach a limit that I can set, 2000 to start with. No other equipment. |
+| Use a script for two pumps in lead/lag. Run request contact on UI1 (closed = run). Pump 1 on DO1, pump 2 on DO2. Only one pump runs at a time. After every 2 hours of running, change over to the other pump. Nothing runs without a request. The change-over time is a setting. |
+| Change the LeadLag script so that it changes over after 168 run hours. |
+| Use blocks, not a script. |
+
+The review shows the text of the script, with added and removed lines marked. **Put it live**
+restarts that script in every object that uses it; everything else keeps running.
+
 ### Correct a plan or a result
 
 Type these before you press **Build it** or **Put it live**:

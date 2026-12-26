@@ -5,8 +5,8 @@
 **Vendor Identifier:** 0 (unassigned placeholder — set per device via the `BACnetServer` object)
 **Product Name:** ESP_Engine
 **Product Model Number:** ESP32-S3
-**Application Software Version:** 2.0.0
-**Firmware Revision:** 2.0.0 (built on ESP-IDF v5.4.4)
+**Application Software Version:** 2.1.0
+**Firmware Revision:** 2.1.0 (built on ESP-IDF v5.4.4)
 **BACnet Protocol Revision:** 23
 
 > Format follows ASHRAE Standard 135 Annex A. The identity fields the Device

@@ -108,6 +108,11 @@ A **slot** is one named value on an object. Each has a **direction** and a **typ
 typedef struct { val_type_t type; union { bool b; float f; } v; } slot_val_t;
 ```
 
+A **script** ([Script Guide](SCRIPT_GUIDE.md)) is an object type made at run time: `script.c` compiles
+its text into a slot layout and bytecode, and every object of that type runs the bytecode in
+its `eval()` step like any other block. Each `loop()` may take 20000 instructions and all
+scripts together 100000 per scan, so a script can be stopped but cannot stall the scan.
+
 `config` and unwired `in` slots are the editable values (the property panel / a dashboard
 widget writes them); `out` slots are produced by `eval()`.
 
@@ -369,6 +374,9 @@ and `/ws` reflect the change immediately — only the flash write is deferred.
 > **Consequence:** a POST returns `200` *before* the NVS write. A device reset within ~1 s
 > of an edit can reload the previous saved program. Wait >1 s before power-cycling after an
 > edit if you need it persisted.
+
+`retain` variables of scripts are the exception to "runtime state is not saved". They have their own NVS entry, written
+every 5 minutes if they changed and before a restart.
 
 ### 5.3 Boot
 

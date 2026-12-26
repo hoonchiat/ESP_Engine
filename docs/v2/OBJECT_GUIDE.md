@@ -78,6 +78,7 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
 | **RateLimiter** | Control | `target` float | `out` float | Slew-rate limiter |
 | **Formula** | Control | `X`,`Y`,`Z`,`W` float | `out` float | Evaluate a typed math expression `out = f(X,Y,Z,W)` (tunable params `a`–`d`) |
+| **Script:…** | Control | yours | yours, and `fault` bool | An object that you write yourself, up to 16 inputs |
 | **BinaryOutput** | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Drive a GPIO (16-level priority) |
 | **RgbLed** | Outputs | `r`,`g`,`b` float | — | Drive a WS2812 LED/strip |
 | **AnalogOutput** † | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable BACnet AO (16-level priority) |
@@ -326,6 +327,31 @@ Examples:
 | `a*X + b` | tunable gain `a` and offset `b` |
 | `if(X > Y, a, b)` | pick tunable constant `a` or `b` |
 
+### Script — an object you write yourself
+Click **+ New script** in the library. The text declares the slots and says what happens in every
+scan, in a small C-like language with variables, loops, functions and timers:
+
+```c
+input  bool  Run;
+output float Hours;
+retain int minutes;
+float seconds;
+
+loop() {
+  if (Run) seconds += dt;
+  if (seconds >= 60) {
+    seconds -= 60;
+    minutes++;
+  }
+  Hours = minutes / 60.0;
+}
+```
+
+Each script is an object type named `Script:<name>`, and you can place it many times. Its `config`
+slots are saved like those of any object. The built-in output `fault` turns true if the script was
+stopped for a mistake such as an endless loop; its outputs then go to their start values. Editor,
+language and examples: **[Script Guide](SCRIPT_GUIDE.md)**.
+
 ---
 
 ## Outputs
@@ -569,4 +595,4 @@ periodic refresh so it survives a peer reboot).
 
 ---
 
-*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*
+*Companion docs: [User Guide](USER_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Script Guide](SCRIPT_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*

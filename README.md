@@ -9,14 +9,17 @@ flash, with no PC or browser needed after. Points are also exposed over
 change-of-value (COV)** updates, and a unit can share live values with **other
 ESP_Engine units** on the same network.
 
-New in 2.0: describe an HVAC application or a change in plain words, and the
+New in 2.1: **[scripts](docs/v2/SCRIPT_GUIDE.md)**. Write your own object in a small C-like language,
+with its own inputs, outputs and saved settings, in an editor beside the wiresheet.
+
+Describe an HVAC application or a change in plain words, and the
 **[AI builds it on the wiresheet](agent/README.md)**. You read the changes and the tests,
 then put it live without restarting the engine.
 
 The same engine and web page also run on a Windows PC, with no hardware.
 
-**[Download 2.0.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0)**: a web flasher for the ESP32-S3, and the Windows
-program. What changed since 1.8.3 is in the [changelog](CHANGELOG.md).
+**[Download 2.1.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0)**: a web flasher for the ESP32-S3, and the Windows
+program. What changed is in the [changelog](CHANGELOG.md).
 
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
 device joins your network on boot and serves the wiresheet at its IP.
@@ -31,6 +34,8 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[Formula Guide](docs/v2/FORMULA_GUIDE.md)** — the Formula block's expression language:
   operators, functions, the `X`/`Y`/`Z`/`W` inputs and tunable params `a`–`d`, with
   worked HVAC / chiller / BMS examples.
+- **[Script Guide](docs/v2/SCRIPT_GUIDE.md)** — write your own object: the editor, the language,
+  timers, and examples to copy.
 - **[Control Engine](docs/v2/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
   the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/v2/PICS.md)** — protocol conformance statement.
@@ -65,6 +70,7 @@ See the **[Object Guide](docs/v2/OBJECT_GUIDE.md)** for every slot and default.
 | --- | --- |
 | **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095), and the board points `UniversalInput` / `UniversalContact` (UI1–UI16) |
 | **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter`, and **`Formula`** (type a math expression `out = f(X,Y,Z,W)` with tunable params `a`–`d`) |
+| **Scripts** | Objects that you write yourself, with your own slots |
 | **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable BACnet AO), and the board points `BoardAnalogOutput` (AO1–AO8) / `BoardBinaryOutput` (DO1–DO8) — outputs are **commandable** (16-level BACnet priority array) |
 | **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
 | **Remote** | `RemoteAnalogInput` / `RemoteBinaryInput` (read a live slot on another ESP_Engine unit), `RemoteAnalogOutput` / `RemoteBinaryOutput` (write one) — bound by Device → Object → Slot, with an `online` flag |

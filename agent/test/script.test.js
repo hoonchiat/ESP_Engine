@@ -47,7 +47,7 @@ test("changing a script updates every copy, keeps wires by name and retained val
   e.call("step", { seconds: 0.5 });
   const next = SRC.replace("input bool Run;", "input float Extra; input bool Run;").replace("config float Limit = 25;", "config int N = 3; config float Limit = 25;");
   assert.deepEqual(set(e, { name: "FanCtl", src: next }), { ok: true, dropped: 0 });
-  assert.deepEqual([v(e, 2, "hours"), val(e, 2, "Fan")], [0, true], "not run yet: outputs hold");
+  assert.deepEqual([v(e, 2, "hours"), val(e, 2, "Fan")], [10, true], "not run yet: outputs and retained values hold");
   e.call("step", { seconds: 0.05 });
   assert.deepEqual([v(e, 2, "hours"), v(e, 2, "scans"), val(e, 4, "out")], [11, 1, false]);
   const p = e.call("program");
@@ -117,4 +117,14 @@ test("a script that fails turns its outputs to their defaults and the rest runs 
 test("a slot called pin is not a GPIO", () => {
   const e = new Engine(); e.call("init");
   assert.ok(e.call("apply", { program: { scripts: [{ name: "P", src: "config float pin = 99; loop() {}" }], objects: [{ id: 1, type: "Script:P", name: "a" }, { id: 2, type: "Script:P", name: "b" }] } }).ok);
+});
+
+test("saving the same text again restarts the script (the Restart button), and keeps settings and retained values", () => {
+  const e = boot();
+  e.call("step", { seconds: 0.5 });
+  assert.equal(v(e, 2, "scans"), 10);
+  assert.deepEqual([set(e, { name: "FanCtl", src: SRC }).ok, v(e, 2, "scans"), v(e, 2, "hours")], [true, 0, 10]);
+  assert.ok(set(e, { name: "FanCtl", src: SRC }).ok, "twice within one scan");
+  e.call("step", { seconds: 0.1 });
+  assert.deepEqual([v(e, 2, "scans"), v(e, 2, "hours"), val(e, 2, "Fan")], [2, 12, true]);
 });

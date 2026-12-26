@@ -225,18 +225,20 @@ input  float RoomTemp = 22 "Room temperature";
 output bool  Fan;
 config float Limit = 25 "Fan runs above this temperature";
 
-float hours;               // kept between loops
+float seconds;             // kept between loops
 
 // Runs once, when the script starts
 start() {
-  hours = 0;
+  seconds = 0;
 }
 
 // Runs once every scan
 loop() {
   Fan = Request && RoomTemp > Limit;
   if (Fan) {
-    hours = hours + dt / 3600;   // dt = seconds since the last loop
+    seconds = seconds + dt;    // dt = seconds since the last loop
+  } else {
+    seconds = 0;
   }
 }
 `;
