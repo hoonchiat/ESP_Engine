@@ -18,6 +18,7 @@ export function startWorker(scope) {
         setKnowledge(knowledge);
       })().catch(e => { ready = null; throw e; });
       await ready;
+      // nosemgrep: unsafe-dynamic-method -- Only our own page can post to this worker.
       scope.postMessage({ id, result: ops[op](...args) });
     } catch (e) { scope.postMessage({ id, error: e.message }); }
   };

@@ -173,6 +173,7 @@
       if (!w._buf) w._buf = [];
       const svg = sv("svg", { class: "dw-chart", viewBox: "0 0 300 150", width: "100%", preserveAspectRatio: "none", style: "min-height:120px" }, body);
       const leg = mk("div", "dw-legend", body);
+      // nosemgrep: insecure-innerhtml -- A colour from our own list.
       (w.series || []).forEach((s, i) => { const sp = mk("span", "", leg); sp.innerHTML = `<i style="background:${CH_COLORS[i]}"></i>`; sp.appendChild(document.createTextNode(seriesLabel(s))); });
       const redraw = () => {
         svg.textContent = "";

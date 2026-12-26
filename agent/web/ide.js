@@ -68,8 +68,10 @@ function paint() {
     if (bad && line === bad.line && bad.col >= col && bad.col < col + part.length && k.t !== "ws") { html += `<span class="t-err t-${k.t}">${esc(part)}</span>`; bad = null; } else piece(k.t, part);
     col += part.length;
   });
+  // nosemgrep: insecure-innerhtml -- Every piece of the text went through esc().
   pre.innerHTML = html + (bad && bad.line === line ? '<span class="t-err"> </span>' : "") + tail() + "\n";
   const cur = src.slice(0, ta.selectionStart).split("\n").length;
+  // nosemgrep: insecure-innerhtml -- Line numbers only.
   gut.innerHTML = lines.map((_, i) => `<div class="${mistake?.line === i + 1 ? "bad" : i + 1 === cur ? "cur" : ""}">${i + 1}</div>`).join("");
   scrolled();
 }
@@ -295,6 +297,7 @@ function suggest(forced) {
   else {
     const c = callAt(ta.value, at);
     if (c && at === ta.selectionEnd) {
+      // nosemgrep: insecure-innerhtml -- Names and texts go through esc().
       sig.innerHTML = esc(c.name) + "(" + c.args.map((a, i) => i === Math.min(c.index, c.args.length - 1) ? `<b>${esc(a)}</b>` : esc(a)).join(", ") + ")" + (c.info ? "<br>" + esc(c.info) : "");
       place(sig, at);
     }

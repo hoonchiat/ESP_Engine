@@ -364,7 +364,7 @@ static int ws_upgrade(conn_t *c) {
     char resp[256];
     int n=snprintf(resp,sizeof resp,
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept);
-    return (n>0 && send_all(c->sock,resp,(size_t)n)==0) ? 0 : -1;
+    return (n>0 && n<(int)sizeof resp && send_all(c->sock,resp,(size_t)n)==0) ? 0 : -1;
 }
 // parse the accumulated request; returns 0 ok, -1 malformed. term points at the
 // "\r\n\r\n". Fills method/path/query/hdr_block/content_len/body_ptr/avail.

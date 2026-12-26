@@ -99,6 +99,7 @@ endif()
 add_executable(net_client_smoke
     src/net_client_smoke.c
     src/net_clients_win.c
+    src/sys_win.c
 )
 target_include_directories(net_client_smoke PRIVATE "${SHIM_DIR}")
 target_link_libraries(net_client_smoke PRIVATE ws2_32)

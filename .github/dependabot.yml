@@ -4,6 +4,8 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }          # not a release that is only hours old
   - package-ecosystem: npm
     directory: /agent
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }          # not a release that is only hours old

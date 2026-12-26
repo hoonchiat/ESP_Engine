@@ -91,6 +91,8 @@ These stop a **web site that you happen to open** from acting on a unit in your 
 - **CodeQL** analyses the C code as built for the board and for Windows, the page, the tools and
   the GitHub workflows, on every push and weekly: `.github/workflows/codeql.yml`. The repository
   teaches it which ESP-IDF functions deliver data from the network.
+- **Semgrep Community Edition** runs its public security rules on every push: `tests/semgrep.sh`, which
+  also says which rules are left out and why.
 - **Fuzzing** feeds damaged input to the BACnet decoder, the program and edit API and the script
   compiler, with memory and arithmetic checks on: `tests/fuzz.sh`, one minute in every build.
 - **Attack tests** run against the Windows program, which has the same web code as the board: other

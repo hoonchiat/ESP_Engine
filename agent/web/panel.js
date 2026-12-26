@@ -41,6 +41,7 @@ export function startPanel(workerUrl) {
 
   // The key stays in this browser: for good if "remember" is ticked, else until the tab closes.
   let cfg = { service: "gemini", keys: {}, models: {}, url: "", remember: true };
+  // nosemgrep: insecure-object-assign -- This browser's own saved settings.
   try { Object.assign(cfg, JSON.parse(sessionStorage.getItem(STORE) || localStorage.getItem(STORE) || "{}")); } catch { /* start with the defaults */ }
   if (cfg.url && !online(cfg.url)) cfg.url = "";          // from a version that offered models on the PC
   const save = () => {

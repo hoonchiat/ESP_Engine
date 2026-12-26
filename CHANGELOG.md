@@ -45,7 +45,8 @@ A review of the whole code, with [the results and limits](docs/v2/SECURITY.md).
 - The page runs only its own scripts, and only local pages can read the program from another address.
 - The Windows console can set the device token (`auth set`) and warns when it is missing on a LAN.
 - The BACnet task has more stack; long replies came close to its end.
-- CodeQL and fuzzing run on GitHub for every change, and the workflows use pinned actions.
+- On Windows, the connection to a peer unit uses secure random numbers and checks one more length.
+- CodeQL, Semgrep and fuzzing run on GitHub for every change, and the workflows use pinned actions.
 
 ### Fixed
 - Replacing a scripted object in a running program lost a little memory each time.

@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdint.h>
 
+#include "esp_system.h"
 #include "esp_http_client.h"
 #include "esp_websocket_client.h"
 #include "esp_netif.h"
@@ -301,7 +302,7 @@ static bool ws_send_frame(struct esp_websocket_client *w, uint8_t opcode, const 
     if (len < 126) h[i++] = 0x80 | (uint8_t)len;
     else { h[i++] = 0x80 | 126; h[i++] = (uint8_t)(len >> 8); h[i++] = (uint8_t)(len & 0xff); }
     uint8_t mask[4];
-    for (int k = 0; k < 4; k++) { mask[k] = (uint8_t)(rand() & 0xff); h[i + k] = mask[k]; }
+    esp_fill_random(mask, 4); memcpy(h + i, mask, 4);
     i += 4;
     if (!send_all(w->sock, (char *)h, i)) return false;
     if (len > 0) {
@@ -326,13 +327,13 @@ static void ws_serve_once(struct esp_websocket_client *w) {
     w->sock = s;
 
     // Client handshake (no Origin -> the peer treats us as a non-browser client).
-    uint8_t rnd[16]; for (int i = 0; i < 16; i++) rnd[i] = (uint8_t)(rand() & 0xff);
+    uint8_t rnd[16]; esp_fill_random(rnd, sizeof rnd);
     char key[32]; base64(rnd, 16, key);
     char hs[320];
     int hl = snprintf(hs, sizeof hs,
         "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
         "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", path, host, port, key);
-    if (!send_all(s, hs, hl)) { closesocket(s); w->sock = INVALID_SOCKET; return; }
+    if (hl < 0 || hl >= (int)sizeof hs || !send_all(s, hs, hl)) { closesocket(s); w->sock = INVALID_SOCKET; return; }
 
     // Read the handshake response headers (up to the blank line).
     char rb[1024]; int rl = 0;

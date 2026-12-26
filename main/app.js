@@ -94,6 +94,7 @@ function updateAuthIcon() {
   if (authState === "locked")     { open = false; color = "var(--good)"; title = "Device token set — you’re authorized (click to change)"; }
   else if (authState === "needs") { open = true;  color = "var(--out)"; title = "Token required for changes — click to enter"; }
   else                            { open = true;  color = "";        title = "No device token (open) — click to set one"; }
+  // nosemgrep: insecure-innerhtml -- Our own drawing.
   b.innerHTML = authIconSvg(open);
   b.style.color = color;
   b.title = title;
@@ -972,8 +973,8 @@ function renderProps() {
   if (n.type === "BACnetServer") {
     const box = document.createElement("div"); box.className = "hint"; box.textContent = "loading status…"; p.appendChild(box);
     fetch("/api/bacnet").then(r => r.json()).then(j => {
-      box.innerHTML = "<b>Server status</b><br>state: " + (j.running ? "running ✓" : "stopped") +
-        "<br>ip:port: " + j.ip + ":" + j.port + "<br>device: " + j.instance + "<br>objects: " + j.objects;
+      box.innerText = "Server status\nstate: " + (j.running ? "running ✓" : "stopped") +
+        "\nip:port: " + j.ip + ":" + j.port + "\ndevice: " + j.instance + "\nobjects: " + j.objects;
     }).catch(() => { box.textContent = "status unavailable"; });
   }
 
@@ -1819,6 +1820,7 @@ function renderUserLib() {
   const bar = document.createElement("div"); bar.className = "ulbar";
   const mkbtn = (aria, title, svg, fn) => {
     const b = document.createElement("button"); b.className = "iconbtn-sm"; b.title = title;
+    // nosemgrep: insecure-innerhtml -- Our own drawings.
     b.setAttribute("aria-label", aria); b.innerHTML = svg;
     b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
     return b;

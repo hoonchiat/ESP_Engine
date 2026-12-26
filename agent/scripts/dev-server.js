@@ -45,12 +45,14 @@ export async function startServer({ port = 0, program, host = "127.0.0.1" } = {}
     const url = new URL(req.url, "http://x"), send = (code, type, body) => { res.writeHead(code, { "content-type": type, "content-security-policy": CSP }); res.end(body); };
     const json = o => send(o.conflict ? 409 : o.ok === false ? 400 : 200, "application/json", JSON.stringify(o));
     if (req.method === "GET" && FILES[url.pathname]) return send(200, FILES[url.pathname][1], main(FILES[url.pathname][0]));
+    // nosemgrep: unsafe-dynamic-method -- Development only; a pathname starts with "/", as our keys do.
     if (req.method === "GET" && get[url.pathname]) return json(get[url.pathname](url.searchParams));
     if (req.method !== "POST" || !post[url.pathname]) return send(404, "text/plain", "not found");
     let body = "";
     req.on("data", d => { body += d; });
     req.on("end", () => {
       let r;
+      // nosemgrep: unsafe-dynamic-method -- The same.
       try { r = post[url.pathname](JSON.parse(body || "{}"), url.searchParams); } catch (e) { r = { ok: false, error: e.message }; }
       posts.push({ path: url.pathname + url.search, ok: r.ok !== false });
       json(r);
