@@ -27,8 +27,8 @@ fully offline.
 ## Rebuilding after a firmware change
 
 GitHub does this for every build: the **package** job in `.github/workflows/ci.yml` makes the
-flasher and the Windows zip. To release a version, create a draft release for its tag, run
-the workflow on `control-engine`, then check and publish the draft. By hand:
+flasher and the Windows zip. To release a version, download
+**ESP_Engine-release** from the run of `control-engine` and attach its files. By hand:
 
 Firmware is staged under **`fw/<version>/<chip>/`** (`chip` = `c6` | `esp32` |
 `s3`), each folder holding `bootloader.bin`, `partition-table.bin` and
@@ -51,6 +51,7 @@ Files here:
 - `flash-template.html` — the UI + flashing logic (version dropdown + chip tiles).
 - `esptool.mjs` — the esptool-js bundle.
 - `build.ps1` — base64-embeds the staged binaries + esptool into the template.
+- `check.mjs` — checks that a generated page holds a whole ESP32-S3 image.
 
 The generated `ESP_Engine-flasher.html` and the `fw/` binaries are **gitignored**
 (build artifacts). Chip bootloader offsets: C6/S3 @0x0, WROOM @0x1000;

@@ -47,13 +47,11 @@ jobs:
           name: ESP_Engine-win64
           path: build-win/web_engine.exe
 
-  # The two downloads of a release. If this version has a draft release, they go on it.
+  # The two downloads of a release, for a person to attach to it.
   package:
     name: package
     needs: [ build, windows ]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -62,10 +60,10 @@ jobs:
       - name: Web flasher and Windows zip
         run: |
           v=$(sed -n 's/^#define ESP_ENGINE_VERSION "\(.*\)".*/\1/p' main/engine.h)
-          echo "TAG=v$v" >> "$GITHUB_ENV"
           mkdir -p out win "tools/flasher/fw/$v/s3"
           find in/ESP_Engine-esp32s3 -name '*.bin' -exec cp {} "tools/flasher/fw/$v/s3/" \;
           pwsh tools/flasher/build.ps1
+          node tools/flasher/check.mjs tools/flasher/ESP_Engine-flasher.html "$v"
           cp tools/flasher/ESP_Engine-flasher.html out/
           cp in/ESP_Engine-win64/web_engine.exe win/ESP_Engine.exe
           sed "s#](../../#](https://github.com/$GITHUB_REPOSITORY/blob/v$v/#g" port/win/README.md > win/README.md
@@ -75,13 +73,3 @@ jobs:
         with:
           name: ESP_Engine-release
           path: out
-      - name: Put them on the draft release
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
-            gh release upload "$TAG" out/* --clobber
-          else
-            echo "No draft release for $TAG"
-          fi
