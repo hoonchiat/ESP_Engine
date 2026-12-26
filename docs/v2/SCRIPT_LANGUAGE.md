@@ -46,7 +46,12 @@ start() {
   print("started");
 }
 
-// 5. loop() runs in every scan
+// 5. change() runs once when an input or a setting changes
+change() {
+  if (changed(RunOn)) print("run-on is now ", RunOn);
+}
+
+// 6. loop() runs in every scan
 loop() {
   Fan = off_delay(runOn, Request, RunOn);
   if (turnedOn(Fan)) starts++;
@@ -64,7 +69,7 @@ loop() {
 | | |
 | --- | --- |
 | After a power-up, a save or **Restart** | Start values are set, `retain` values come back, `start()` runs, then the first `loop()` |
-| In every scan, 20 times a second as standard | Inputs are read, `loop()` runs, outputs are written |
+| In every scan, 20 times a second as standard | Inputs are read. If one changed, `change()` runs. Then `loop()` runs, and outputs are written |
 
 ---
 
@@ -381,6 +386,57 @@ falling          ________________█_______________
 - Timers begin at zero after a power-up. An `off_delay` is then off until its input has been on once.
 - Seconds can have decimals and can come from a `config`.
 
+### Which one to use
+
+| What should happen | Example | Write |
+| --- | --- | --- |
+| Once, at the start | Fill a table, set the first setpoint | `start() { … }` |
+| Always, at once | Fan on or off, interlocks, shutdowns, alarms | directly in `loop()` |
+| Once, when an input or setting changes | The last setpoint wins, write to the log | `change() { … }` with `changed(Name)` |
+| Once, when something turns true | Count starts | `if (rising(t, Run)) …` |
+| Every so many seconds | Take a sample every minute | `if (every(t, 60)) …` |
+| Slowly over time | Raise the fan speed | `Speed += 2 * dt;` |
+| After a delay | Fan failure after 10 seconds | `on_delay(t, …, 10)` |
+
+If in doubt, write it directly in `loop()`. Never put a safety inside `change()`, `every()` or `rising()`: a
+shutdown must follow the state of its input in every loop.
+
+### React to a change
+
+`change()` runs **once** in the scan in which one or more inputs or settings have a new value, just
+before `loop()`. `changed(Name)` tells which one it was.
+
+```c
+input  bool  Occupied;
+input  float Setpoint = 22;
+input  float RoomTemp = 22;
+config float Limit = 28;
+output int   Changes;
+output int   Last "1 occupied, 2 setpoint, 3 room, 4 limit";
+
+change() {
+  if (changed(Occupied))      Last = 1;
+  if (changed(Setpoint))      Last = 2;
+  if (changed(RoomTemp, 0.5)) Last = 3;    // only when it has moved by 0.5
+  if (changed(Limit))         Last = 4;
+  Changes++;
+}
+
+loop() {
+}
+```
+
+- **Several can change in the same scan.** Ask for each one with its own `if`, not with `else if`.
+- **A sensor changes in nearly every scan**, so `change()` then runs nearly all the time. Give an amount:
+  `changed(RoomTemp, 0.5)` is true each time the value is 0.5 or more away from where it was the last time.
+- **`changed()` works in `loop()` too.** There it is true for one loop. You can leave out `change()`.
+- **The values at the start are not a change.** Use `start()` for those. Inputs often change shortly after
+  a power-up, when sensors and the BMS deliver their first values.
+- **It tells that a value changed, not how.** For a contact, look at the input itself:
+  `if (changed(Door) && Door)` is the moment it turns true.
+- `changed()` takes the name of an `input` or `config`. For your own variable, keep the old value in
+  another variable and compare.
+
 ### Every loop, or by time
 
 `loop()` always runs once in every scan. What you write in it decides whether something happens in
@@ -432,7 +488,7 @@ There is no clock and no date. For times of the day, use a signal from the BMS, 
 
 ## 11. All built-in functions
 
-**Time**
+**Time and changes**
 
 | | Gives | |
 | --- | --- | --- |
@@ -442,6 +498,8 @@ There is no clock and no date. For times of the day, use a signal from the BMS, 
 | `every(t, seconds)` | bool | True for one loop, each time that many seconds have passed |
 | `rising(t, in)` | bool | True for one loop when `in` turns true |
 | `falling(t, in)` | bool | True for one loop when `in` turns false |
+| `changed(Input)` | bool | True for one loop when that input or setting has changed |
+| `changed(Input, amount)` | bool | True for one loop when it has moved by that amount since the last time. For numbers |
 | `elapsed(t)` | float | Seconds the timer has counted |
 | `reset(t)` | | Sets the timer back to zero |
 | `uptime()` | int | Seconds since this script started |
@@ -485,6 +543,7 @@ The editor marks the place and says what is wrong. The most common ones:
 | `n == 5;` | use a single = to set 'n' | `n = 5;` |
 | `x = list;` | 'list' is an array; write list[0] | `x = list[0];` |
 | `b = on_delay(n, b, 5);` | on_delay() needs a timer here, declared with: timer t; | `timer wait;` at the top, then `on_delay(wait, b, 5)` |
+| `b = changed(x);` | changed() needs the name of an input or a config setting | Keep the old value in a variable and compare |
 | `timer t2;` | declare a timer at the top of the script, so that it keeps its time | Move it to the top |
 | `float a[4];` | declare an array at the top of the script | Move it to the top |
 | `delay(1000);` | 'delay' is not declared | Never wait. Use a [timer](#10-time-and-timers) |
@@ -517,7 +576,7 @@ stays as it is.
 | Memory for slots and variables | 1024 values. An array uses one for each place, a timer uses two |
 | Length of an array | 1 to 500 |
 | Retained values | 500 in all scripts together, copies included |
-| Functions | 32 with `start()` and `loop()`, each with 8 values at most |
+| Functions | 32 with `start()`, `change()` and `loop()`, each with 8 values at most |
 | Texts in quotes | About 2000 characters: `print()` texts and slot notes together |
 | Blocks and brackets inside each other | 28 levels; a pair of round brackets counts as two |
 | Compiled size | 4096 instructions |
@@ -527,7 +586,7 @@ stays as it is.
 
 | | |
 | --- | --- |
-| Steps in one `start()` or `loop()` | 20000. The **Live** tab shows how many it uses |
+| Steps in `start()`, and in `change()` and `loop()` together | 20000 each time. The **Live** tab shows how many it uses |
 | Steps of all scripts in one scan | 100000 |
 | Functions inside each other | 16 |
 

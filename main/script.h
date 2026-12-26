@@ -3,7 +3,8 @@
 //
 // No objects, pointers or allocation. A script declares its own slots:
 //     input bool Request;  config float Limit = 25;  output bool Fan;
-// then start() runs once and loop() once per scan. Every loop has an instruction limit,
+// then start() runs once and loop() once per scan; change() runs before loop() when an
+// input or a setting has changed. Every loop has an instruction limit,
 // so a script can fail (its outputs go to their defaults) but never stall the scan.
 // The language is described in docs/v2/SCRIPT_LANGUAGE.md.
 #pragma once

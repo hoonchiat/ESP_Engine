@@ -36,9 +36,9 @@ static void fault(const char *src, int line, const char *part) {
 
 static void fuzz(unsigned seed, int rounds) {
   static const char *const W[] = {"input","output","config","retain","const","bool","int","float","timer","void","if","else","for","while","switch","case","default","break","continue","return",
-    "true","false","print","dt","start","loop","a","b","c","f","min","clamp","on_delay","every","elapsed","scale","(",")","(",")","{","}","{","}","[","]",";",";",",","=","==","!=","<",">=","+","-","*","/","%","&&","||","!","?",":","+=","++","1","2.5","0","\"x\"","100000","3e9"};
+    "true","false","print","dt","start","loop","change","changed","a","b","c","f","min","clamp","on_delay","every","elapsed","scale","(",")","(",")","{","}","{","}","[","]",";",";",",","=","==","!=","<",">=","+","-","*","/","%","&&","||","!","?",":","+=","++","1","2.5","0","\"x\"","100000","3e9"};
   static const char *const SEED[] = {
-    "input bool a; config float b = 2; output float c \"doc\"; timer t; int x[5]; retain float r = 1; int f(int k) { return k > 0 ? f(k-1) + 1 : 0; } start() { r = r + 1; } loop() { for (int i = 0; i < 5; i++) { x[i] += i; if (i == 3) continue; } switch (x[1]) { case 1: c = 2; break; default: c = 3; case 4: c += b; } if (on_delay(t, a, 1.5)) c = f(9); else if (a) c = 1; else c = min(1, b); print(\"v \", c, a); }" };
+    "input bool a; config float b = 2; output float c \"doc\"; timer t; int x[5]; retain float r = 1; int f(int k) { return k > 0 ? f(k-1) + 1 : 0; } change() { if (changed(a) || changed(b, 0.5)) r += 1; } start() { r = r + 1; } loop() { for (int i = 0; i < 5; i++) { x[i] += i; if (i == 3) continue; } switch (x[1]) { case 1: c = 2; break; default: c = 3; case 4: c += b; } if (on_delay(t, a, 1.5)) c = f(9); else if (a) c = 1; else c = min(1, b); print(\"v \", c, a); }" };
   srand(seed);
   for (int i = 0; i < rounds; i++) {
     char s[4000]; int len = 0;
@@ -106,6 +106,27 @@ int main(int argc, char **argv) {
     for (const char *i = "0110000"; *i; i++) { v[0].v.b = *i == '1'; script_run(s, v, 0.05f); int k = v[1].v.b * 8 + v[2].v.b * 4 + v[3].v.b * 2 + v[4].v.b; sprintf(got + strlen(got), "%x", k); }
     ok(!strcmp(got, "0ec9000"), got); script_delete(s); script_free(p);
   }
+  { // change() before loop(), and what changed
+    script_err_t e; script_prog_t *p = script_compile("input bool A; input float T = 20; input int N; config float C; output int Runs, Which, Moved, Loops;\n"
+      "start() { if (changed(A)) Which = 99; }\nchange() { Runs++; Which = 0; if (changed(A)) Which += 1; if (changed(T)) Which += 2; if (changed(N)) Which += 4; if (changed(C)) Which += 8; }\n"
+      "loop() { Loops++; if (changed(T, 0.5)) Moved++; if (changed(A)) print(\"A \", Runs); }", &e);
+    ok(p != NULL, e.msg); script_inst_t *s = script_new(p); slot_val_t v[MAX_SLOTS] = {0}; char got[200] = "", log[600];
+    v[0].v.b = true; v[1].v.f = 21; v[2].v.f = 3;                       // values at the start are no change
+    for (int k = 0; k < 9; k++) {
+      if (k == 2) v[0].v.b = false;
+      if (k == 3) { v[1].v.f = 21.3f; v[3].v.f = 5; }
+      if (k == 4) v[1].v.f = 21.6f;                                     // 0.6 from the start: counts as moved
+      if (k == 5) { v[1].v.f = 21.9f; v[2].v.f = 3.4f; }                // 0.3 more; the int stays 3
+      if (k == 6) { v[0].v.b = true; v[2].v.f = 4; }
+      if (k == 7) v[1].v.f = 21;
+      script_run(s, v, 0.05f); sprintf(got + strlen(got), "%g:%g:%g ", (double)v[4].v.f, (double)v[5].v.f, (double)v[6].v.f);
+    }
+    ok(!strcmp(got, "0:0:0 0:0:0 1:1:0 2:10:0 3:2:1 4:2:1 5:5:1 6:2:2 6:2:2 "), got); ok(v[7].v.f == 9, "loop() runs in every scan as well");
+    script_log(s, log, sizeof log); ok(!strcmp(log, "A 1\nA 5\n"), "changed() in loop(), after change()"); script_delete(s); script_free(p);
+  }
+  err("output bool F; loop() { F = changed(F); }", 1, 37, "name of an input"); err("input bool A; bool x; loop() { x = changed(A, 1); }", 1, 45, "true or false"); err("input int N; bool x; loop() { x = changed(N + 1); }", 1, 45, "')'");
+  err("void change() { } loop() { change(); }", 1, 28, "called by the engine"); err("int change() { return 1; } loop() { }", 1, 5, "write it as"); err("bool x; loop() { x = changed(5); }", 1, 30, "name of an input");
+  fault("input bool A;\nstart() { }\nloop() { while (!changed(A)) { } }", 3, "too long");
   { // many else-ifs, a full-size script and all scripts together
     char *big = malloc(9000); int len = sprintf(big, "int k; loop() { if (k == 0) k = 1;"); for (int i = 0; i < 100; i++) len += sprintf(big + len, " else if (k == %d) k = %d;", i, i + 1); strcpy(big + len, " }");
     script_err_t e; script_prog_t *p = script_compile(big, &e); ok(p != NULL, "100 else if"); script_free(p); free(big);

@@ -1,6 +1,6 @@
 # Script Examples
 
-Twenty-one scripts to copy, for the [script object](SCRIPT_GUIDE.md). Each one is compiled and run in a simulation by
+Twenty-two scripts to copy, for the [script object](SCRIPT_GUIDE.md). Each one is compiled and run in a simulation by
 ESP_Engine's own tests. They have not been tried on real equipment, so check the settings and try each
 one before you rely on it.
 
@@ -17,7 +17,7 @@ New to scripts? Start with the [Script Guide](SCRIPT_GUIDE.md). Every word is ex
 | [Trim and respond](#pressure-reset-trim-and-respond) | | [Start sequence](#a-start-sequence) | [Highest demand](#highest-of-four-zone-demands) |
 | [Free cooling by enthalpy](#free-cooling-by-enthalpy) | | [Defrost](#cold-room-defrost) | [Daily times](#daily-times-from-a-midnight-signal) |
 | [Heater on an on/off output](#heater-on-an-onoff-output) | | [Open/close valve](#valve-with-an-open-and-a-close-output) | |
-| | | [Pump exercise](#weekly-pump-exercise) | |
+| [The last setpoint wins](#the-last-setpoint-wins) | | [Pump exercise](#weekly-pump-exercise) | |
 
 ---
 
@@ -192,6 +192,43 @@ loop() {
 ```
 
 *Try it:* `Demand` 25. After 10 seconds it is on, after 20 seconds it is off.
+
+### The last setpoint wins
+
+A room panel and the BMS can both change the setpoint. Whichever changed last is used. Shows
+`change()` and `changed()`.
+
+```c
+input  float Panel = 22 "From the room panel";
+input  float Bms = 22 "From the BMS";
+output float Setpoint;
+output int   Source "1 panel, 2 BMS, 0 neither yet";
+config float Lowest = 18;
+config float Highest = 26;
+retain float chosen = 22;
+retain int   source;
+
+change() {
+  if (changed(Panel)) {
+    chosen = Panel;
+    source = 1;
+  }
+  if (changed(Bms)) {      // if both change in one scan, the BMS wins
+    chosen = Bms;
+    source = 2;
+  }
+  print("setpoint ", chosen, " from ", source);
+}
+
+loop() {
+  Setpoint = clamp(chosen, Lowest, Highest);
+  Source = source;
+}
+```
+
+If the panel sends a measured value that never stands still, write `changed(Panel, 0.2)`.
+
+*Try it:* `Panel` 24: the setpoint is 24, from 1. `Bms` 21: it is 21, from 2. `Panel` 23: 23, from 1.
 
 ---
 

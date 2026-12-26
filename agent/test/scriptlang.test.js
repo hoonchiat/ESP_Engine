@@ -12,10 +12,10 @@ export const TEMPLATE = app.match(/const NEW_SCRIPT = `([\s\S]*?)`;/)[1];
 const labels = (src, forced) => { const at = src.indexOf("|"); return complete(src.replace("|", ""), at, forced).items.map(i => i.label); };
 
 test("every function the editor offers exists in the compiler with those values", () => {
-  const sample = { timer: "t", bool: "b", float: "1.5", x: "1.5", a: "1", b: "2", y: "1.0" };
+  const sample = { timer: "t", bool: "b", float: "1.5", x: "1.5", a: "1", b: "2", y: "1.0", input: "In", amount: "0.5" };
   for (const [f, [args]] of Object.entries(FUNCTIONS)) {
     const call = `${f}(${args.split(", ").filter(Boolean).map(a => a.startsWith("\"") ? '"x"' : a === "..." ? "1" : sample[a.split(" ")[0]] || "1.0").join(", ")})`;
-    const r = check(`timer t; bool b; loop() { ${f === "print" || f === "reset" ? call : f + "_ok(" + call + ")"}; } ${f === "print" || f === "reset" ? "" : ["on_delay", "off_delay", "pulse", "every", "rising", "falling", "bool"].includes(f) ? `bool ${f}_ok(bool v) { return v; }` : `float ${f}_ok(float v) { return v; }`}`);
+    const r = check(`input float In; timer t; bool b; loop() { ${f === "print" || f === "reset" ? call : f + "_ok(" + call + ")"}; } ${f === "print" || f === "reset" ? "" : ["on_delay", "off_delay", "pulse", "every", "rising", "falling", "changed", "bool"].includes(f) ? `bool ${f}_ok(bool v) { return v; }` : `float ${f}_ok(float v) { return v; }`}`);
     assert.ok(r.ok, `${call}: ${r.error}`);
   }
   const c = readFileSync(new URL("../../main/script.c", import.meta.url), "utf8");

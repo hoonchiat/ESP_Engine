@@ -6,7 +6,7 @@ ESP_Engine 2.1.0 or later, on the ESP32-S3 or on Windows.
 
 This guide shows how to use scripts. There are two companions:
 
-- **[Script Examples](SCRIPT_EXAMPLES.md)**: 21 scripts to copy, from a thermostat to pump rotation.
+- **[Script Examples](SCRIPT_EXAMPLES.md)**: 22 scripts to copy, from a thermostat to pump rotation.
 - **[Script Language](SCRIPT_LANGUAGE.md)**: every word, function, limit and error message.
 
 **Blocks or a script?** Use ordinary blocks for ordinary logic, because anybody can read them on the
@@ -151,6 +151,10 @@ loop() {
 ```
 
 When you save step 2, the wires and settings of step 1 are still there. Only the new ports are empty.
+
+**Do something once when an input changes.** Add `change()`, and ask with `changed(Name)` which input it was. The
+example [the last setpoint wins](SCRIPT_EXAMPLES.md#the-last-setpoint-wins) uses it, and
+[React to a change](SCRIPT_LANGUAGE.md#react-to-a-change) explains it.
 
 **Three habits that help**
 

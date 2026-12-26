@@ -50,6 +50,7 @@ check("Boiler stages with delays", [[0, { Enable: true, Supply: 50 }], [605, { S
 check("Pressure reset, trim and respond", [[0, { Requests: 0 }], [125, { Requests: 4 }]], [[5, { Setpoint: 250 }], [122, { Setpoint: 240 }], [245, { Setpoint: 270 }]]);
 check("Free cooling by enthalpy", [[0, { OutTemp: 20 }], [10, { OutTemp: 23, OutRH: 90 }]], [[5, { FreeCooling: true, RetEnthalpy: "47..48.5" }], [15, { FreeCooling: false }]]);
 check("Heater on an on/off output", [[0, { Demand: 25 }]], [[10, { Heater: true }], [20, { Heater: false }], [70, { Heater: true }]]);
+check("The last setpoint wins", [[10, { Panel: 24 }], [20, { Bms: 21 }], [30, { Panel: 30 }]], [[5, { Setpoint: 22, Source: 0 }], [15, { Setpoint: 24, Source: 1 }], [25, { Setpoint: 21, Source: 2 }], [35, { Setpoint: 26, Source: 1 }]]);
 check("Run hours with a service reminder", [[0, { Run: true, Limit: 1 }], [5400, { Run: false }], [6000, { ServiceDone: true }]], [[3000, { Service: false }], [5900, { Hours: "1.48..1.51", Service: true }], [6010, { Hours: 0, Service: false }]]);
 check("Energy meter from pulses", [[0, { Pulse: false }], [10, { Pulse: true }], [12, { Pulse: false }], [46, { Pulse: true }], [48, { Pulse: false }]], [[60, { KWh: "0.199..0.201", KW: "9.9..10.1" }], [1000, { KW: 0 }]]);
 check("Average of the last 15 minutes", [[0, { In: 10 }], [10, { In: 25 }]], [[470, { Average: "16..20" }], [1200, { Average: "24.9..25.1" }]]);

@@ -11,6 +11,7 @@ export const FUNCTIONS = {
   falling: ["timer t, bool in", "true for one loop when in turns false"],
   elapsed: ["timer t", "seconds the timer has counted"],
   reset: ["timer t", "sets the timer back to zero"],
+  changed: ["input, amount", "true for one loop when that input or setting has changed; with an amount, when it has moved that far since the last time"],
   uptime: ["", "seconds since this script started (int)"],
   min: ["a, b", "the smaller one"], max: ["a, b", "the larger one"],
   clamp: ["x, low, high", "x, kept between low and high"],
@@ -29,7 +30,7 @@ const FLOW = ["if", "else", "for", "while", "switch", "case", "default", "break"
 const VALUES = { true: "", false: "", dt: "seconds since the last loop" };
 const SNIPPETS = {                                          // | marks where the cursor goes
   if: ["if (|) {\n}", "if (…) { }"], else: ["else {\n  |\n}", "else { }"], for: ["for (int i = 0; i < |; i++) {\n}", "for (…) { }"], while: ["while (|) {\n}", "while (…) { }"],
-  switch: ["switch (|) {\n  case 0:\n    break;\n  default:\n}", "switch (…) { }"], start: ["start() {\n  |\n}", "runs once"], loop: ["loop() {\n  |\n}", "runs every scan"],
+  switch: ["switch (|) {\n  case 0:\n    break;\n  default:\n}", "switch (…) { }"], start: ["start() {\n  |\n}", "runs once"], loop: ["loop() {\n  |\n}", "runs every scan"], change: ["change() {\n  |\n}", "runs once when an input or a setting changes, before loop()"],
 };
 
 // Splits text into {t: kind, s: text}. Kinds: com str num kw type fn name op ws bad. Joined
@@ -39,7 +40,7 @@ export function tokens(src) {
   for (let m; (m = re.exec(src));) {
     const s = m[0];
     const t = m[1] ? "com" : m[2] ? "str" : m[3] ? "num" : m[5] ? "ws" : m[6] ? "op" : m[7] ? "bad"
-      : KINDS[s] ? "kw" : TYPES.includes(s) ? "type" : FLOW.includes(s) || s === "start" || s === "loop" ? "kw" : s in VALUES ? "val" : Object.hasOwn(FUNCTIONS, s) ? "fn" : "name";
+      : KINDS[s] ? "kw" : TYPES.includes(s) ? "type" : FLOW.includes(s) || s === "start" || s === "change" || s === "loop" ? "kw" : s in VALUES ? "val" : Object.hasOwn(FUNCTIONS, s) ? "fn" : "name";
     out.push({ t, s });
   }
   return out;
@@ -86,7 +87,7 @@ export function complete(src, at, forced) {
   else if (!depth && stmt) {
     for (const k in KINDS) add(k, "word", KINDS[k], k + " ");
     for (const t of TYPES) add(t, "type", t === "timer" ? "for on_delay(), every() and the like" : "", t + " ");
-    for (const s of ["start", "loop"]) if (!new RegExp("\\b" + s + "\\s*\\(").test(src)) add(s, "word", SNIPPETS[s][1], SNIPPETS[s][0]);
+    for (const s of ["start", "change", "loop"]) if (!new RegExp("\\b" + s + "\\s*\\(").test(src)) add(s, "word", SNIPPETS[s][1], SNIPPETS[s][0]);
   } else {
     const line = before.split("\n").length, seen = new Set([word]);
     for (const d of declared(src).reverse()) {

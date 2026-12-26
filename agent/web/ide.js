@@ -257,6 +257,7 @@ function helpTab() {
   low.replaceChildren(el("div", { className: "ide-help" },
     el("h4", { textContent: "Slots and variables" }), el("table", {}, line("input float Temp = 20 \"note\";", "a slot on the left", "input float Temp = 20;\n"), line("output bool Fan;", "a slot on the right", "output bool Fan;\n"), line("config float Limit = 25;", "a setting; each object has its own, always saved", "config float Limit = 25;\n"),
       line("retain float hours;", "a variable that survives a power cut (saved every 5 minutes)", "retain float hours;\n"), line("float x;  timer t;  int n[10];", "variables that start fresh", "float x;\n")),
+    el("h4", { textContent: "Parts" }), el("table", {}, line("start() { }", "runs once", "start() {\n}\n"), line("change() { }", "runs once when an input or a setting changes; changed(Name) tells which", "change() {\n}\n"), line("loop() { }", "runs every scan", "loop() {\n}\n")),
     el("h4", { textContent: "Functions" }), el("table", {}, ...Object.entries(FUNCTIONS).map(([f, [a, d]]) => line(`${f}(${a})`, d, f + "()"))),
     el("h4", { textContent: "Keys" }), el("table", {}, row("Ctrl+Space", "suggestions"), row("Ctrl+S", "save"), row("Ctrl+/", "comment lines in or out"), row("Tab, Shift+Tab", "move lines in or out; press Esc first to leave the text with Tab"))));
 }

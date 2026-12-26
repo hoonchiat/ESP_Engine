@@ -40,13 +40,14 @@ static const int8_t EFFECT[] = { OPS(X) };
 
 // Built-in functions. args: f float, i int, n either (all int -> int result), b bool, t timer variable
 typedef enum { F_ABS, F_MIN, F_MAX, F_CLAMP, F_SCALE, F_SQRT, F_POW, F_EXP, F_LN, F_LOG10, F_SIN, F_COS, F_TAN, F_ATAN2,
-  F_FLOOR, F_CEIL, F_ROUND, F_ONDELAY, F_OFFDELAY, F_PULSE, F_EVERY, F_RISING, F_FALLING, F_ELAPSED, F_RESET, F_UPTIME } fn_t;
+  F_FLOOR, F_CEIL, F_ROUND, F_ONDELAY, F_OFFDELAY, F_PULSE, F_EVERY, F_RISING, F_FALLING, F_ELAPSED, F_RESET, F_UPTIME, F_CHANGED, F_CHANGEDBY } fn_t;
 static const struct { const char *name, *args; char ret; } FN[] = {
   {"abs","n",'n'}, {"min","nn",'n'}, {"max","nn",'n'}, {"clamp","nnn",'n'}, {"scale","fffff",'f'}, {"sqrt","f",'f'}, {"pow","ff",'f'},
   {"exp","f",'f'}, {"ln","f",'f'}, {"log10","f",'f'}, {"sin","f",'f'}, {"cos","f",'f'}, {"tan","f",'f'}, {"atan2","ff",'f'},
   {"floor","f",'f'}, {"ceil","f",'f'}, {"round","f",'f'},
   {"on_delay","tbf",'b'}, {"off_delay","tbf",'b'}, {"pulse","tbf",'b'}, {"every","tf",'b'}, {"rising","tb",'b'}, {"falling","tb",'b'},
   {"elapsed","t",'f'}, {"reset","t",'v'}, {"uptime","",'i'},
+  {"changed","n",'b'}, {"changed by","nnn",'b'},          // the second is changed(x, amount); its name cannot be typed
 };
 #define NFN ((int)(sizeof FN / sizeof FN[0]))
 
@@ -58,7 +59,7 @@ struct script_prog {
   char       names[MAX_SLOTS][NAME_LEN];
   uint16_t   doc[MAX_SLOTS];     // offset in text, 0 = none
   uint8_t    ty[MAX_SLOTS];
-  int        nslots, nvars, ncells, ncode, nconsts, nfuncs, init_pc, start, loop;   // start, loop: function index
+  int        nslots, nvars, ncells, ncode, nconsts, nfuncs, init_pc, start, change, loop;   // start, change, loop: function index, -1 = none
   int        init_depth;
   var_t     *vars;               // slots first (vars[i] is slot i, "fault" excluded), then variables
   uint32_t  *code;
@@ -207,9 +208,25 @@ static void convert(cc_t *c, ty_t from, ty_t to, pos_t at) {
 }
 static void expect(cc_t *c, ty_t want) { pos_t at = c->tok; ty_t t = expr(c, 0); convert(c, t, want, at); }
 
+static int cells(cc_t *c, int n);
 static void index_of(cc_t *c) { need(c, "["); expect(c, T_INT); need(c, "]"); }
 
+// changed(Input)  changed(Input, 0.5): the value a call reported last is kept in two hidden cells
+static ty_t call_changed(cc_t *c) {
+  need(c, "(");
+  sym_t *s = c->k == K_NAME ? find(c, c->s) : NULL;
+  if (!s || (s->kind != S_IN && s->kind != S_CONFIG)) { fail(c, "changed() needs the name of an input or a config setting", 0, 0); return T_VOID; }
+  next(c); emit(c, O_PUSH, s->addr);
+  if (is(c, ",")) {
+    if (s->type == T_BOOL) { fail(c, "'%s' is true or false; write changed(%s)", s->name, s->name); return T_VOID; }
+    next(c); emit(c, O_PUSH, cells(c, 2)); expect(c, T_FLOAT);
+    need(c, ")"); emit(c, O_FN, F_CHANGEDBY); c->depth -= 2;
+  } else { need(c, ")"); emit(c, O_FN, F_CHANGED); }
+  return T_BOOL;
+}
 static ty_t call_builtin(cc_t *c, int f) {
+  if (f == F_CHANGED) return call_changed(c);
+
   const char *a = FN[f].args;
   int n = 0; bool fl = false, num = a[0] == 'n';
   need(c, "(");
@@ -238,9 +255,10 @@ static ty_t call_builtin(cc_t *c, int f) {
   c->depth += 1 - n; if (c->depth > c->maxdepth) c->maxdepth = c->depth;
   return num ? (fl ? T_FLOAT : T_INT) : FN[f].ret == 'f' ? T_FLOAT : FN[f].ret == 'i' ? T_INT : T_BOOL;
 }
+static bool by_engine(const char *n) { return !strcmp(n, "start") || !strcmp(n, "change") || !strcmp(n, "loop"); }
 static ty_t call_user(cc_t *c, sym_t *s, pos_t at) {
   int f = s->addr, n = 0, want = c->sig[f].n; ty_t type = (ty_t)s->type; char name[NAME_LEN]; strcpy(name, s->name);
-  if (!strcmp(name, "start") || !strcmp(name, "loop")) { fail_at(c, at, "%s() is called by the engine", name, 0); return T_VOID; }
+  if (by_engine(name)) { fail_at(c, at, "%s() is called by the engine", name, 0); return T_VOID; }
   need(c, "(");
   while (!is(c, ")") && !c->bad) {
     if (n) need(c, ",");
@@ -540,7 +558,7 @@ static void function(cc_t *c, ty_t type, const char *name, pos_t at, bool scan) 
       next(c);
     }
     need(c, ")");
-    if ((!strcmp(name, "start") || !strcmp(name, "loop")) && (type != T_VOID || c->sig[f].n)) fail_at(c, at, "write it as: %s() { ... }", name, 0);
+    if (by_engine(name) && (type != T_VOID || c->sig[f].n)) fail_at(c, at, "write it as: %s() { ... }", name, 0);
     if (!is(c, "{")) { fail(c, "expected '{' before %s", seen(c), 0); return; }
     int d = 0;
     pos_t open = c->tok;
@@ -574,7 +592,7 @@ static void toplevel(cc_t *c, bool scan, bool bodies) {
     else if (word(c, "config")) { kind = S_CONFIG; next(c); } else if (word(c, "const")) { kind = S_CONST; next(c); }
     else if (word(c, "retain")) { retain = true; next(c); }
     ty_t t = type_word(c); bool vd = word(c, "void");
-    bool bare = kind == S_VAR && !retain && (word(c, "start") || word(c, "loop"));
+    bool bare = kind == S_VAR && !retain && (word(c, "start") || word(c, "change") || word(c, "loop"));
     if (t != T_VOID || vd) next(c);
     else if (!bare) { fail(c, kind == S_VAR && !retain ? "expected input, output, config, a type or a function before %s" : "expected bool, int or float before %s", seen(c), 0); return; }
     for (;;) {
@@ -656,6 +674,7 @@ script_prog_t *script_compile(const char *src, script_err_t *err) {
       for (int i = 0, k = n; i < c->nsyms; i++) { const sym_t *s = &c->syms[i]; if (s->kind != S_VAR) continue;
         var_t *v = &p->vars[k++]; strcpy(v->name, s->name); v->type = s->type; v->addr = s->addr; v->len = s->len; v->retain = s->retain; }
       const sym_t *st = find(c, "start"); p->start = st && st->kind == S_FUNC ? st->addr : -1; p->loop = find(c, "loop")->addr;
+      const sym_t *ch = find(c, "change"); p->change = ch && ch->kind == S_FUNC ? ch->addr : -1;
     }
   }
   bool bad = c->bad; free(c);
@@ -675,6 +694,8 @@ struct script_inst {
   uint8_t *set;                  // variables given a retained value
   cell_t  *kept;
   bool     started;
+  bool     moved[MAX_SLOTS];     // inputs and settings that changed in this scan, and what they were
+  cell_t   prev[MAX_SLOTS];
   char     fault[64]; int fault_line, ops;
   int64_t  up_ms;
 };
@@ -739,6 +760,11 @@ static void builtin(script_inst_t *s, int f, cell_t *a, int ms) {
     case F_FALLING:  { int was = t[1].i & 1; t[1].i = a[1].i != 0; a[0].i = !a[1].i && was; break; }
     case F_ELAPSED:  a[0].f = (float)t[0].i / 1000.0f; break;
     case F_RESET:    t[0].i = t[1].i = 0; break;
+    case F_CHANGED:  a[0].i = s->moved[a[0].i - s->p->vars[0].addr]; break;
+    case F_CHANGEDBY: { int i = a[0].i - s->p->vars[0].addr; cell_t *h = &s->g[a[1].i]; bool in = s->p->ty[i] == T_INT;
+                     float x = in ? (float)s->g[a[0].i].i : s->g[a[0].i].f;
+                     if (!h[0].i) { h[0].i = 1; h[1].f = in ? (float)s->prev[i].i : s->prev[i].f; }
+                     a[0].i = x != h[1].f && fabsf(x - h[1].f) >= a[2].f; if (a[0].i) h[1].f = x; break; }
     case F_UPTIME:   a[0].i = (int32_t)(s->up_ms / 1000); break;
   }
 }
@@ -826,12 +852,15 @@ void script_run(script_inst_t *s, slot_val_t *slots, float dt_s) {
   bool ok = !s->fault[0];
   if (ok) {
     s->ops = 0;
-    s->g[0].f = dt_s;
+    s->g[0].f = dt_s; bool any = false;
     for (int i = 0; i < n; i++) {                          // outputs keep the value the script gave them
       if (p->slots[i].dir == DIR_OUT && s->started) continue;
-      cell_t *v = &s->g[p->vars[i].addr];
+      cell_t *v = &s->g[p->vars[i].addr], was = *v;      // a script cannot write its inputs: still the last value
       if (p->slots[i].dir == DIR_OUT) { if (p->ty[i] == T_FLOAT) v->f = p->slots[i].def; else v->i = (int32_t)p->slots[i].def; }
       else if (p->ty[i] == T_BOOL) v->i = slots[i].v.b; else if (p->ty[i] == T_INT) v->i = to_int(slots[i].v.f); else v->f = slots[i].v.f;
+      s->prev[i] = s->started ? was : *v;
+      s->moved[i] = p->ty[i] == T_FLOAT ? s->prev[i].f != v->f : s->prev[i].i != v->i;
+      if (p->slots[i].dir != DIR_OUT && s->moved[i]) any = true;
     }
     if (!s->started) {
       s->started = true;
@@ -843,6 +872,7 @@ void script_run(script_inst_t *s, slot_val_t *slots, float dt_s) {
       s->ops = 0;
     }
     s->up_ms += ms;
+    if (ok && any && p->change >= 0) ok = run(s, 0, p->change, ms);
     if (ok) ok = run(s, 0, p->loop, ms);
     s_scan_ops += s->ops;
     if (ok && s_scan_ops > SCRIPT_SCAN_OPS) { snprintf(s->fault, sizeof s->fault, "all scripts together take too long"); s->fault_line = 0; ok = false; }
