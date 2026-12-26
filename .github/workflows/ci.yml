@@ -3,7 +3,6 @@ name: build
 on:
   push:
     branches: [ main, control-engine, v1.6-netdata ]
-    tags: [ "v*" ]
   pull_request:
   workflow_dispatch:
 
@@ -48,7 +47,7 @@ jobs:
           name: ESP_Engine-win64
           path: build-win/web_engine.exe
 
-  # The two downloads of a release. A version tag also puts them on a draft release.
+  # The two downloads of a release. If this version has a draft release, they go on it.
   package:
     name: package
     needs: [ build, windows ]
@@ -63,7 +62,7 @@ jobs:
       - name: Web flasher and Windows zip
         run: |
           v=$(sed -n 's/^#define ESP_ENGINE_VERSION "\(.*\)".*/\1/p' main/engine.h)
-          case "$GITHUB_REF" in refs/tags/*) test "$GITHUB_REF_NAME" = "v$v" ;; esac
+          echo "TAG=v$v" >> "$GITHUB_ENV"
           mkdir -p out win "tools/flasher/fw/$v/s3"
           find in/ESP_Engine-esp32s3 -name '*.bin' -exec cp {} "tools/flasher/fw/$v/s3/" \;
           pwsh tools/flasher/build.ps1
@@ -76,8 +75,13 @@ jobs:
         with:
           name: ESP_Engine-release
           path: out
-      - name: Draft release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Put them on the draft release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md"
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            echo "No draft release for $TAG"
+          fi

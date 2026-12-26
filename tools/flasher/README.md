@@ -27,7 +27,8 @@ fully offline.
 ## Rebuilding after a firmware change
 
 GitHub does this for every build: the **package** job in `.github/workflows/ci.yml` makes the
-flasher and the Windows zip, and a pushed version tag puts them on a draft release. By hand:
+flasher and the Windows zip. To release a version, create a draft release for its tag, run
+the workflow on `control-engine`, then check and publish the draft. By hand:
 
 Firmware is staged under **`fw/<version>/<chip>/`** (`chip` = `c6` | `esp32` |
 `s3`), each folder holding `bootloader.bin`, `partition-table.bin` and
