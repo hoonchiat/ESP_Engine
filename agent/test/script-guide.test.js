@@ -4,6 +4,7 @@ import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { Engine } from "../src/engine.js";
 import { compileScript } from "../src/catalog.js";
 import { emptyDraft } from "../src/draft.js";
 import { evaluateReply } from "../src/agent.js";
@@ -66,3 +67,16 @@ check("Highest of four zone demands", [[0, { Zone1: 5, Zone3: 40, Zone4: 12 }]],
 check("Daily times from a midnight signal", [[10, { Midnight: true }], [20, { Midnight: false }]], [[5, { Occupied: true, ClockOK: false }], [21600, { Occupied: false, ClockOK: true }], [28800, { Occupied: true }], [68000, { Occupied: false }], [88000, { Occupied: true, ClockOK: false }]]);
 test("every library example is tried here", () => assert.deepEqual(titles.filter(t => !tried.has(t)), []));
 test("the list on top links every example", () => { const top = examples.slice(0, examples.indexOf("---\n\n## ")); assert.equal([...top.matchAll(/\]\(#/g)].length, titles.length); });
+test("every loop, or by time: the table in the reference", () => {
+  const part = language.slice(language.indexOf("### Every loop, or by time")), src = part.match(/```c\n([^]*?)```/)[1];
+  const rows = [...part.matchAll(/^\| (\d+) ms \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|/gm)];
+  assert.equal(rows.length, 3);
+  for (const [, scan, ...want] of rows) {
+    const e = new Engine(); e.call("init");
+    const r = e.call("apply", { program: { scan_ms: +scan, scripts: [{ name: "S", src }], objects: [{ id: 1, type: "Script:S", name: "a" }], links: [] } });
+    assert.ok(r.ok, r.error);
+    e.call("step", { seconds: 10 });
+    const live = e.call("live");
+    assert.deepEqual(["Loops", "LevelByLoop", "Seconds", "LevelByTime"].map(n => Math.round(live.find(x => x.slot === n).v * 100) / 100), want.map(Number), scan + " ms");
+  }
+});

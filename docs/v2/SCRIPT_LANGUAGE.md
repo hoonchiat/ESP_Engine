@@ -381,6 +381,50 @@ falling          ________________█_______________
 - Timers begin at zero after a power-up. An `off_delay` is then off until its input has been on once.
 - Seconds can have decimals and can come from a `config`.
 
+### Every loop, or by time
+
+`loop()` always runs once in every scan. What you write in it decides whether something happens in
+**every loop** or **by time**. This script does both, side by side:
+
+```c
+output int   Loops;
+output int   Seconds;
+output float LevelByLoop;
+output float LevelByTime;
+timer second;
+
+loop() {
+  // In every loop: depends on the scan period
+  Loops++;
+  LevelByLoop = min(LevelByLoop + 0.5, 100);
+
+  // By time: the same at any scan period
+  if (every(second, 1)) Seconds++;
+  LevelByTime = min(LevelByTime + 2 * dt, 100);   // 2 per second
+}
+```
+
+After 10 seconds:
+
+| Scan period | `Loops` | `LevelByLoop` | `Seconds` | `LevelByTime` |
+| --- | --- | --- | --- | --- |
+| 50 ms | 200 | 100 | 10 | 20 |
+| 100 ms | 100 | 50 | 10 | 20 |
+| 500 ms | 20 | 10 | 10 | 20 |
+
+The left two change when somebody changes the scan period in the toolbar. The right two do not.
+
+| Do this in every loop | Do this by time |
+| --- | --- |
+| Compare, switch, calculate an output: `Fan = Temp > Limit;` | Count seconds, minutes or run hours |
+| Interlocks and safeties, so that they act at once | Raise or lower a value slowly: `Level += 2 * dt;` |
+| Call every timer function | Take a sample, or `print()` a value: `if (every(t, 60)) …` |
+
+- **Nothing can happen more often than once in a scan.** With a scan of 2 seconds, `every(t, 1)` is
+  true once every 2 seconds.
+- **To see it yourself,** paste the script into the editor and open the **Test** tab. **1 loop** runs `loop()` once,
+  so `Loops` goes up by 1. **1 s** lets one second pass, which is 20 loops at 50 ms.
+
 There is no clock and no date. For times of the day, use a signal from the BMS, or
 [count from midnight](SCRIPT_EXAMPLES.md#daily-times-from-a-midnight-signal).
 

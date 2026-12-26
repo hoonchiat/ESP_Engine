@@ -191,6 +191,10 @@ and without touching the equipment.
 3. Look at the outputs and variables. Change an input and let more time pass.
 4. **Start over** begins again from `start()`.
 
+**1 loop** runs `loop()` a single time, to follow the logic step by step. The other buttons run as many loops as fit
+in that time: 20 for one second, at a scan of 50 ms. See
+[Every loop, or by time](SCRIPT_LANGUAGE.md#every-loop-or-by-time) for the difference it makes in a script.
+
 For the alarm of step 2 above: `RoomTemp` 30, press **1 s**: `Fan` is true and `Alarm` is false. Press
 **10 s**: `Alarm` is true. Tick `Status`, press **1 s**: the alarm is gone.
 
