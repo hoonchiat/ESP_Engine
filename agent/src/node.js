@@ -6,6 +6,6 @@ import { setKnowledge } from "./prompt.js";
 const read = f => readFileSync(new URL(f, import.meta.url), "utf8");
 await loadEngine(readFileSync(new URL("../../main/ai_sim.wasm", import.meta.url)));
 setKnowledge({
-  rules: read("../knowledge/rules.md"),
+  rules: read("../knowledge/rules.md"), scripts: read("../knowledge/scripts.md"),
   examples: Object.fromEntries(["fcu", "rtu", "ahu"].map(n => [n, JSON.parse(read(`../knowledge/examples/${n}.json`))])),
 });

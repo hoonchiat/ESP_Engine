@@ -21,6 +21,7 @@ const order = t => ["UI", "AO", "DO"].indexOf(t.slice(0, 2)) * 100 + (+t.slice(2
 
 // A new application whose request names no terminal: the user has not seen the wiring yet.
 export const needsPlan = (base, request) => !base.objects.length && !/\b(UI|AO|DO) ?\d/i.test(request)
+  && !/\bscripts?\b|\bcode\b|program object/i.test(request)
   && !/just build|build it (now|anyway)|you (choose|decide|pick)|your choice|use (the )?(usual|typical|default)|(don'?t|do not) ask|no questions/i.test(request);
 
 // reply -> {plan, problems}, or null when the reply is not a plan.

@@ -1,6 +1,6 @@
 // Positions objects left to right by signal flow. Objects that are already on the
 // sheet keep their place; only new ones are positioned.
-import { slotsOf, typeOf } from "./catalog.js";
+import { slotsOf, typeOf, useScripts } from "./catalog.js";
 
 export const NODE_W = 172, HEAD_H = 24, ROW_H = 20;          // same as the wiresheet (app.js)
 const COL = 252, GAP = 24, X0 = 40, Y0 = 40;
@@ -26,6 +26,7 @@ function columns(d) {
 const BOARD_OUT = new Set(["BoardAnalogOutput", "BoardBinaryOutput", "AnalogOutput", "BinaryOutput"]);
 
 export function layout(d) {
+  useScripts(d);
   const fresh = d.objects.filter(o => o.isNew || o.x === undefined);
   if (!fresh.length) return d;
   const kept = d.objects.filter(o => !fresh.includes(o));

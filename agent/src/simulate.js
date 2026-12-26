@@ -6,7 +6,7 @@
 //             {"from":310,"to":600,"is":{"CoolValve":0}}]}
 // A key is an object name, Object.slot, or a point such as UI1, AO2, DO3, AV0, BV1.
 // "set" on a sensor is in its engineering units. On AV, BV, AO or DO it is a BMS write.
-import { catalog, callEngine, slotOf, slotsOf, mainOut, BOARD, BACNET_VALUE } from "./catalog.js";
+import { catalog, callEngine, slotOf, slotsOf, mainOut, BOARD, BACNET_VALUE, useScripts } from "./catalog.js";
 import { find, toProgram } from "./draft.js";
 
 const TEMP_ONLY = 3;   // sigType below this reads degC directly
@@ -99,6 +99,7 @@ function trace(d, program, events, key, t) {
 export function runScenario(d, sc) {
   const res = { name: sc?.name || "unnamed", pass: false, failures: [], trace: [] };
   try {
+    useScripts(d);
     if (!Array.isArray(sc.steps) || !sc.steps.length) throw new Error('needs a "steps" list');
     if (!Array.isArray(sc.expect) || !sc.expect.length) throw new Error('needs an "expect" list');
     const events = [], first = new Set();
@@ -137,6 +138,10 @@ export function runScenario(d, sc) {
     const program = toProgram(d), r = callEngine("run", { program, duration, every: 1, events, watch });
     if (!r.ok) throw new Error(r.error);
     if (r.eventError) throw new Error(r.eventError);
+    for (const f of r.faults) {
+      const o = d.objects.find(x => x.id === f.id), src = d.scripts.find(s => "Script:" + s.name === o.type).src;
+      res.failures.push(`${o.name} was stopped: ${o.type} line ${f.line}: ${f.error}; the line is: ${(src.split("\n")[f.line - 1] || "").trim().slice(0, 120)}`);
+    }
     let why = null;
     for (const c of checks) for (const q of c.is) {
       for (let i = Math.ceil(c.from); i <= Math.floor(Math.max(c.to, Math.ceil(c.from))) && i < r.samples.length; i++) {

@@ -1,11 +1,12 @@
 // Checks the engine does not make itself. Errors block the draft; warnings are shown.
-import { catalog, slotOf, slotsOf, typeOf, BOARD, BACNET_VALUE, NOT_FOR_BOARD, callEngine } from "./catalog.js";
+import { catalog, slotOf, slotsOf, typeOf, BOARD, BACNET_VALUE, NOT_FOR_BOARD, callEngine, useScripts, isScript } from "./catalog.js";
 import { toProgram } from "./draft.js";
 
 // known: messages the sheet already had before the change. They are not the change's fault,
 // so they come back as warnings instead of blocking it.
 export function checkDraft(d, known = new Set()) {
   const cat = catalog(), warnings = [];
+  useScripts(d);
   let errors = [];
   const wired = (o, slot) => d.links.some(l => l.dst === o.name && l.dstSlot === slot);
   const used = (o, slot) => d.links.some(l => l.src === o.name && (!slot || l.srcSlot === slot));
@@ -20,6 +21,7 @@ export function checkDraft(d, known = new Set()) {
     if (seen.has(key)) errors.push(`${key} is used by both ${seen.get(key)} and ${o.name}`);
     else seen.set(key, o.name);
   };
+  for (const s of d.scripts || []) if (!d.objects.some(o => o.type === "Script:" + s.name)) warnings.push(`script ${s.name}: no object uses it`);
   for (const o of d.objects) {
     const t = typeOf(o.type);
     if (!t) { errors.push(`${o.name}: unknown type "${o.type}"`); continue; }
@@ -50,7 +52,7 @@ export function checkDraft(d, known = new Set()) {
 
     // Priority inputs only act when they are wired: a typed-in value does nothing.
     for (const p of ["in1", "in5", "in16"]) {
-      if (!slotOf(o.type, p) || wired(o, p)) continue;
+      if (isScript(o.type) || !slotOf(o.type, p) || wired(o, p)) continue;
       if (o.slots[p]) errors.push(`${o.name}.${p} has a value but no wire, so it does nothing; wire it, or use relinqDef`);
       else if (wired(o, "en" + p.slice(2))) errors.push(`${o.name}.en${p.slice(2)} is wired but ${p} is not, so it does nothing`);
     }

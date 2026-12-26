@@ -25,6 +25,8 @@
 #aiPanel .ai-it.plan{border-left:3px solid var(--accent)} #aiPanel .ai-it.review{border-left:3px solid var(--out)} #aiPanel .ai-it[inert]{opacity:.6}
 #aiPanel .ai-io{width:100%;border-collapse:collapse;font-size:calc(12px*var(--fs))} #aiPanel .ai-io td{padding:3px 6px 3px 0;border-top:1px solid var(--line);vertical-align:top}
 #aiPanel .ai-io td:first-child{font-weight:600;white-space:nowrap} #aiPanel .ai-io td:last-child,#aiPanel i{color:var(--mut)}
+#aiPanel .ai-src{margin-top:4px;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:6px 8px;overflow:auto;max-height:calc(300px*var(--fs));font:calc(11.5px*var(--fs))/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:normal}
+#aiPanel .ai-src div{white-space:pre;min-width:max-content} #aiPanel .ai-src .add{color:var(--good)} #aiPanel .ai-src .del{color:var(--bad);text-decoration:line-through}
 #aiPanel fieldset{border:0;margin:12px 0 0;padding:0;min-width:0} #aiPanel legend{font-weight:600;padding:0;margin-bottom:3px}
 #aiPanel fieldset label{display:block;padding:3px 0 3px 21px;text-indent:-21px;cursor:pointer} #aiPanel fieldset label input{width:auto;margin:0 8px 0 0;vertical-align:-2px}
 #aiPanel fieldset>input{margin-top:4px}

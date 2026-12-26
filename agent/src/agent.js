@@ -1,20 +1,20 @@
 // request -> AI reply -> strict checks and simulation -> fix round if needed -> draft.
 // The caller decides what happens to a draft; only one without problems may go live.
-import { applyEdits, diff, orphans, toProgram } from "./draft.js";
+import { applyEdits, diff, orphans, scriptChanges, toProgram } from "./draft.js";
 import { checkDraft } from "./check.js";
 import { runScenarios } from "./simulate.js";
 import { layout } from "./layout.js";
 import { ioList, needsPlan, readPlan } from "./plan.js";
 import { systemText, requestText, fixText } from "./prompt.js";
 
-// Small models drop a comma or a bracket now and then. Puts back only those; what comes out
+// Small models drop a comma or a bracket now and then, or break a line inside a text. Puts back only those; what comes out
 // still has to pass every check. A reply that was cut off is left alone.
 function mend(t) {
   let out = "", inText = false, last = "";
   const open = [];
   for (let i = 0; i < t.length; i++) {
     const c = t[i];
-    if (inText) { out += c; if (c === "\\") out += t[++i] ?? ""; else if (c === '"') { inText = false; last = c; } continue; }
+    if (inText) { out += c === "\n" ? "\\n" : c === "\t" ? "\\t" : c === "\r" ? "" : c; if (c === "\\") out += t[++i] ?? ""; else if (c === '"') { inText = false; last = c; } continue; }
     if (/\s/.test(c)) { out += c; continue; }
     if (c === "{" || c === "[") { if (last === "}" || last === "]") out += ","; open.push(c === "{" ? "}" : "]"); }
     else if (c === "}" || c === "]") {
@@ -70,7 +70,7 @@ export function evaluateReply(base, text, request) {
   // What the AI needs to repair a failed test; too much detail for the user.
   const hints = tests.filter(t => t.trace.length).slice(0, 3).map(t => `test "${t.name}". ${t.trace.join("\n  ")}`);
   layout(draft);
-  return { reply, draft, program: toProgram(draft), check, tests, changes: diff(base, draft), io: ioList(draft), problems, hints };
+  return { reply, draft, program: toProgram(draft), check, tests, changes: diff(base, draft), scripts: scriptChanges(base, draft), io: ioList(draft), problems, hints };
 }
 
 // What a session needs to do locally. In the page these run in a worker (web/worker.js).

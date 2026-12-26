@@ -20,6 +20,19 @@ const STORE = "ai_wiresheet";
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false && k !== 0)); return e; };
 const list = items => el("ul", {}, ...items.map(t => el("li", { textContent: t })));
 const some = (title, items) => items?.length ? [el("h4", { textContent: title }), list(items)] : [];
+// The text of a script; lines that a change added or took out are marked.
+function scriptText(was, src) {
+  const a = (was ?? "").split("\n"), b = (src ?? "").split("\n"), box = el("div", { className: "ai-src" });
+  const put = (mark, text) => box.append(el("div", { className: mark === "+" ? "add" : mark === "-" ? "del" : "", textContent: mark + " " + text }));
+  if (was === undefined || src === undefined || a.length * b.length > 1e6) { for (const l of (src ?? was).trimEnd().split("\n")) put(" ", l); return box; }
+  const n = a.map(() => new Uint16Array(b.length + 1)); n.push(new Uint16Array(b.length + 1));
+  for (let i = a.length; i--;) for (let j = b.length; j--;) n[i][j] = a[i] === b[j] ? n[i + 1][j + 1] + 1 : Math.max(n[i + 1][j], n[i][j + 1]);
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { put(" ", a[i]); i++; j++; }
+    else if (i < a.length && (j >= b.length || n[i + 1][j] >= n[i][j + 1])) put("-", a[i++]); else put("+", b[j++]);
+  }
+  return box;
+}
 const fold = (title, ...kids) => el("details", {}, el("summary", { textContent: title }), ...kids);
 
 export function startPanel(workerUrl) {
@@ -192,6 +205,7 @@ export function startPanel(workerUrl) {
     mine.card = card("review", el("p", { className: "ai-open" }, el("b", { textContent: "Not live yet" })), el("p", { textContent: r.reply.summary || "" }),
       by && by !== model() && cfg.service !== "paste" && el("p", { className: "ai-wait", textContent: `Built by ${by}, because ${model()} was busy or needed help.` }),
       ...some("Please check", r.check.warnings), ...some("Assumed", r.reply.assumptions), changes,
+      ...r.scripts.map(s => { const f = fold(`Script ${s.name}: ${s.was === undefined ? "new" : s.src === undefined ? "removed" : "changed"}`, scriptText(s.was, s.src)); f.open = true; return f; }),
       r.io.length && fold(`I/O list: ${r.io.length} point${r.io.length === 1 ? "" : "s"}`, ioTable(r.io), el("div", { className: "row" }, copyIo(r.io))), tests,
       el("p", { className: "ai-wait ai-open", textContent: "The AI wrote these tests itself. Is everything you asked for in them? If not, type what is missing below." }),
       el("div", { className: "row ai-open" }, live, drop));

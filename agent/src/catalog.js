@@ -12,12 +12,25 @@ export function catalog() {
   m.byName = new Map(m.types.map(t => [t.name, t]));
   return (cached = m);
 }
-export const typeOf = name => catalog().byName.get(name);
+
+// Scripts are object types too, "Script:<name>", with the slots their text declares. They
+// belong to one draft: everything that looks at a draft's slots calls useScripts(draft) first.
+const compiled = new Map();                                 // text -> what the compiler says
+export function compileScript(src) {
+  if (!compiled.has(src)) { if (compiled.size > 200) compiled.clear(); compiled.set(src, callEngine("check", { src })); }
+  return compiled.get(src);
+}
+let active = new Map();
+export function useScripts(d) {
+  active = new Map((d.scripts || []).map(s => ["Script:" + s.name, compileScript(s.src)]).filter(([, r]) => r.ok).map(([name, r]) => [name, { name, category: "control", slots: r.slots }]));
+}
+export const isScript = type => String(type).startsWith("Script:");
+export const typeOf = name => active.get(name) || catalog().byName.get(name);
 export const slotOf = (type, slot) => typeOf(type)?.slots.find(s => s.name === slot);
 export const slotsOf = (type, dir) => (typeOf(type)?.slots || []).filter(s => s.dir === dir);
 // The slot meant by a bare object name: "out", or PID's "cv".
 export const mainOut = type => {
-  const outs = slotsOf(type, "out");
+  const outs = slotsOf(type, "out").filter(s => !isScript(type) || s.name !== "fault");
   return (outs.find(s => s.name === "out" || s.name === "cv") || (outs.length === 1 ? outs[0] : null))?.name;
 };
 

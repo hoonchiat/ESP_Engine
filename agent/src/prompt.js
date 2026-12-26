@@ -4,7 +4,7 @@ import { catalog, NOT_FOR_BOARD } from "./catalog.js";
 import { describeAll } from "./draft.js";
 import { needsPlan } from "./plan.js";
 
-let know;                                                     // {rules, examples:{fcu,rtu,ahu}}
+let know;                                                     // {rules, scripts, examples:{fcu,rtu,ahu}}
 export const setKnowledge = k => { know = k; };
 export const example = name => structuredClone(know.examples[name]);
 
@@ -29,14 +29,15 @@ const lines = list => list.map(x => JSON.stringify(x)).join("\n");
 
 export function systemText(request) {
   const name = pickExample(request), ex = example(name);
-  return [know.rules.trim(), catalogText(),
+  return [know.rules.trim(), catalogText(), know.scripts.trim(),
     `# Worked example: ${ex.summary}\nIt passes every check. Adapt it to the request; do not copy parts the user does not need.\nedits:\n${lines(ex.edits)}\nOne of its tests:\n${JSON.stringify(ex.tests[0])}`,
   ].join("\n\n");
 }
 
 export function requestText(request, base) {
-  const sheet = base.objects.length
-    ? `# The user's current wiresheet\n${base.objects.length} objects, written like "add" edits:\n${lines(describeAll(base))}\n\nMake the change below to this sheet.`
+  const scripts = (base.scripts || []).map(s => ({ op: "script", name: s.name, src: s.src.trimEnd().split("\n") }));
+  const sheet = base.objects.length || scripts.length
+    ? `# The user's current wiresheet\n${scripts.length ? `Scripts, written like edits:\n${lines(scripts)}\n` : ""}${base.objects.length} objects, written like "add" edits:\n${lines(describeAll(base))}\n\nMake the change below to this sheet.`
     : "The wiresheet is empty. Create the application below.";
   const first = needsPlan(base, request) ? "\n\nThe user has not seen the I/O yet, so reply with a plan (io and questions, no edits)." : "";
   return `${sheet}\n\n# Request\n${request}${first}`;

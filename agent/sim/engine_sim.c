@@ -211,6 +211,13 @@ static void run(const cJSON *rq) {
         if (t >= duration - 1e-9) break;
     }
     put("]");
+    put(",\"faults\":["); n = 0;
+    for (int i = 0; i < s_prog->obj_count; i++) {
+        const obj_inst_t *o = &s_prog->objs[i];
+        int line; const char *f = o->script && o->hw ? script_fault(o->hw, &line) : "";
+        if (f[0]) { put("%s{\"id\":%u,\"line\":%d,\"error\":", n++ ? "," : "", (unsigned)o->id, line); sb_qstr(&s_out, f); put("}"); }
+    }
+    put("]");
     if (ee) { put(",\"eventError\":"); sb_qstr(&s_out, ee); }
     put("}");
     free(w);

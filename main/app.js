@@ -1321,7 +1321,8 @@ canvas.addEventListener("contextmenu", (e) => {
   ctxmenu.classList.remove("hidden");
 });
 canvas.addEventListener("dblclick", (e) => {
-  const g = e.target.closest(".node"), n = g && nodeById(+g.dataset.id);
+  // by position: the first click draws the sheet again, so the event has lost its node
+  const p = toLocal(e), n = nodes.findLast(n => p.x >= n.x && p.x <= n.x + NODE_W && p.y >= n.y && p.y <= n.y + nodeHeight(n));
   if (n && isScript(n.type)) openScript(typeLabel(n.type), n.id);
 });
 function hideMenu() { ctxmenu.classList.add("hidden"); }
