@@ -34,8 +34,8 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[Formula Guide](docs/v2/FORMULA_GUIDE.md)** — the Formula block's expression language:
   operators, functions, the `X`/`Y`/`Z`/`W` inputs and tunable params `a`–`d`, with
   worked HVAC / chiller / BMS examples.
-- **[Script Guide](docs/v2/SCRIPT_GUIDE.md)** — write your own object: the editor, the language,
-  timers, and examples to copy.
+- **[Script Guide](docs/v2/SCRIPT_GUIDE.md)** — write your own object, step by step.
+  With 21 **[examples to copy](docs/v2/SCRIPT_EXAMPLES.md)** and the **[language reference](docs/v2/SCRIPT_LANGUAGE.md)**.
 - **[Control Engine](docs/v2/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
   the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/v2/PICS.md)** — protocol conformance statement.

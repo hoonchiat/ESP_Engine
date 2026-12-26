@@ -11,7 +11,8 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - **Script objects.** Write your own object in a small C-like language: declare `input`,
   `output` and saved `config` slots, then `start()` and `loop()`. With timers, arrays, functions
   and `retain` variables that survive a power cut. A script that makes a mistake
-  is stopped; it cannot stall the scan. See the [Script Guide](docs/v2/SCRIPT_GUIDE.md).
+  is stopped; it cannot stall the scan. See the [Script Guide](docs/v2/SCRIPT_GUIDE.md),
+  21 [examples](docs/v2/SCRIPT_EXAMPLES.md) and the [language reference](docs/v2/SCRIPT_LANGUAGE.md).
 - **Script editor in the wiresheet**: colours, suggestions, mistakes marked while you type,
   live values beside the text, a `print()` log, and a test in the browser before you save.
 - **One script, many objects**, each with its own wires and settings. Backups and My Library groups

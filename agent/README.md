@@ -20,7 +20,7 @@ Models that run on your own PC are not supported.
 
 **Not sure of the details? Say what you know**, such as "air handling unit for an office floor", or ask "what I/O do I need for two duty/standby pumps?". The AI answers with a plan: the I/O list with terminals and signal types, what it will assume, and the choices to make, with a recommendation for each. Pick the options, type a correction if something is wrong, and press **Build it**. Nothing goes on the wiresheet before that. **Copy I/O list** gives a table you can paste into a spreadsheet.
 
-**Scripts.** Ask for a script, or for a change to one, and the AI writes an object in the [script language](../docs/v2/SCRIPT_GUIDE.md). It is compiled and simulated like the rest, and the review shows its text line by line.
+**Scripts.** Ask for a script, or for a change to one, and the AI writes an object in the [script language](../docs/v2/SCRIPT_LANGUAGE.md). It is compiled and simulated like the rest, and the review shows its text line by line.
 
 A request that is already clear, such as one that names its terminals, is built straight away. So is one that says "you choose".
 

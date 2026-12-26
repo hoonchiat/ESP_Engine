@@ -1,0 +1,494 @@
+# Script Language
+
+The complete reference for the language of the [script object](SCRIPT_GUIDE.md), in ESP_Engine 2.1.0 and later.
+To learn it step by step, start with the [Script Guide](SCRIPT_GUIDE.md). For something to copy, see the
+[Script Examples](SCRIPT_EXAMPLES.md).
+
+1. [The parts of a script](#1-the-parts-of-a-script)
+2. [Types](#2-types)
+3. [Inputs, outputs and settings](#3-inputs-outputs-and-settings)
+4. [Variables](#4-variables)
+5. [Calculate and compare](#5-calculate-and-compare)
+6. [Decide: if and switch](#6-decide-if-and-switch)
+7. [Repeat: for and while](#7-repeat-for-and-while)
+8. [Arrays](#8-arrays)
+9. [Your own functions](#9-your-own-functions)
+10. [Time and timers](#10-time-and-timers)
+11. [All built-in functions](#11-all-built-in-functions)
+12. [Mistakes and what they mean](#12-mistakes-and-what-they-mean)
+13. [Limits](#13-limits)
+14. [Differences from Arduino and C](#14-differences-from-arduino-and-c)
+
+---
+
+## 1. The parts of a script
+
+```c
+// 1. Slots: what the object shows on the wiresheet
+input  bool  Request;
+output bool  Fan;
+config float RunOn = 60 "Seconds the fan runs on";
+
+// 2. Variables that stay alive between loops
+timer runOn;
+int   starts;
+bool  was;
+
+// 3. Your own functions, if you need them
+bool turnedOn(bool now) {
+  bool result = now && !was;
+  was = now;
+  return result;
+}
+
+// 4. start() runs once
+start() {
+  print("started");
+}
+
+// 5. loop() runs in every scan
+loop() {
+  Fan = off_delay(runOn, Request, RunOn);
+  if (turnedOn(Fan)) starts++;
+}
+```
+
+- Every script needs `loop()`. Everything else is optional, and the order does not matter.
+- Every statement ends with `;`. Curly brackets `{ }` hold statements together.
+- `// …` is a comment to the end of the line. `/* … */` can span lines.
+- Names have letters, digits and `_`, do not start with a digit, and are 23 characters at most.
+  `Fan` and `fan` are two different names.
+
+**When things run**
+
+| | |
+| --- | --- |
+| After a power-up, a save or **Restart** | Start values are set, `retain` values come back, `start()` runs, then the first `loop()` |
+| In every scan, 20 times a second as standard | Inputs are read, `loop()` runs, outputs are written |
+
+---
+
+## 2. Types
+
+| Type | Holds | Examples |
+| --- | --- | --- |
+| `bool` | True or false | `true` `false` |
+| `int` | A whole number, −2147483648 to 2147483647 | `0` `25` `-3` |
+| `float` | A number with decimals, about 7 digits | `22.5` `-0.1` `1.5e6` |
+| `timer` | Time for the [timer functions](#10-time-and-timers) | |
+
+A number with a decimal point is a `float`, one without is an `int`.
+
+**From one type to another**
+
+| From → to | |
+| --- | --- |
+| `int` → `float` | By itself |
+| `float` → `int` | `int(x)` cuts the decimals off: `int(2.9)` is 2, `int(-2.9)` is −2. `int(round(x))` rounds |
+| number → `bool` | Compare it: `x > 0`. `bool(x)` is false for 0 and true for anything else |
+| `bool` → number | `int(b)` or `float(b)`: 1 or 0. Or choose: `b ? 100 : 0` |
+
+---
+
+## 3. Inputs, outputs and settings
+
+```c
+input  float RoomTemp = 22 "Room temperature in C";
+output bool  Alarm;
+config int   Stages = 2 "Number of stages, 1 to 4";
+
+loop() {
+  Alarm = RoomTemp > 30 && Stages > 0;
+}
+```
+
+*what it is*, *type*, *name*, `=` *start value*, `"`*note*`"`. The start value and the note are optional.
+
+| Word | On the wiresheet | In the script |
+| --- | --- | --- |
+| `input` | A port on the left. Without a wire, its value is typed in the property panel | Read only |
+| `output` | A port on the right | Read and write. It keeps its value until you change it |
+| `config` | A setting in the property panel, saved with the program, separate for each object | Read only |
+
+- Without a start value a slot begins at `0` or `false`.
+- A start value is a fixed value, not a calculation.
+- An `int` slot is an ordinary number on the sheet. Decimals that arrive at an `int` input are cut off.
+- The start value of an output is also what it shows when the [script is stopped](SCRIPT_GUIDE.md#9-when-a-script-is-stopped).
+- The output `fault` is built in. You cannot use that name yourself.
+
+---
+
+## 4. Variables
+
+```c
+config float Installed = 100 "Hours at installation";
+output float Hours;
+
+const  int   HOUR = 60;          // never changes
+retain int   minutes;            // survives a power cut
+float  seconds;                  // kept between loops
+float  first = Installed * 2;    // a start value may be a calculation
+
+loop() {
+  float now = minutes;           // exists only until the closing }
+  seconds += dt;
+  if (seconds >= HOUR) {
+    seconds -= HOUR;
+    minutes++;
+  }
+  Hours = Installed + now / HOUR;
+}
+```
+
+| | Kept between loops | After a save or **Restart** | After a power cut |
+| --- | --- | --- | --- |
+| `config` | yes | kept | kept |
+| `retain` | yes | kept, if name and type are the same | kept, but up to 5 minutes old |
+| At the top, without a word | yes | starts again | starts again |
+| `timer`, `output` | yes | starts again | starts again |
+| Inside `{ }` | no | | |
+
+- A variable without a start value begins at `0` or `false`.
+- `retain` values are written to flash every 5 minutes if they changed, and before a restart from the
+  page or the console.
+- A `const` needs a fixed value. It can also give the length of an array.
+- Several in one line: `float a, b = 2, c;`
+
+> **Count long totals in an `int`.** A `float` keeps about 7 digits, so adding a very small step to a
+> large number changes nothing. `hours += dt / 3600` stops growing at about 256 hours. The
+> [run hours example](SCRIPT_EXAMPLES.md#run-hours-with-a-service-reminder) counts minutes instead.
+
+---
+
+## 5. Calculate and compare
+
+From the strongest to the weakest. Use round brackets when in doubt.
+
+| | | |
+| --- | --- | --- |
+| 1 | `!a` `-a` | Not, minus |
+| 2 | `a * b` `a / b` `a % b` | Times, divided by, remainder |
+| 3 | `a + b` `a - b` | Plus, minus |
+| 4 | `a < b` `a <= b` `a > b` `a >= b` | Compare |
+| 5 | `a == b` `a != b` | Equal, not equal |
+| 6 | `a && b` | And. `b` is not looked at if `a` is false |
+| 7 | `a \|\| b` | Or. `b` is not looked at if `a` is true |
+| 8 | `a ? b : c` | `b` if `a` is true, otherwise `c` |
+
+Change a variable: `=` `+=` `-=` `*=` `/=` `++` `--`. These are statements of their own: `n++;` is
+right, `x = n++;` is not.
+
+- **Two ints give an int.** `7 / 2` is 3. If one of them is a `float`, the answer is a `float`: `7 / 2.0` is 3.5.
+- **Dividing by zero gives 0**, and so does any calculation without an answer, such as the root of a
+  negative number. The script runs on.
+- **Do not compare calculated floats with `==`.** `0.1 + 0.2` is not exactly `0.3`. Write
+  `abs(a - b) < 0.01`.
+- An `int` that grows past its limit wraps round to the other end.
+
+---
+
+## 6. Decide: if and switch
+
+```c
+input  float Temp = 22;
+output int   Speed;
+output bool  Heat;
+
+loop() {
+  if (Temp > 26) {
+    Speed = 3;
+  } else if (Temp > 24) {
+    Speed = 2;
+  } else {
+    Speed = 1;
+  }
+
+  if (Temp < 20) Heat = true;        // one statement needs no { }
+  if (Temp > 21) Heat = false;
+}
+```
+
+The condition must be a `bool`. For a number, compare it: `if (n > 0)`, not `if (n)`.
+
+`switch` picks by a whole number:
+
+```c
+input  int   Mode "0 off, 1 low, 2 high, 3 test";
+output float Percent;
+
+loop() {
+  switch (Mode) {
+    case 0:
+      Percent = 0;
+      break;
+    case 1:
+      Percent = 40;
+      break;
+    case 2:
+    case 3:                          // 2 and 3 do the same
+      Percent = 100;
+      break;
+    default:                         // anything else
+      Percent = 0;
+  }
+}
+```
+
+End each case with `break;`. Without it, the script runs on into the next case.
+
+---
+
+## 7. Repeat: for and while
+
+```c
+output int Sum;
+output int Halvings;
+
+loop() {
+  int sum = 0;
+  for (int i = 1; i <= 10; i++) {
+    if (i == 5) continue;            // skip this one
+    if (i > 8) break;                // leave the loop
+    sum += i;
+  }
+  Sum = sum;
+
+  int n = 100;
+  int count = 0;
+  while (n > 1) {
+    n = n / 2;
+    count++;
+  }
+  Halvings = count;
+}
+```
+
+A `for` or `while` runs **completely within one scan**. It is for going through a list, not for
+waiting. `while (!Button) { }` never ends, and the engine [stops the script](SCRIPT_GUIDE.md#9-when-a-script-is-stopped).
+
+---
+
+## 8. Arrays
+
+An array is a row of variables of one type, numbered from 0.
+
+```c
+input  float In;
+output float Highest;
+const  int   SIZE = 10;
+float  last[SIZE];                   // last[0] to last[9]
+retain int   counts[3];
+timer  waits[4];
+int    next;
+
+start() {
+  for (int i = 0; i < SIZE; i++) last[i] = In;
+}
+
+loop() {
+  last[next] = In;
+  next = (next + 1) % SIZE;          // 0, 1, 2 … 9, 0, 1 …
+  float high = last[0];
+  for (int i = 1; i < SIZE; i++) high = max(high, last[i]);
+  Highest = high;
+}
+```
+
+- Declare arrays at the top. They hold 1 to 500 values, and begin at `0` or `false`.
+- Fill them in `start()`. There is no list form such as `{1, 2, 3}`.
+- Using a place that does not exist, such as `last[10]` here, stops the script.
+- Slots cannot be arrays. Copy them: `a[0] = Zone1; a[1] = Zone2;`
+
+---
+
+## 9. Your own functions
+
+```c
+input  float Supply = 12;
+input  float Return = 24;
+input  float Flow = 0.5 "l/s";
+output float Power "kW";
+output int   Alarms;
+
+float kW(float flow, float difference) {     // gives a float
+  return flow * 4.19 * abs(difference);
+}
+
+void check(bool bad) {                       // gives nothing
+  if (!bad) return;
+  Alarms++;
+}
+
+loop() {
+  Alarms = 0;
+  Power = kW(Flow, Return - Supply);
+  check(Supply > 15);
+  check(Return > 30);
+}
+```
+
+- Start with the type of the answer, or `void` if there is none.
+- A function takes 0 to 8 values of type `bool`, `int` or `float`. They are copies: changing them inside
+  does not change the original.
+- It can use all slots and variables at the top. That is also how it handles arrays and timers.
+- It may stand before or after the place where it is used, and may call other functions, up to 16
+  inside each other.
+
+---
+
+## 10. Time and timers
+
+**`dt`** is the time since the last loop in seconds, normally `0.05`. Add it up to measure time. Do
+not count loops, because the scan period can be changed.
+
+**Timers** do the usual jobs. Declare a `timer` at the top.
+
+```c
+input  bool Command;
+input  bool FlowOK = true;
+output bool Alarm;
+output bool Fan;
+output bool Valve;
+output int  Starts;
+output int  Minutes;
+timer noFlow;
+timer runOn;
+timer flush;
+timer edge;
+timer minute;
+
+loop() {
+  Alarm = on_delay(noFlow, Command && !FlowOK, 30);
+  Fan   = off_delay(runOn, Command, 120);
+  Valve = pulse(flush, Command, 10);
+  if (rising(edge, Command)) Starts++;
+  if (every(minute, 60)) Minutes++;
+}
+```
+
+```text
+Command          ____████████████________________
+on_delay  3 s    _______█████████________________
+off_delay 3 s    ____███████████████_____________
+pulse     3 s    ____███_________________________
+rising           ____█___________________________
+falling          ________________█_______________
+```
+
+- **One timer, one place.** Two calls with the same timer disturb each other. For a list, use an
+  array of timers: `on_delay(waits[i], …)`.
+- **Call it in every loop**, not inside an `if`. A timer that is not called does not count.
+- Timers begin at zero after a power-up. An `off_delay` is then off until its input has been on once.
+- Seconds can have decimals and can come from a `config`.
+
+There is no clock and no date. For times of the day, use a signal from the BMS, or
+[count from midnight](SCRIPT_EXAMPLES.md#daily-times-from-a-midnight-signal).
+
+---
+
+## 11. All built-in functions
+
+**Time**
+
+| | Gives | |
+| --- | --- | --- |
+| `on_delay(t, in, seconds)` | bool | True once `in` has been true for that long |
+| `off_delay(t, in, seconds)` | bool | True with `in`, and for that long after it turns false |
+| `pulse(t, in, seconds)` | bool | True for that long when `in` turns true, even if `in` ends sooner |
+| `every(t, seconds)` | bool | True for one loop, each time that many seconds have passed |
+| `rising(t, in)` | bool | True for one loop when `in` turns true |
+| `falling(t, in)` | bool | True for one loop when `in` turns false |
+| `elapsed(t)` | float | Seconds the timer has counted |
+| `reset(t)` | | Sets the timer back to zero |
+| `uptime()` | int | Seconds since this script started |
+
+**Numbers.** `abs`, `min`, `max` and `clamp` give an `int` if all their values are ints.
+
+| | Gives | |
+| --- | --- | --- |
+| `abs(x)` | same | Without its sign: `abs(-3)` is 3 |
+| `min(a, b)` `max(a, b)` | same | The smaller, the larger |
+| `clamp(x, low, high)` | same | `x`, kept between two limits |
+| `scale(x, inLow, inHigh, outLow, outHigh)` | float | From one range to another, held at the ends. `scale(22, 20, 24, 0, 100)` is 50. A range may run backwards |
+| `round(x)` `floor(x)` `ceil(x)` | float | The nearest whole number, the one below, the one above |
+| `sqrt(x)` `pow(x, y)` | float | Square root, `x` to the power `y` |
+| `exp(x)` `ln(x)` `log10(x)` | float | e to the power `x`, natural logarithm, logarithm to base 10 |
+| `sin(x)` `cos(x)` `tan(x)` `atan2(y, x)` | float | Angles in radians. Degrees × 0.0174533 = radians |
+| `int(x)` `float(x)` `bool(x)` | | [Change the type](#2-types) |
+
+**Log**
+
+| | |
+| --- | --- |
+| `print("text", value, …)` | Writes a line to the log in the editor. It adds no spaces: `print("T=", 22.5)` gives `T=22.5`. In a text, write `\"` for a quote. The log keeps the last 512 characters |
+
+---
+
+## 12. Mistakes and what they mean
+
+The editor marks the place and says what is wrong. The most common ones:
+
+| You wrote | It says | Write |
+| --- | --- | --- |
+| `Fan = true;` | 'Fan' is not declared | `output bool Fan;` at the top. Check capitals too |
+| `n = 5` | expected ';' before } | `n = 5;` The mistake is often at the end of the line above |
+| `if (n = 5) { }` | a single = does not compare; write == | `if (n == 5)` |
+| `if (n) { }` | this must be true or false; compare the number, such as x != 0 | `if (n != 0)` |
+| `n = In;` | this is a float; write int(...) or int(round(...)) to make it an int | `n = int(In);` |
+| `x = b;` | this is a bool; write float(...) or use x ? 1 : 0 | `x = b ? 1 : 0;` |
+| `In = 5;` | 'In' is an input; a script can only read it | Use a variable or an output |
+| `Set = 5;` | 'Set' is a config setting; a script can only read it | Use a variable. Only a person changes a setting |
+| `n == 5;` | use a single = to set 'n' | `n = 5;` |
+| `x = list;` | 'list' is an array; write list[0] | `x = list[0];` |
+| `b = on_delay(n, b, 5);` | on_delay() needs a timer here, declared with: timer t; | `timer wait;` at the top, then `on_delay(wait, b, 5)` |
+| `timer t2;` | declare a timer at the top of the script, so that it keeps its time | Move it to the top |
+| `float a[4];` | declare an array at the top of the script | Move it to the top |
+| `delay(1000);` | 'delay' is not declared | Never wait. Use a [timer](#10-time-and-timers) |
+| `x = max(1, 2, 3);` | max() has too many values | `max(1, max(2, 3))` |
+
+Mistakes that the editor cannot see:
+
+| What happens | Usual cause |
+| --- | --- |
+| A timer never finishes, or ends too soon | It is used in two places, or called inside an `if` |
+| A calculation gives 0 | Two ints were divided: `1 / 2` is 0. Write `1.0 / 2` |
+| A value is back at its start value after a power cut | It is not marked `retain` |
+| An output is stuck | Nothing sets it back. Outputs keep their value |
+| The script is stopped | See [When a script is stopped](SCRIPT_GUIDE.md#9-when-a-script-is-stopped) |
+
+---
+
+## 13. Limits
+
+| | |
+| --- | --- |
+| Scripts in a program | 32 |
+| Text | 8000 characters in a script, 24000 in all |
+| Slots | 16 inputs; 33 inputs, outputs and settings together |
+| Names | 23 characters |
+| Memory for slots and variables | 1024 values. An array uses one for each place, a timer uses two |
+| Retained values | 500 in all scripts together, copies included |
+| Compiled size | 4096 instructions |
+| Steps in one `start()` or `loop()` | 20000. The **Live** tab shows how many it uses |
+| Steps of all scripts in one scan | 100000 |
+
+---
+
+## 14. Differences from Arduino and C
+
+| Arduino or C | Here |
+| --- | --- |
+| `void setup() { }` `void loop() { }` | `start() { }` `loop() { }` without `void` |
+| `delay()` `millis()` | Timers and `dt` |
+| `digitalRead()` `analogWrite()` | Wires to input and output objects |
+| `Serial.println()` | `print()` |
+| `if (n)` with a number | `if (n != 0)` |
+| `int n = 2.7;` | `int n = int(2.7);` |
+| `int a[3] = {1, 2, 3};` | Fill it in `start()` |
+| `static` in a function | Declare the variable at the top |
+| `x = n++;` `do … while` `%=` `& \| ^ << >>` `0xFF` | Not available |
+| Classes, structs, pointers, text variables, `#include`, `#define` | Not available. `const` replaces `#define` |
+
+---
+
+*Companion docs: [Script Guide](SCRIPT_GUIDE.md) · [Script Examples](SCRIPT_EXAMPLES.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md)*

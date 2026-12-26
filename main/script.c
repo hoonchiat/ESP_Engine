@@ -360,6 +360,7 @@ static ty_t expr(cc_t *c, int prec) {
       a = T_BOOL;
     }
   }
+  if (is(c, "=")) fail(c, "a single = does not compare; write ==", 0, 0);
   c->nest--;
   return a;
 }

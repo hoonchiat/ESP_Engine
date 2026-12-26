@@ -1,31 +1,68 @@
-// Every example in the Script Guide compiles, and the larger ones do what they say.
+// The script documents: every example compiles, every library example does what its "Try it" says,
+// and every mistake in the language reference gives the message printed beside it.
 import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compileScript } from "../src/catalog.js";
-import { applyEdits, emptyDraft } from "../src/draft.js";
+import { emptyDraft } from "../src/draft.js";
 import { evaluateReply } from "../src/agent.js";
+import { FUNCTIONS } from "../src/scriptlang.js";
 
-const guide = readFileSync(new URL("../../docs/v2/SCRIPT_GUIDE.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const blocks = [...guide.matchAll(/^ *```c\n([^]*?)^ *```/gm)].map(m => m[1]);
-const example = title => { const at = guide.indexOf("### " + title); assert.ok(at > 0, title); return guide.slice(at).match(/```c\n([^]*?)```/)[1]; };
-const check = (title, steps, expect) => test(title, () => {
-  const r = evaluateReply(emptyDraft(), JSON.stringify({ summary: "s", edits: [{ op: "script", name: "Ex", src: example(title) }, { op: "add", name: "X", type: "Script:Ex" }],
-    tests: [{ name: "t", steps: steps.map(([t, set]) => ({ t, set: x(set) })), expect: expect.map(e => ({ ...e, is: x(e.is) })) }] }));
-  assert.deepEqual(r.problems, []);
-});
-const x = o => Object.fromEntries(Object.entries(o).map(([k, v]) => ["X." + k, v]));
+const doc = name => readFileSync(new URL("../../docs/v2/" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const examples = doc("SCRIPT_EXAMPLES.md"), language = doc("SCRIPT_LANGUAGE.md");
+const titles = [...examples.matchAll(/^### (.*)/gm)].map(m => m[1]), tried = new Set();
+const example = title => { const at = examples.indexOf(`### ${title}\n`); assert.ok(at > 0, title); return examples.slice(at).match(/```c\n([^]*?)```/)[1]; };
+const X = o => Object.fromEntries(Object.entries(o).map(([k, v]) => ["X." + k, v]));
+// set: [time, inputs]; is: [time, outputs]
+const check = (title, set, is) => {
+  tried.add(title);
+  test(title, () => {
+    const r = evaluateReply(emptyDraft(), JSON.stringify({ summary: "s", edits: [{ op: "script", name: "Ex", src: example(title) }, { op: "add", name: "X", type: "Script:Ex" }],
+      tests: [{ name: "t", steps: set.map(([t, s]) => ({ t, set: X(s) })), expect: is.map(([t, s]) => ({ t, is: X(s) })) }] }));
+    assert.deepEqual(r.problems, []);
+  });
+};
 
-test("every example compiles", () => {
-  assert.ok(blocks.length >= 12, String(blocks.length));
-  for (const src of blocks) { const r = compileScript(src); assert.ok(r.ok, `line ${r.line}: ${r.error}\n${src}`); }
+test("every example in the documents compiles", () => {
+  for (const name of ["SCRIPT_GUIDE.md", "SCRIPT_LANGUAGE.md", "SCRIPT_EXAMPLES.md", "OBJECT_GUIDE.md", "USER_GUIDE.md"]) {
+    const blocks = [...doc(name).matchAll(/^ *```c\n([^]*?)^ *```/gm)].map(m => m[1]);
+    assert.ok(blocks.length, name);
+    for (const src of blocks) { const r = compileScript(src); assert.ok(r.ok, `${name} line ${r.line}: ${r.error}\n${src}`); }
+  }
 });
-check("Run hours with a service reminder", [[0, { Run: true, Limit: 1 }], [5400, { Run: false }], [6000, { ServiceDone: true }]],
-  [{ t: 3000, is: { Service: false } }, { t: 5900, is: { Hours: "1.48..1.51", Service: true } }, { t: 6010, is: { Hours: 0, Service: false } }]);
-check("Two pumps in lead/lag", [[0, { Request: true, Hours: 1 }], [5000, { Status2: false }], [6000, { Status2: true, Reset: true }]],
-  [{ t: 3000, is: { Pump1: true, Pump2: false } }, { t: 4000, is: { Pump1: false, Pump2: true } }, { t: 5020, is: { Pump1: true, Pump2: false, Alarm: true } }, { t: 6010, is: { Alarm: false, Pump2: true } }]);
-check("A start sequence", [[0, { Request: true }], [60, { DamperOpen: true }], [70, { FanStatus: true }], [600, { Request: false }]],
-  [{ t: 50, is: { Damper: true, Fan: false } }, { t: 65, is: { Fan: true, HeatAllowed: false } }, { t: 80, is: { HeatAllowed: true } }, { t: 660, is: { Fan: true, HeatAllowed: false } }, { t: 730, is: { Fan: false, Damper: false } }]);
-check("Average of the last 15 minutes", [[0, { In: 10 }], [10, { In: 25 }]], [{ t: 470, is: { Average: "16..20" } }, { t: 1200, is: { Average: "24.9..25.1" } }]);
-check("Highest of four zone demands", [[0, { Zone1: 5, Zone3: 40, Zone4: 12 }]], [{ t: 5, is: { Highest: 40, Zone: 3 } }]);
+test("the language reference lists every function", () => {
+  for (const f in FUNCTIONS) assert.ok(language.includes("`" + f + "("), f);
+});
+test("mistakes give the message in the reference", () => {
+  const rows = [...language.slice(language.indexOf("\n## 12."), language.indexOf("\n## 13.")).matchAll(/^\| `([^`]+)` \| ([^|]+) \|/gm)];
+  assert.ok(rows.length >= 12, String(rows.length));
+  for (const [, code, message] of rows) {
+    const r = compileScript(`input float In;\nconfig int Set = 1;\noutput bool Out;\nint n;\nfloat x;\nbool b;\ntimer t;\nfloat list[4];\nloop() {\n${code}\n}\n`);
+    assert.equal(r.error, message.trim().replaceAll("`", ""), code);
+  }
+});
+
+check("Thermostat with a dead band", [[0, { Room: 25 }], [10, { Room: 23 }], [20, { Room: 22 }], [30, { Room: 23 }]], [[5, { Cool: true }], [15, { Cool: true }], [25, { Cool: false }], [35, { Cool: false }]]);
+check("Heating curve from a table", [[0, { Outdoor: -20 }], [10, { Outdoor: 2.5 }], [20, { Outdoor: 30 }]], [[5, { Supply: 65 }], [15, { Supply: 51.5 }], [25, { Supply: 25 }]]);
+check("Boiler stages with delays", [[0, { Enable: true, Supply: 50 }], [605, { Supply: 65 }], [730, { Enable: false }]], [[290, { Stage1: false }], [310, { Stage1: true, Stage2: false }], [604, { Stage2: true, Stage3: false }], [728, { Stage1: true, Stage2: false }], [735, { Stage1: false }]]);
+check("Pressure reset, trim and respond", [[0, { Requests: 0 }], [125, { Requests: 4 }]], [[5, { Setpoint: 250 }], [122, { Setpoint: 240 }], [245, { Setpoint: 270 }]]);
+check("Free cooling by enthalpy", [[0, { OutTemp: 20 }], [10, { OutTemp: 23, OutRH: 90 }]], [[5, { FreeCooling: true, RetEnthalpy: "47..48.5" }], [15, { FreeCooling: false }]]);
+check("Heater on an on/off output", [[0, { Demand: 25 }]], [[10, { Heater: true }], [20, { Heater: false }], [70, { Heater: true }]]);
+check("Run hours with a service reminder", [[0, { Run: true, Limit: 1 }], [5400, { Run: false }], [6000, { ServiceDone: true }]], [[3000, { Service: false }], [5900, { Hours: "1.48..1.51", Service: true }], [6010, { Hours: 0, Service: false }]]);
+check("Energy meter from pulses", [[0, { Pulse: false }], [10, { Pulse: true }], [12, { Pulse: false }], [46, { Pulse: true }], [48, { Pulse: false }]], [[60, { KWh: "0.199..0.201", KW: "9.9..10.1" }], [1000, { KW: 0 }]]);
+check("Average of the last 15 minutes", [[0, { In: 10 }], [10, { In: 25 }]], [[470, { Average: "16..20" }], [1200, { Average: "24.9..25.1" }]]);
+check("Compressor with minimum on and off times", [[0, { Call: true }], [200, { Call: false }]], [[170, { Run: false, Waiting: true }], [190, { Run: true, Waiting: false }], [350, { Run: true, Waiting: true }], [370, { Run: false }]]);
+check("Two pumps in lead/lag", [[0, { Request: true, Hours: 1 }], [5000, { Status2: false }], [6000, { Status2: true, Reset: true }]], [[3000, { Pump1: true, Pump2: false }], [4000, { Pump1: false, Pump2: true }], [5020, { Pump1: true, Pump2: false, Alarm: true }], [6010, { Alarm: false, Pump2: true }]]);
+check("Three pumps with equal run hours", [[0, { Need: 1 }], [600, { Need: 0 }], [612, { Need: 1 }], [640, { Need: 3 }], [700, { Need: 2 }]], [[15, { Pump1: true, Pump2: false, Pump3: false }], [611, { Pump1: false }], [625, { Pump1: false, Pump2: true, Pump3: false }], [670, { Pump1: true, Pump2: true, Pump3: true }], [715, { Pump1: false, Pump2: true, Pump3: true }]]);
+check("A start sequence", [[0, { Request: true }], [60, { DamperOpen: true }], [70, { FanStatus: true }], [600, { Request: false }]], [[50, { Damper: true, Fan: false }], [65, { Fan: true, HeatAllowed: false }], [80, { HeatAllowed: true }], [660, { Fan: true, HeatAllowed: false }], [730, { Fan: false, Damper: false }]]);
+check("Cold room defrost", [[0, { Request: true, Interval: 1 }], [3700, { Coil: 10 }]], [[3500, { Compressor: true, Heater: false }], [3650, { Compressor: false, Heater: true }], [3710, { Heater: false, Compressor: false, Step: 2 }], [3830, { Compressor: true, Step: 0 }]]);
+check("Valve with an open and a close output", [[0, { Demand: 50 }], [300, { Demand: 0 }]], [[140, { Close: true, Open: false }], [150, { Open: true, Close: false }], [195, { Open: true }], [210, { Open: false, Close: false, Position: "49..51" }], [400, { Close: true }], [450, { Close: false, Position: 0 }]]);
+check("Weekly pump exercise", [[0, { Days: 0.02 }]], [[1700, { Pump: false }], [1790, { Pump: true, Exercising: true }], [1960, { Pump: false }]]);
+check("Four alarms with horn and first-out", [[0, { A3: true }], [10, { A1: true }], [20, { Ack: true }], [30, { Ack: false, A1: false, A3: false }], [40, { Ack: true }]], [[5, { First: 3, Horn: true, Alarm: true }], [15, { First: 3 }], [25, { Horn: false, Alarm: true }], [35, { First: 3, Alarm: false }], [45, { First: 0 }]]);
+check("Average of the sensors that work", [[0, { T1: 21, T2: 23, T3: 150 }], [10, { T1: 99, T2: 99 }]], [[5, { Average: 22, Working: 2, SensorAlarm: true }], [15, { Average: 22, Working: 0 }]]);
+check("Lost communication", [[10, { Heartbeat: 1, BmsSetpoint: 21 }]], [[5, { Online: false, Setpoint: 23 }], [20, { Online: true, Setpoint: 21 }], [600, { Online: false, Setpoint: 23 }]]);
+check("Highest of four zone demands", [[0, { Zone1: 5, Zone3: 40, Zone4: 12 }]], [[5, { Highest: 40, Zone: 3 }]]);
+check("Daily times from a midnight signal", [[10, { Midnight: true }], [20, { Midnight: false }]], [[5, { Occupied: true, ClockOK: false }], [21600, { Occupied: false, ClockOK: true }], [28800, { Occupied: true }], [68000, { Occupied: false }], [88000, { Occupied: true, ClockOK: false }]]);
+test("every library example is tried here", () => assert.deepEqual(titles.filter(t => !tried.has(t)), []));
+test("the list on top links every example", () => { const top = examples.slice(0, examples.indexOf("---\n\n## ")); assert.equal([...top.matchAll(/\]\(#/g)].length, titles.length); });

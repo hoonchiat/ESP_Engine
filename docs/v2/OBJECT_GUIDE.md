@@ -349,8 +349,8 @@ loop() {
 
 Each script is an object type named `Script:<name>`, and you can place it many times. Its `config`
 slots are saved like those of any object. The built-in output `fault` turns true if the script was
-stopped for a mistake such as an endless loop; its outputs then go to their start values. Editor,
-language and examples: **[Script Guide](SCRIPT_GUIDE.md)**.
+stopped for a mistake such as an endless loop; its outputs then go to their start values. See the
+**[Script Guide](SCRIPT_GUIDE.md)**, the [examples](SCRIPT_EXAMPLES.md) and the [language](SCRIPT_LANGUAGE.md).
 
 ---
 

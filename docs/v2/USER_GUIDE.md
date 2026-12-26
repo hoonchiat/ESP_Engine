@@ -219,8 +219,9 @@ for the full syntax, the params `a`–`d`, and the limit-guard table.
 3. Try it in the **Test** tab. Then press **Save** to run it on the controller, and wire its ports.
 
 The editor colours the text, suggests words and names, marks mistakes and shows live values.
-You can use one script in many objects, each with its own settings. The language, timers and examples:
-**[Script Guide](SCRIPT_GUIDE.md)**.
+You can use one script in many objects, each with its own settings. See the
+**[Script Guide](SCRIPT_GUIDE.md)**, 21 [examples to copy](SCRIPT_EXAMPLES.md) and the
+[language reference](SCRIPT_LANGUAGE.md).
 
 ### Describe it to the AI
 
@@ -533,7 +534,7 @@ your own tools the same way. Pages from another address can only read `/api/meta
 | `POST /api/expr` | Change a Formula object's expression `{id, expr}` |
 | `GET /api/scripts` | Every script with its slots |
 | `GET /api/script?id=N` | Live variables, print log and fault of a script object |
-| `POST /api/script` | Add, change, rename or delete a script; see the [Script Guide](SCRIPT_GUIDE.md#15-api) |
+| `POST /api/script` | Add, change, rename or delete a script; see the [Script Guide](SCRIPT_GUIDE.md#12-api) |
 | `POST /api/board` | What a board input reads, until the board exists: `{"ui":[ch, value]}` (`null` = sensor fault) or `{"contact":[ch, true]}` |
 | `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
 | `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |
