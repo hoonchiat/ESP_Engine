@@ -64,6 +64,11 @@ could act on the unit, without changing how operators use it:
 
 ## AI_wiresheet
 
+- **What leaves your network:** the request and the whole wiresheet, sent by the browser to
+  the AI service you chose. The device itself contacts no AI service.
+- **Nothing goes live by itself:** a change is checked, simulated and shown first, and is sent
+  to the device only when a person presses **Put it live**. If a device token is set, the
+  change needs it like any other write.
 - **AI_wiresheet key:** the AI service's API key lives in the browser and is never sent to
   the device. Because the page is plain HTTP, an attacker who can alter traffic on the LAN
   could change the page and read the key, so use one with a spending limit.

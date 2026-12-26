@@ -4,7 +4,7 @@ Each major version has its own set. The web page header shows which version a un
 
 | Version | Boards | Documentation |
 | --- | --- | --- |
-| **2.x** (current) | ESP32-S3 | [Start here](../README.md), [guides](v2/), [AI_wiresheet](../agent/README.md), [changelog](../CHANGELOG.md) |
+| **2.x** (current: [2.0.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0)) | ESP32-S3, and Windows | [Start here](../README.md), [guides](v2/), [AI_wiresheet](../agent/README.md), [Windows program](../port/win/README.md), [changelog](../CHANGELOG.md) |
 | **1.x** (last release 1.8.3) | ESP32-C6, ESP32-WROOM, ESP32-S3 | [Start here](v1/README.md), [guides](v1/), [changelog](v1/CHANGELOG.md) |
 
 `v1/` is kept as it was at the last 1.x release. Changes for 2.x go in `v2/` only.

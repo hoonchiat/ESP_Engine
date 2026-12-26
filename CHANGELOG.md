@@ -5,7 +5,7 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
-## [2.0.0] — 2026-12-24
+## [2.0.0] — 2026-12-26
 
 ### Added
 - **AI_wiresheet.** Describe an application or a change in the wiresheet page; the AI's
@@ -32,7 +32,8 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   commandable BACnet AO.
 
 ### Changed
-- GitHub builds the Windows program too, and runs it through a short test.
+- GitHub builds the Windows program too, runs it through a short test, and makes the
+  release downloads. The Windows program is one file without extra DLLs, and is not signed.
 - **Separate documentation for 2.x and 1.x**: `docs/v2/` and `docs/v1/`.
 - The web page is stored and sent gzipped, which frees more than 100 KB of flash.
 

@@ -9,6 +9,15 @@ flash, with no PC or browser needed after. Points are also exposed over
 change-of-value (COV)** updates, and a unit can share live values with **other
 ESP_Engine units** on the same network.
 
+New in 2.0: describe an HVAC application or a change in plain words, and the
+**[AI builds it on the wiresheet](agent/README.md)**. You read the changes and the tests,
+then put it live without restarting the engine.
+
+The same engine and web page also run on a Windows PC, with no hardware.
+
+**[Download 2.0.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0)**: a web flasher for the ESP32-S3, and the Windows
+program. What changed since 1.8.3 is in the [changelog](CHANGELOG.md).
+
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
 device joins your network on boot and serves the wiresheet at its IP.
 
@@ -30,6 +39,7 @@ device joins your network on boot and serves the wiresheet at its IP.
   setup for locking a unit with a shared token.
 - **[Changelog](CHANGELOG.md)** — version history.
 - **[AI_wiresheet](agent/README.md)** — describe an application and the AI builds it.
+- **[Windows program](port/win/README.md)** — run it on a PC, or build it.
 - **[1.x documentation](docs/v1/README.md)** — for units on 1.8.3 and earlier.
 
 ## How it works
@@ -51,11 +61,14 @@ See the **[Object Guide](docs/v2/OBJECT_GUIDE.md)** for every slot and default.
 
 | Group | Objects |
 | --- | --- |
-| **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095) |
+| **Inputs** | `BinaryInput` (GPIO → bool, pull/invert), `AnalogInput` (ADC → float, raw 0–4095), and the board points `UniversalInput` / `UniversalContact` (UI1–UI16) |
 | **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter`, and **`Formula`** (type a math expression `out = f(X,Y,Z,W)` with tunable params `a`–`d`) |
-| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable BACnet AO) — outputs are **commandable** (16-level BACnet priority array) |
+| **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable BACnet AO), and the board points `BoardAnalogOutput` (AO1–AO8) / `BoardBinaryOutput` (DO1–DO8) — outputs are **commandable** (16-level BACnet priority array) |
 | **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
 | **Remote** | `RemoteAnalogInput` / `RemoteBinaryInput` (read a live slot on another ESP_Engine unit), `RemoteAnalogOutput` / `RemoteBinaryOutput` (write one) — bound by Device → Object → Slot, with an `online` flag |
+
+The **board points** are for a 16 UI / 8 AO / 8 DO board that is not designed yet: until it
+exists you type the input readings on the wiresheet, and the outputs drive no terminal.
 
 All analog values are 32-bit float. The object library and pin dropdowns are
 **data-driven** from `/api/meta`:
@@ -87,6 +100,8 @@ All analog values are 32-bit float. The object library and pin dropdowns are
   against this chip's types and pins before it loads).
 - **Live monitor** — slot values stream over a WebSocket (~4 Hz) and overlay on
   the ports; a scan-time readout shows the real cycle time. Auto-reconnects.
+- **Light or dark style** and **text size** (85% to 150%), remembered by each browser.
+- **Links go around objects** instead of crossing them.
 - **User Library** — save a selected group of objects (with their links) as a
   named, reusable block in the browser, then drag it onto any controller's sheet;
   export/import as JSON to share. A floating **mini-map** aids navigation.
@@ -131,6 +146,8 @@ the browser makes no cross-origin calls at run time.
 | `POST /api/peers` | add/remove a saved manual peer `{op, ip, name?}` |
 | `POST /api/peersubs` | register the dashboard's peer subscriptions (device fetches them) |
 | `POST /api/peerwrite` | relay a dashboard write to a peer's slot |
+| `POST /api/expr` | change a Formula object's expression `{id, expr}` |
+| `POST /api/board` | type in what a board input reads, until the board exists |
 | `GET /api/bacnet` | BACnet/IP server status |
 | `GET /ws` | WebSocket stream of live slot values |
 
@@ -145,8 +162,11 @@ idf.py build
 idf.py -p COM7 flash monitor     # your board's COM port
 ```
 
-Or flash a prebuilt image from the browser with the self-contained Web-Serial
-flasher (`tools/flasher/`), which reads the chip and writes the matching build.
+Or flash a prebuilt image from the browser: download **`ESP_Engine-flasher.html`** from the
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in desktop Chrome or
+Edge. It works offline. [How it is made](tools/flasher/README.md).
+
+For the Windows program, see [port/win](port/win/README.md).
 
 ## Serial console commands
 
@@ -178,7 +198,10 @@ Prompt `engine>` on UART0 (115200 baud):
 | `main/net_remote.c/.h` | peer discovery + remote-slot read/write (`RemoteAnalog*`/`RemoteBinary*`) |
 | `main/wifi_manager.c/.h` | Wi-Fi STA + credential storage |
 | `main/console_cmds.c/.h` | serial REPL commands |
-| `main/index.html`, `app.js`, `dashboard.js`, `style.css` | the wiresheet + dashboard UI (embedded in flash) |
+| `main/board_io.h`, `board_io_bench.c` | the board points, and the stand-in for the board |
+| `main/index.html`, `app.js`, `route.js`, `dashboard.js`, `style.css` | the wiresheet + dashboard UI (embedded in flash) |
+| `main/ai.js`, `ai_sim.wasm` | the AI panel and its simulator, built from `agent/` |
+| `port/win/` | the Windows program |
 
 ## Notes
 

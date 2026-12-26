@@ -44,15 +44,14 @@ flash, 8 MB octal PSRAM). The last release for the **ESP32-C6** and **ESP32-WROO
 
 ### Option A — Web flasher (no toolchain)
 
-The repo ships a **self-contained Web-Serial flasher** that embeds the
-firmware.
+A single web page holds the firmware and writes it over USB. It works offline.
 
-1. Open `tools/flasher/ESP_Engine-flasher.html` in **desktop Chrome or Edge**
-   (Web Serial isn't available in Firefox, Safari, or on mobile).
-   > The committed repo contains the *template* and `build.ps1`; the ~4 MB
-   > generated `ESP_Engine-flasher.html` is produced locally — see
-   > `tools/flasher/build.ps1` for how to stage the firmware and regenerate it.
-2. **Choose firmware** — the version, then ESP32-S3.
+1. Download **`ESP_Engine-flasher.html`** from the
+   [2.0.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in **desktop
+   Chrome or Edge** (Firefox, Safari and phones cannot reach the serial port).
+2. **Choose firmware** — 2.0.0 for the ESP32-S3 is already selected. Under
+   **Provisioning** you can enter the Wi-Fi details and a
+   [device token](DEVICE_TOKEN_GUIDE.md), or untick it and set them later (§3).
 3. **Connect & verify chip** — plug the board in over USB, click connect, pick the
    serial port. The flasher reads the chip and warns if it doesn't match your
    choice.
@@ -60,7 +59,8 @@ firmware.
    it says *done*.
 
 > **Erase & flash wipes everything**, including any saved Wi-Fi credentials and
-> control program. You'll redo first-boot setup afterward.
+> control program. **Upgrading a unit from 1.x?** Press **Backup** in its web page first,
+> flash, set Wi-Fi again, then **Restore** the file.
 
 ### Option B — Build from source (ESP-IDF v5.4.x)
 
@@ -76,6 +76,12 @@ idf.py -p COM7 flash monitor     # use your board's COM port
 - To update firmware **without erasing** the saved program and Wi-Fi creds, use
   `idf.py -p COMx app-flash` (an ordinary `flash` that doesn't change the
   partition table also keeps NVS).
+
+### No board? Run it on Windows
+
+The same engine and web page run on a Windows 11 PC: download
+**`ESP_Engine-win64-2.0.0.zip`** from the same release, unzip it and start `ESP_Engine.exe`.
+See the [Windows guide](../../port/win/README.md).
 
 ---
 
@@ -197,9 +203,19 @@ for the full syntax, the params `a`–`d`, and the limit-guard table.
 
 ### Describe it to the AI
 
-Press **AI** and describe an
-application or a change. It is checked and simulated, then shown to you with its
-tests. **Put it live** sends it to the controller without restarting the engine. **Undo** reverses it. Setup, limits and what is sent where:
+1. Press **AI** and choose an AI service in **Settings**. The first time, it needs a key,
+   or choose **Copy and paste** to use a free chat account.
+2. Describe an application or a change, such as "fan coil unit with a condensate switch"
+   or "raise the unoccupied cooling setpoint by 1 degree".
+3. If your request leaves things open, you first get the I/O list and the choices to make.
+   Choose, then press **Build it**.
+4. The result is checked and simulated, then shown as **Not live yet**, with every change
+   and what each test does. Read them: the AI wrote the tests itself and can miss
+   something you asked for. Type a correction if it did.
+5. **Put it live** sends it to the controller. The engine does not restart. **Undo**
+   reverses it, **Discard** drops it.
+
+The request and the whole wiresheet go to the AI service. Services, limits and safety:
 [AI_wiresheet](../../agent/README.md).
 
 ### Cut, copy, paste & duplicate
@@ -409,10 +425,10 @@ Points exposed: **AI** and **BI** instances **0–15**, the others **0–7**:
 
 | Point | Driven by | Direction |
 | --- | --- | --- |
-| **AI** Analog Input | `AnalogInput.aiInst` | engine → BMS (read-only) |
-| **BI** Binary Input | `BinaryInput.biInst` | engine → BMS (read-only) |
-| **BO** Binary Output | `BinaryOutput.boInst` | commandable (16-level priority) |
-| **AO** Analog Output | `AnalogOutput.aoInst` | commandable (16-level priority) |
+| **AI** Analog Input | `AnalogInput.aiInst`, `UniversalInput.aiInst` | engine → BMS (read-only) |
+| **BI** Binary Input | `BinaryInput.biInst`, `UniversalContact.biInst` | engine → BMS (read-only) |
+| **BO** Binary Output | `BinaryOutput.boInst`, `BoardBinaryOutput.boInst` | commandable (16-level priority) |
+| **AO** Analog Output | `AnalogOutput.aoInst`, `BoardAnalogOutput.aoInst` | commandable (16-level priority) |
 | **AV** Analog Value | `BACnetAV` object | commandable (16-level priority) |
 | **BV** Binary Value | `BACnetBV` object | commandable (16-level priority) |
 
@@ -481,16 +497,20 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 ## 10. HTTP / WebSocket API
 
 The wiresheet is built entirely on these endpoints; you can drive the device from
-your own tools the same way. All JSON responses send `Access-Control-Allow-Origin: *`.
+your own tools the same way. Pages from another address can only read `/api/meta`,
+`/api/program` and `/api/slotval`; see [Security](SECURITY.md).
 
 | Method & path | Purpose |
 | --- | --- |
 | `GET /api/meta` | Object-type catalog + valid pin lists + `chip` (drives the UI) |
-| `GET /api/program` | Current program as JSON (objects, links, scan) |
+| `GET /api/program` | Current program as JSON (objects, links, scan, and `rev`, a number that changes with every program change) |
 | `GET /api/exec` | Resolved per-scan execution order (id + name) + any feedback back-edges |
-| `POST /api/program` | Validate → persist → hot-swap a whole program (body ≤ 32 KB) |
+| `POST /api/program` | Validate → persist → hot-swap a whole program (body ≤ 64 KB) |
+| `POST /api/program?keep=1&rev=N` | The same, but objects with the same `id` and type keep their timers, PID state and outputs. `rev` is optional: 409 if the program has changed since `N` |
 | `POST /api/edit` | Apply one incremental edit: add/del object, add/del link, move, rename, scan |
 | `POST /api/slot` | Live-edit one slot `{id, slot\|idx, value}` without reprogramming |
+| `POST /api/expr` | Change a Formula object's expression `{id, expr}` |
+| `POST /api/board` | What a board input reads, until the board exists: `{"ui":[ch, value]}` (`null` = sensor fault) or `{"contact":[ch, true]}` |
 | `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
 | `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |
 | `GET /api/slotval` | Read one live slot: `?id=<id>&idx=<n>` or `&slot=<name>` (peer reads) |
@@ -538,6 +558,12 @@ The **program JSON** shape (also what Backup saves):
   `in1`/`in5`/`in16` carry the raw value, `out` mirrors the effective command, and `aoInst` ≥ 0 publishes it
   as a commandable BACnet **AO** point.
 
+**Board points (UI, AO, DO)**
+- `UniversalInput`, `UniversalContact`, `BoardAnalogOutput` and `BoardBinaryOutput` are for
+  a 16 UI / 8 AO / 8 DO board that is not designed yet. Select an input block and type what
+  it should read; outputs show their value but drive no terminal. A restart clears the
+  typed readings. Use the GPIO objects for real pins.
+
 **Flashing offsets** (for the flasher / manual `esptool`): bootloader at **0x0**;
 partition table at **0x8000**; app at
 **0x30000**.
@@ -552,6 +578,8 @@ partition table at **0x8000**; app at
 | `wifi_status` shows connected but page won't load | You're on a different subnet/VLAN than the device, or a client-isolation ("AP isolation") setting is blocking peer traffic. |
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` drives no voltage | Expected — the ESP32-S3 has no DAC. It still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
+| A block shows `fault=T` | A `UniversalInput` has no reading yet. Select it and type one (see §11). |
+| The AI says a model is busy or at its limit | Common with a free Gemini key. Your request and choices are kept: press **Try again** later. See [AI_wiresheet](../../agent/README.md). |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | An edit or restore is rejected | The status line (and the `POST /api/edit` / `POST /api/program` error) names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). The device is left unchanged. Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
 | Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |

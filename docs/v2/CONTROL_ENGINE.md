@@ -92,7 +92,7 @@ The three **categories** express a block's role in the dataflow:
 
 | Category | Meaning | Examples |
 |---|---|---|
-| `CAT_INPUT`   | brings data **into** the program | `AnalogInput`, `BinaryInput`, `Ramp`, `RemoteInput` |
+| `CAT_INPUT`   | brings data **into** the program | `AnalogInput`, `BinaryInput`, `UniversalInput`, `UniversalContact`, `Ramp`, `RemoteInput` |
 | `CAT_CONTROL` | computes | `Add`, `PID`, `CurveFit`, `BooleanSwitch`, logic/math |
 | `CAT_OUTPUT`  | drives something **out** | `BinaryOutput`, `AnalogOutput`, `BACnetAV`, `RemoteOutput` |
 
@@ -346,6 +346,16 @@ without stopping the scan:
 
 The scan task only ever sees the old program or the new one — never a half-built one —
 because the pointer swap happens under `s_lock`.
+
+**In-place update.** `POST /api/program?keep=1[&rev=N]`, which the AI's changes use, goes
+through [`engine_update_json()`](../../main/engine.c). Steps 1 to 4 are the same, but step 5
+runs `swap_keep()` between two scans in place of a full unbind and bind:
+
+- An object with the same `id` and type keeps its timers, integrals, latches and outputs.
+- Hardware is touched only for objects that are new, gone or reconfigured.
+- An output, or a commandable BACnet priority, that no object drives any more is released.
+- With `rev=N`, the update is refused with **409** if the program has changed since revision
+  `N`, so an edit made meanwhile is never overwritten.
 
 ### 5.2 Persistence (debounced)
 

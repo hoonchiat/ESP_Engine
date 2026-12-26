@@ -42,7 +42,9 @@ You have two ways. Use **2A** if you're flashing the units anyway (easiest). Use
 
 The web flasher can apply Wi-Fi **and** a shared token to every board as you flash it.
 
-1. Open the flasher (`tools/flasher/ESP_Engine-flasher.html`) in **Chrome** or **Edge**.
+1. Download the flasher, `ESP_Engine-flasher.html`, from the
+   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in **Chrome** or
+   **Edge**.
 2. In **step 2 · Provisioning**, leave **"Provision over the serial console after
    flashing"** ticked.
 3. Fill in:
