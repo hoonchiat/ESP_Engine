@@ -5,6 +5,11 @@ on:
     branches: [ main, control-engine, v1.6-netdata ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish release (control-engine only)"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -73,3 +78,35 @@ jobs:
         with:
           name: ESP_Engine-release
           path: out
+
+  # Only when a person ticks "Publish release" on a run of control-engine.
+  publish:
+    name: publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/control-engine'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ESP_Engine-release
+          path: out
+      - name: Tag and release
+        run: |
+          v=v$(sed -n 's/^#define ESP_ENGINE_VERSION "\(.*\)".*/\1/p' main/engine.h)
+          notes=".github/release-notes/$v.md"
+          test -s "$notes"
+          (cd out && sha256sum -c SHA256SUMS.txt)
+          at=$(git ls-remote origin "refs/tags/$v" | cut -f1)
+          if [ -z "$at" ]; then
+            git push origin "$GITHUB_SHA:refs/tags/$v"
+          elif [ "$at" != "$GITHUB_SHA" ]; then
+            echo "::error::$v already exists on another commit"; exit 1
+          fi
+          title=$(sed -n '1s/^<!-- title: \(.*\) -->$/\1/p' "$notes")
+          sed 1d "$notes" > notes.md
+          gh release create "$v" out/* --verify-tag --latest --title "$title" --notes-file notes.md
