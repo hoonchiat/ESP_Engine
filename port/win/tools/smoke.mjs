@@ -54,7 +54,7 @@ const until = async (what, ok) => { for (let i = 0; i < 75; i++) { if (await ok(
 
 try {
   await start();
-  for (const f of ["index.html", "app.js", "route.js", "dashboard.js", "style.css", "ai.js", "ai_sim.wasm"]) {
+  for (const f of ["index.html", "app.js", "route.js", "dashboard.js", "style.css", "ide.js", "ai.js", "ai_sim.wasm"]) {
     const got = Buffer.from(await (await get(f === "index.html" ? "/" : "/" + f)).arrayBuffer());
     const want = readFileSync(new URL("../../../main/" + f, import.meta.url));
     assert.ok(f.endsWith(".wasm") ? got.equals(want) : got.toString().replace(/\r\n/g, "\n") === want.toString().replace(/\r\n/g, "\n"), f);
@@ -80,11 +80,22 @@ try {
   assert.equal((await fetch(`${base}/api/program?keep=1&rev=${rev}`, { method: "POST", body: JSON.stringify(toProgram(fcu)) })).status, 409);
   console.log("ok  a change based on an old sheet is refused");
 
+  const src = "input float T;\noutput float Out;\nconfig float Add = 1;\nretain int starts;\nstart() { starts++; }\nloop() { Out = T + Add + 100 * starts; }\n";
+  const scripted = applyEdits(change, [{ op: "script", name: "Demo", src }, { op: "add", name: "Mine", type: "Script:Demo", set: { T: "@RoomTemp" } }]).draft;
+  await post("/api/program?keep=1&rev=" + (await json("/api/program")).rev, toProgram(scripted));
+  const mine = async () => { const id = (await json("/api/program")).objects.find(o => o.name === "Mine").id; return (await json(`/api/slotval?id=${id}&slot=Out`)).v; };
+  await until("a script runs beside the other objects", async () => await mine() === 128);
+  await post("/api/script", { name: "Demo", src: src.replace("Add = 1", "Add = 1 \"plus\"") });
+  await until("a changed script restarts and keeps its saved variable", async () => await mine() === 228);
+  assert.equal((await fetch(base + "/api/script", { method: "POST", body: JSON.stringify({ name: "Demo", src: "loop() { x = 1; }" }) })).status, 400);
+
   await sleep(2500);                                          // the saver waits for a quiet second
   assert.equal(await stop(), 0, "exit code");
   await start();
-  assert.equal((await json("/api/program")).objects.length, change.objects.length);
+  assert.equal((await json("/api/program")).objects.length, scripted.objects.length);
   console.log("ok  the program is still there after a restart");
+  await post("/api/board", { ui: [1, 27] });
+  await until("the script is still there, with its saved variable", async () => await mine() === 328);
   await stop();
   process.exit(0);
 } catch (e) {

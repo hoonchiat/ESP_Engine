@@ -35,6 +35,19 @@ jobs:
             build/partition_table/partition-table.bin
             build/ESP_Engine.bin
 
+  # The script language with memory checks, the engine in the simulator, the AI and the page.
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: tests/run.sh 1 20000
+      - run: npm ci && npm test
+        working-directory: agent
+
   windows:
     name: build windows
     runs-on: windows-latest
@@ -55,7 +68,7 @@ jobs:
   # The two downloads of a release, for a person to attach to it.
   package:
     name: package
-    needs: [ build, windows ]
+    needs: [ build, tests, windows ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

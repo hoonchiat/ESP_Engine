@@ -4482,5 +4482,235 @@
     }
    }
   ]
+ },
+ {
+  "id": "create-script-run-hours",
+  "request": "Write a script that counts the run hours of a fan. Fan status contact on UI1, closed = running. Show the hours on BACnet AV0. It has to survive a power cut. A true/false service reminder on BV0 when the hours reach a limit that I can set, 2000 to start with. No other equipment.",
+  "tests": [
+   {
+    "name": "counts only while it runs",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": true
+      }
+     },
+     {
+      "t": 7200,
+      "set": {
+       "UI1": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 7190,
+      "is": {
+       "AV0": "1.95..2.05",
+       "BV0": false
+      }
+     },
+     {
+      "t": 14400,
+      "is": {
+       "AV0": "1.95..2.05"
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "script",
+    "name": "RunHours",
+    "src": [
+     "input bool Run;",
+     "output float Hours;",
+     "output bool Service;",
+     "config float Limit = 2000;",
+     "retain float total;",
+     "loop() {",
+     "  if (Run) total += dt / 3600;",
+     "  Hours = total;",
+     "  Service = total >= Limit;",
+     "}"
+    ]
+   },
+   {
+    "op": "add",
+    "name": "FanStatus",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 1,
+     "biInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanHours",
+    "type": "Script:RunHours",
+    "set": {
+     "Run": "@FanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HoursAV",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "in16": "@FanHours.Hours",
+     "en16": true
+    }
+   },
+   {
+    "op": "add",
+    "name": "ServiceBV",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@FanHours.Service",
+     "en16": true
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-script-lead-lag",
+  "request": "Use a script for two pumps in lead/lag. Run request contact on UI1 (closed = run). Pump 1 on DO1, pump 2 on DO2. Only one pump runs at a time. After every 2 hours of running, change over to the other pump. Nothing runs without a request. The change-over time is a setting.",
+  "tests": [
+   {
+    "name": "rotation",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 60,
+      "to": 7100,
+      "is": {
+       "DO1": true,
+       "DO2": false
+      }
+     },
+     {
+      "from": 7300,
+      "to": 14300,
+      "is": {
+       "DO1": false,
+       "DO2": true
+      }
+     },
+     {
+      "t": 14600,
+      "is": {
+       "DO1": true,
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "no request",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": true
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI1": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 590,
+      "is": {
+       "DO1": true
+      }
+     },
+     {
+      "from": 620,
+      "to": 9000,
+      "is": {
+       "DO1": false,
+       "DO2": false
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "script",
+    "name": "LeadLag",
+    "src": [
+     "input bool Request;",
+     "output bool Pump1;",
+     "output bool Pump2;",
+     "config float Hours = 2 \"Change over after\";",
+     "retain bool second;",
+     "retain float ran;",
+     "loop() {",
+     "  if (Request) ran += dt / 3600;",
+     "  if (ran >= Hours) {",
+     "    ran = 0;",
+     "    second = !second;",
+     "  }",
+     "  Pump1 = Request && !second;",
+     "  Pump2 = Request && second;",
+     "}"
+    ]
+   },
+   {
+    "op": "add",
+    "name": "RunRequest",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 1,
+     "biInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pumps",
+    "type": "Script:LeadLag",
+    "set": {
+     "Request": "@RunRequest"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump1Start",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@Pumps.Pump1",
+     "en16": true
+    }
+   },
+   {
+    "op": "add",
+    "name": "Pump2Start",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1,
+     "in16": "@Pumps.Pump2",
+     "en16": true
+    }
+   }
+  ]
  }
 ]

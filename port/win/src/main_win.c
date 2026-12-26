@@ -103,6 +103,7 @@ static void console_loop(void) {
                 printf("scan=%u ms\n", (unsigned)engine_get_scan_ms());
             }
         } else if (!strcmp(cmd,"quit") || !strcmp(cmd,"exit")) {
+            engine_save_retained();
             printf("stopping.\n");
             return;
         } else {
