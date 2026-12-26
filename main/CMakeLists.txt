@@ -1,9 +1,9 @@
 # AI_wiresheet: the AI panel and the board points it builds with (16 UI, 8 AO, 8 DO).
 include("${CMAKE_CURRENT_LIST_DIR}/../ai_wiresheet.cmake")
-set(ui_assets index.html app.js route.js dashboard.js style.css)
+set(ui_assets index.html app.js route.js dashboard.js style.css ide.js ai_sim.wasm)
 if(AI_WIRESHEET)
     set(board_srcs "board_io_bench.c")
-    list(APPEND ui_assets ai.js ai_sim.wasm)
+    list(APPEND ui_assets ai.js)
 endif()
 
 idf_component_register(

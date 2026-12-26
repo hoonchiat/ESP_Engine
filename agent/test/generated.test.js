@@ -12,15 +12,16 @@ test("main/ai_sim.wasm was built from the current engine sources", () => {
   assert.equal(sourceHash(), text(read("agent/sim/source.sha256")).trim(), "run: npm run build");
 });
 
-test("main/ai.js was built from the current agent sources", async t => {
+test("main/ai.js and main/ide.js were built from the current agent sources", async t => {
   let bundle;
   try { ({ bundle } = await import("../scripts/build-web.js")); } catch { return t.skip("needs npm install (esbuild)"); }
-  const r = await bundle(false);
-  assert.ok(text(read("main/ai.js")) === r.outputFiles[0].text, "run: npm run build");
+  const files = (await bundle(false)).flatMap(r => r.outputFiles);
+  assert.ok(text(read("main/ai.js")) === files[0].text, "run: npm run build");
+  assert.ok(text(read("main/ide.js")) === files[1].text, "run: npm run build");
 });
 
 test("the Windows copy of the page matches main/", () => {
-  const copies = { "assets_win.c": ["index.html", "app.js", "route.js", "dashboard.js", "style.css"], "assets_ai_win.c": ["ai.js", "ai_sim.wasm"] };
+  const copies = { "assets_win.c": ["index.html", "app.js", "route.js", "dashboard.js", "style.css", "ide.js", "ai_sim.wasm"], "assets_ai_win.c": ["ai.js"] };
   for (const [file, names] of Object.entries(copies)) {
     const c = text(read("port/win/src/" + file));
     for (const f of names) {

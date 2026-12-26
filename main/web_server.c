@@ -26,9 +26,10 @@ ASSET(app_js_gz);
 ASSET(route_js_gz);
 ASSET(dashboard_js_gz);
 ASSET(style_css_gz);
+ASSET(ide_js_gz);
+ASSET(ai_sim_wasm_gz);        // the engine for the script editor and the AI
 #ifdef ESP_ENGINE_BOARD_IO
 ASSET(ai_js_gz);
-ASSET(ai_sim_wasm_gz);
 #endif
 
 // Escape a string into a JSON-safe buffer (handles " and \ and control chars).
@@ -84,9 +85,10 @@ ASSET_HANDLER(app_js_handler,       app_js_gz,       "application/javascript")
 ASSET_HANDLER(route_js_handler,     route_js_gz,     "application/javascript")
 ASSET_HANDLER(dashboard_js_handler, dashboard_js_gz, "application/javascript")
 ASSET_HANDLER(style_css_handler,    style_css_gz,    "text/css")
+ASSET_HANDLER(ide_js_handler,       ide_js_gz,       "application/javascript")
+ASSET_HANDLER(wasm_handler,         ai_sim_wasm_gz,  "application/wasm")
 #ifdef ESP_ENGINE_BOARD_IO
 ASSET_HANDLER(ai_js_handler,   ai_js_gz,       "application/javascript")
-ASSET_HANDLER(ai_wasm_handler, ai_sim_wasm_gz, "application/wasm")
 #endif
 
 // GET /api/status -> JSON device/Wi-Fi status
@@ -181,13 +183,16 @@ esp_err_t web_server_start(void)
     httpd_register_uri_handler(s_server, &routejs);
     httpd_register_uri_handler(s_server, &dashjs);
     httpd_register_uri_handler(s_server, &css);
+    static const httpd_uri_t ide = {
+        .uri = "/ide.js", .method = HTTP_GET, .handler = ide_js_handler };
+    static const httpd_uri_t wasm = {
+        .uri = "/ai_sim.wasm", .method = HTTP_GET, .handler = wasm_handler };
+    httpd_register_uri_handler(s_server, &ide);
+    httpd_register_uri_handler(s_server, &wasm);
 #ifdef ESP_ENGINE_BOARD_IO
     static const httpd_uri_t aijs = {
         .uri = "/ai.js", .method = HTTP_GET, .handler = ai_js_handler };
-    static const httpd_uri_t aiwasm = {
-        .uri = "/ai_sim.wasm", .method = HTTP_GET, .handler = ai_wasm_handler };
     httpd_register_uri_handler(s_server, &aijs);
-    httpd_register_uri_handler(s_server, &aiwasm);
 #endif
     web_api_register(s_server);
 

@@ -175,6 +175,115 @@ function fmt(v, type) {
   return (Math.round(n * 100) / 100).toString();
 }
 
+// ---------- scripts ----------
+// Every script of the program is an object type of its own, "Script:<name>", with the slots
+// its text declares. The device compiles it, so the slots come from there (/api/scripts).
+let scripts = new Map();        // name -> text
+const typeLabel = (type) => type.startsWith("Script:") ? type.slice(7) : type;
+const isScript = (type) => type.startsWith("Script:");
+async function syncScripts(p) {
+  const list = p.scripts || [];
+  if (!list.length && !scripts.size) return;
+  const slots = list.length ? await fetchJSON("/api/scripts", 3) : [];
+  if (!slots) return;
+  scripts = new Map(list.map(s => [s.name, s.src]));
+  META.types = META.types.filter(t => !isScript(t.name)).concat(slots.map(s => ({ name: "Script:" + s.name, category: "control", slots: s.slots })));
+  renderLibrary();
+  if (window.IDE) window.IDE.changed();
+}
+async function postScript(body) {
+  try {
+    const r = await fetch("/api/script", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    return r.ok && j.ok ? j : { ...j, ok: false, error: j.error || ("HTTP " + r.status) };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+// Changes a script on the device: every object that uses it restarts with the new text, and
+// wires stay where the slot still exists. Undo puts the old text and wires back.
+async function saveScript(name, src, rename) {
+  const before = await fetchJSON("/api/program", 3);
+  if (!before) return { ok: false, error: "cannot reach the controller" };
+  const r = await postScript({ name, src, ...(rename && rename !== name ? { rename } : {}) });
+  if (!r.ok) return r;
+  const after = await fetchJSON("/api/program", 3);
+  if (!after) return { ok: true, dropped: r.dropped };
+  const keep = [...sel];
+  await syncScripts(after); loadProgram(after);
+  sel = new Set(keep.filter(id => nodeById(id))); renderProps(); redraw();
+  if ((before.scripts || []).some(s => s.name === name && s.src === src) && (!rename || rename === name)) return { ok: true, dropped: 0 };
+  if ((before.scripts || []).some(s => s.name === name) && (!rename || rename === name)) {
+    wsUndo.push({ from: before, to: after }); if (wsUndo.length > WS_UNDO_MAX) wsUndo.shift();
+    wsRedo = [];
+  } else if (rename && rename !== name) wsUndo = wsRedo = [];              // older steps know it by its old name
+  refreshUndoBtns();
+  return { ok: true, dropped: r.dropped };
+}
+const freeScriptName = (base) => { let n = base, i = 2; while (scripts.has(n)) n = base.slice(0, 20) + "_" + i++; return n; };
+const NEW_SCRIPT = `// Inputs, outputs and settings of this object
+input  bool  Request "Call for the fan";
+input  float RoomTemp = 22 "Room temperature";
+output bool  Fan;
+config float Limit = 25 "Fan runs above this temperature";
+
+float hours;               // kept between loops
+
+// Runs once, when the script starts
+start() {
+  hours = 0;
+}
+
+// Runs once every scan
+loop() {
+  Fan = Request && RoomTemp > Limit;
+  if (Fan) {
+    hours = hours + dt / 3600;   // dt = seconds since the last loop
+  }
+}
+`;
+async function newScript(x, y) {
+  if (nodes.length >= maxObjs()) { setStatus("object limit reached (" + maxObjs() + ")", "err", 4000); return; }
+  const name = freeScriptName("Script1".replace(/1$/, String(scripts.size + 1)));
+  const r = await saveScript(name, NEW_SCRIPT);
+  if (!r.ok) { setStatus("new script: " + r.error, "err", 5000); return; }
+  const n = addNode("Script:" + name, x, y);
+  if (n) openScript(name, n.id);
+}
+async function deleteScript(name) {
+  const used = nodes.filter(n => n.type === "Script:" + name).length;
+  if (used) { setStatus(used + (used === 1 ? " object uses " : " objects use ") + name + "; delete " + (used === 1 ? "it" : "them") + " first", "err", 5000); return; }
+  if (!confirm('Delete the script "' + name + '"?')) return;
+  const r = await postScript({ name, delete: true });
+  if (!r.ok) { setStatus("delete failed: " + r.error, "err", 5000); return; }
+  if (window.IDE) window.IDE.gone(name);
+  await resyncFromDevice();
+}
+// A saved group brings its scripts along. Returns type -> type to use here, or null.
+async function bringScripts(texts) {
+  const map = new Map(); let added = false;
+  for (const name in texts || {}) {
+    const same = scripts.get(name) === texts[name], as = same ? name : freeScriptName(name);
+    if (!same) {
+      const r = await postScript({ name: as, src: texts[name] });
+      if (!r.ok) { setStatus("script " + name + ": " + r.error, "err", 6000); return null; }
+      added = true;
+    }
+    map.set("Script:" + name, "Script:" + as);
+    scripts.set(as, texts[name]);
+  }
+  if (added) { const p = await fetchJSON("/api/program", 3); if (p) await syncScripts(p); }
+  return map;
+}
+let ideLoad = null;
+function openScript(name, id) {
+  if (window.IDE) { window.IDE.open(name, id); return; }
+  if (ideLoad) return;
+  ideLoad = document.createElement("script");
+  ideLoad.src = "/ide.js";
+  ideLoad.onload = () => { if (window.IDE) window.IDE.open(name, id); };
+  ideLoad.onerror = () => { ideLoad.remove(); ideLoad = null; setStatus("could not load the script editor; try again", "err", 4000); };
+  document.body.appendChild(ideLoad);
+}
+
 // ---------- geometry ----------
 function nodeHeight(n) {
   const rows = Math.max(inSlots(n.type).length, outSlots(n.type).length, 1);
@@ -280,7 +389,7 @@ function draw() {
   layerNodes.textContent = "";
   for (const n of nodes) {
     const t = typeDef(n.type), h = nodeHeight(n);
-    const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : "") + (marks.has(n.id) ? " " + marks.get(n.id) : ""),
+    const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : "") + (marks.has(n.id) ? " " + marks.get(n.id) : "") + (isScript(n.type) && n.vals.fault ? " fault" : ""),
                         transform: `translate(${n.x},${n.y})` }, layerNodes);
     g.dataset.id = n.id;
     nodeEls.set(n, g);
@@ -367,6 +476,7 @@ function applyLive(list) {
     n.vals[it.slot] = (sd.type === "bool") ? !!it.v : it.v;
     const el = layerNodes.querySelector(`text[data-live="${it.id}/${it.slot}"]`);
     if (el) el.textContent = el.dataset.name + "=" + fmt(it.v, sd.type);
+    if (it.slot === "fault" && isScript(n.type) && nodeEls.get(n)) nodeEls.get(n).classList.toggle("fault", !!it.v);
   }
   // fan the same frame out to the dashboard (dashboard.js), if any
   for (const cb of liveSubs) { try { cb(list); } catch (e) {} }
@@ -448,8 +558,8 @@ function initMinimap() {
 }
 
 // ---------- library ----------
-const LIB_GROUPS = { input: "Inputs", control: "Control", output: "Outputs", bacnet: "BACnet" };
-const groupOf = (t) => t.name.indexOf("BACnet") === 0 ? "bacnet" : t.category;
+const LIB_GROUPS = { script: "Scripts", input: "Inputs", control: "Control", output: "Outputs", bacnet: "BACnet" };
+const groupOf = (t) => t.name.indexOf("BACnet") === 0 ? "bacnet" : isScript(t.name) ? "script" : t.category;
 // collapse state for library sections, persisted per browser
 const COLLAPSE_KEY = "eng_libcollapse";
 function loadCollapse() { try { const r = localStorage.getItem(COLLAPSE_KEY); if (r) return JSON.parse(r) || {}; } catch (e) {} return {}; }
@@ -478,8 +588,9 @@ function renderLibrary() {
   const host = $("libTypes"); if (!host) return; host.textContent = "";
   for (const g in LIB_GROUPS) {
     const types = META.types.filter(t => groupOf(t) === g);
-    if (!types.length) continue;
+    if (!types.length && g !== "script") continue;
     const { sec, body } = makeSection("type_" + g, LIB_GROUPS[g]);
+    if (g === "script") { renderScriptItems(body, types); host.appendChild(sec); continue; }
     types.forEach(t => {
       const d = document.createElement("div");
       d.className = "lib-item cat-" + g; d.draggable = true;
@@ -490,6 +601,24 @@ function renderLibrary() {
     host.appendChild(sec);
   }
   renderUserLib();
+}
+function renderScriptItems(body, types) {
+  const item = (label, type, title) => {
+    const d = document.createElement("div"); d.className = "lib-item cat-script"; d.draggable = true; d.title = title;
+    d.appendChild(Object.assign(document.createElement("span"), { className: "dot" }));
+    d.appendChild(Object.assign(document.createElement("span"), { className: "glabel", textContent: label }));
+    d.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/type", type); e.dataTransfer.effectAllowed = "copy"; });
+    body.appendChild(d); return d;
+  };
+  const add = item("+ New script", "new-script", "Drag onto the sheet or click: an object you write yourself");
+  add.addEventListener("click", () => { const s = canvas.parentElement, k = zoom(); newScript(s.scrollLeft / k + 60, s.scrollTop / k + 60); });
+  for (const t of types) {
+    const name = typeLabel(t.name), d = item(name, t.name, "Drag onto the sheet to use it again; double-click to edit");
+    const x = Object.assign(document.createElement("span"), { className: "gdel", textContent: "✕", title: "Delete this script" });
+    d.appendChild(x);
+    d.addEventListener("dblclick", (e) => { if (e.target !== x) openScript(name); });
+    x.addEventListener("click", (e) => { e.stopPropagation(); deleteScript(name); });
+  }
 }
 // Draggable divider between the object-type list and My Library: sets an explicit
 // height on #libUser (the types region flexes to fill the rest). Persisted.
@@ -541,7 +670,7 @@ function addNode(type, x, y) {
   }
   pushUndo();
   const t = typeDef(type);
-  const n = { id: nextId++, type, name: uniqueName(type), order: nodes.length,
+  const n = { id: nextId++, type, name: uniqueName(typeLabel(type)), order: nodes.length,
               x: Math.round(x), y: Math.round(y), vals: {}, expr: "" };
   t.slots.forEach(s => { if (s.dir !== "out") n.vals[s.name] = (s.type === "bool") ? (s.def !== 0) : s.def; });
   nodes.push(n);
@@ -601,7 +730,7 @@ async function apiEdit(body) {
 // from what's actually running on the device.
 async function resyncFromDevice() {
   const p = await fetchJSON("/api/program", 3);
-  if (p) loadProgram(p);
+  if (p) { await syncScripts(p); loadProgram(p); }
 }
 async function commitAddObj(n) {
   const r = await apiEdit({ op: "addObj", obj: objForDevice(n) });
@@ -707,7 +836,7 @@ function renderProps() {
   p.classList.remove("hidden");
   p.innerHTML = `<h3 id="pn"></h3><div class="ptype"></div>`;
   p.querySelector("#pn").textContent = n.name;
-  p.querySelector(".ptype").textContent = t.name + " · " + t.category;
+  p.querySelector(".ptype").textContent = isScript(t.name) ? "Script " + typeLabel(t.name) : t.name + " · " + t.category;
 
   const nameL = document.createElement("label"); nameL.textContent = "name"; p.appendChild(nameL);
   const nameI = document.createElement("input"); nameI.type = "text"; nameI.value = n.name;
@@ -750,6 +879,13 @@ function renderProps() {
     p.appendChild(fh);
   }
 
+  if (isScript(n.type)) {
+    const name = typeLabel(n.type), copies = nodes.filter(x => x.type === n.type).length;
+    const b = document.createElement("button"); b.className = "edscript"; b.textContent = "Edit script";
+    b.addEventListener("click", () => openScript(name, n.id)); p.appendChild(b);
+    if (copies > 1) p.appendChild(Object.assign(document.createElement("div"), { className: "hint", textContent: copies + " objects use this script. Each has its own settings below." }));
+  }
+
   // RemoteInput/RemoteOutput: a Device -> Object -> Slot picker drives the hidden
   // ip1..4 / remId / remIdx slots, so the engineer never types raw octets.
   const isRemote = (n.type === "RemoteAnalogInput" || n.type === "RemoteAnalogOutput" ||
@@ -760,11 +896,11 @@ function renderProps() {
   t.slots.forEach(s => {
     if (s.dir === "out") return;
     if (isRemote && REMOTE_HIDDEN.includes(s.name)) return;   // set via the picker above
-    const lab = document.createElement("label"); lab.textContent = s.name + " (" + s.dir + ", " + s.type + ")"; p.appendChild(lab);
+    const lab = document.createElement("label"); lab.textContent = (s.doc ? s.name + ": " + s.doc : s.name) + " (" + s.dir + ", " + (s.int ? "int" : s.type) + ")"; p.appendChild(lab);
     if (s.dir === "in" && inLinked(n.id, s.name)) {
       const d = document.createElement("div"); d.className = "linked"; d.textContent = "driven by a link"; p.appendChild(d); return;
     }
-    if (s.name === "pin") {
+    if (s.name === "pin" && !isScript(n.type)) {
       const selEl = document.createElement("select");
       const pins = (n.type === "AnalogInput") ? META.adcPins : META.dioPins;
       [-1, ...pins].forEach(pn => { const o = document.createElement("option"); o.value = pn;
@@ -773,7 +909,7 @@ function renderProps() {
       selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); redraw(); });
       p.appendChild(selEl); return;
     }
-    if (s.name === "units") {
+    if (s.name === "units" && !isScript(n.type)) {
       // BACnet engineering Units: a grouped dropdown over BACNET_UNITS; the stored
       // slot value stays the numeric ASHRAE enum.
       const selEl = document.createElement("select");
@@ -805,7 +941,7 @@ function renderProps() {
       const sp = document.createElement("span"); sp.textContent = s.name;
       wrap.appendChild(cb); wrap.appendChild(sp); p.appendChild(wrap);
     } else {
-      const inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.vals[s.name];
+      const inp = document.createElement("input"); inp.type = "number"; inp.step = s.int ? "1" : "any"; inp.value = n.vals[s.name];
       inp.addEventListener("change", () => { n.vals[s.name] = Number(inp.value); liveSet(n.id, s.name, Number(inp.value)); redraw(); });
       p.appendChild(inp);
     }
@@ -1108,6 +1244,7 @@ dropZone.addEventListener("dragover", (e) => { e.preventDefault(); if (e.dataTra
 dropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   const type = e.dataTransfer.getData("text/type");
+  if (type === "new-script") { const loc = toLocal(e); newScript(loc.x - NODE_W / 2, loc.y - HEAD_H / 2); return; }
   if (type && typeDef(type)) { const loc = toLocal(e); addNode(type, loc.x - NODE_W / 2, loc.y - HEAD_H / 2); return; }
   const gi = e.dataTransfer.getData("text/group");
   if (gi !== "") {
@@ -1152,6 +1289,8 @@ canvas.addEventListener("contextmenu", (e) => {
   const hasSel = sel.size > 0, hasClip = !!(clipboard && clipboard.nodes.length);
 
   ctxmenu.innerHTML = "";
+  const over = overNode && nodeById(+overNode.dataset.id);
+  if (over && isScript(over.type)) ctxmenu.appendChild(mkMenuItem("Edit script", true, () => { openScript(typeLabel(over.type), over.id); hideMenu(); }));
   ctxmenu.appendChild(mkMenuItem("Cut", hasSel, () => { cutSel(); hideMenu(); }));
   ctxmenu.appendChild(mkMenuItem("Copy", hasSel, () => { copySel(); hideMenu(); }));
   ctxmenu.appendChild(mkMenuItem("Paste", hasClip, () => { pasteAt(loc); hideMenu(); }));
@@ -1162,9 +1301,10 @@ canvas.addEventListener("contextmenu", (e) => {
   const objs = mkSubmenu("Objects");
   for (const g in LIB_GROUPS) {
     const types = META.types.filter(t => groupOf(t) === g);
-    if (!types.length) continue;
+    if (!types.length && g !== "script") continue;
     const h = document.createElement("div"); h.className = "mh"; h.textContent = LIB_GROUPS[g]; objs.sub.appendChild(h);
-    types.forEach(t => objs.sub.appendChild(mkMenuItem(t.name, true, () => { addNode(t.name, loc.x, loc.y); hideMenu(); })));
+    if (g === "script") objs.sub.appendChild(mkMenuItem("New script", true, () => { newScript(loc.x, loc.y); hideMenu(); }));
+    types.forEach(t => objs.sub.appendChild(mkMenuItem(typeLabel(t.name), true, () => { addNode(t.name, loc.x, loc.y); hideMenu(); })));
   }
   ctxmenu.appendChild(objs.mi);
 
@@ -1179,6 +1319,10 @@ canvas.addEventListener("contextmenu", (e) => {
   ctxmenu.style.left = (e.clientX - wrap.left + stg.scrollLeft) + "px";
   ctxmenu.style.top = (e.clientY - wrap.top + stg.scrollTop) + "px";
   ctxmenu.classList.remove("hidden");
+});
+canvas.addEventListener("dblclick", (e) => {
+  const g = e.target.closest(".node"), n = g && nodeById(+g.dataset.id);
+  if (n && isScript(n.type)) openScript(typeLabel(n.type), n.id);
 });
 function hideMenu() { ctxmenu.classList.add("hidden"); }
 document.addEventListener("pointerdown", (e) => { if (!ctxmenu.contains(e.target)) hideMenu(); });
@@ -1235,7 +1379,7 @@ function stampCluster(srcNodes, srcLinks, place) {
     // A clone must not inherit the source's hardware/BACnet identity, or the device
     // rejects it as a duplicate pin / instance. Reset those to -1 (= unassigned /
     // disabled); the user picks a free pin or instance after pasting (#12).
-    for (const k of ["pin", "inst", "aiInst", "biInst", "boInst", "aoInst"]) if (k in vals) vals[k] = -1;
+    if (!isScript(c.type)) for (const k of ["pin", "inst", "aiInst", "biInst", "boInst", "aoInst"]) if (k in vals) vals[k] = -1;
     const n = { id: nextId++, type: c.type, name: uniqueName(c.name), order: nodes.length,
                 x: Math.round(pos.x), y: Math.round(pos.y), vals, expr: c.expr || "" };
     idMap[c.id] = n.id; nodes.push(n); newNodes.push(n); sel.add(n.id);
@@ -1264,15 +1408,16 @@ function pasteClip() {
 function serialize() {
   return {
     scan_ms: Number($("scanMs").value) || 50,
+    ...(scripts.size ? { scripts: [...scripts].map(([name, src]) => ({ name, src })) } : {}),
     objects: nodes.map((n, i) => ({ id: n.id, type: n.type, name: n.name, order: i, x: n.x, y: n.y, slots: n.vals, ...(n.expr ? { expr: n.expr } : {}) })),
     links: links.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
   };
 }
 // Bulk-apply the whole sheet at once (used by Clear and Restore). Individual edits
 // go live via /api/edit; this atomic path is only for wholesale replacement.
-async function applyWholeProgram() {
+async function applyWholeProgram(prog) {
   const r = await fetch("/api/program", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify(serialize()) });
+                                           body: JSON.stringify(prog || serialize()) });
   const j = await r.json().catch(() => ({}));
   return (r.ok && j.ok) ? { ok: true } : { ok: false, error: j.error || r.status };
 }
@@ -1285,11 +1430,21 @@ function mergeProgram(cur, from, to) {
   const f = byId(from), t = byId(to), key = (l) => l.dst + "." + l.dstSlot;
   if (from.scan_ms !== to.scan_ms) out.scan_ms = to.scan_ms;
   out.objects = out.objects.filter(o => !(f.has(o.id) && !t.has(o.id)));
+  // scripts, by name; a new one whose name was taken meanwhile gets another
+  const texts = (p) => new Map((p.scripts || []).map(s => [s.name, s.src])), fs = texts(from), ts = texts(to), os = texts(out), as = new Map();
+  for (const [name, src] of ts) {
+    if (fs.get(name) === src) continue;
+    let n = name;
+    if (!fs.has(name)) for (let i = 2; os.has(n) && os.get(n) !== src; i++) n = name.slice(0, 20) + "_" + i;
+    if (n !== name) as.set("Script:" + name, "Script:" + n);
+    os.set(n, src);
+  }
   const have = byId(out), moved = new Map();               // new object's id -> id it got here
   for (const o of to.objects) {
     const was = f.get(o.id), now = have.get(o.id);
     if (!was) {                                            // new: take a free id and name
       const n = JSON.parse(JSON.stringify(o));
+      n.type = as.get(n.type) || n.type;
       while (have.has(n.id)) n.id = Math.max(...have.keys()) + 1;
       while (out.objects.some(x => x.name === n.name)) n.name = o.name.slice(0, 20) + "_" + n.id;
       moved.set(o.id, n.id); have.set(n.id, n); out.objects.push(n);
@@ -1309,6 +1464,8 @@ function mergeProgram(cur, from, to) {
     out.links = out.links.filter(x => key(x) !== key(n));
     out.links.push(n);
   }
+  for (const name of fs.keys()) if (!ts.has(name) && !out.objects.some(o => o.type === "Script:" + name)) os.delete(name);
+  if (os.size || out.scripts) out.scripts = [...os].map(([name, src]) => ({ name, src }));
   return out;
 }
 // Makes the change from -> to on the running program. The engine keeps scanning and every
@@ -1327,6 +1484,7 @@ async function applyChange(from, to) {
     if (r.status === 409) continue;
     if (!r.ok || !j.ok) return { ok: false, error: j.error || ("HTTP " + r.status) };
     const now = await fetchJSON("/api/program", 3);
+    await syncScripts(now || next);
     loadProgram(now || next);
     return { ok: true, before: cur, after: now || next };
   }
@@ -1339,6 +1497,7 @@ async function applyAiChange(from, to) {
   wsUndo.push({ from: r.before, to: r.after }); if (wsUndo.length > WS_UNDO_MAX) wsUndo.shift();
   wsRedo = []; refreshUndoBtns();
   const old = new Map(r.before.objects.map(o => [o.id, o])), wires = (p, id) => JSON.stringify(p.links.filter(l => l.dst === id).map(l => l.src + l.srcSlot + ">" + l.dstSlot).sort());
+  const text = (p, o) => ((p.scripts || []).find(s => "Script:" + s.name === o.type) || {}).src;
   const cfg = (o) => JSON.stringify([o.name, o.expr || "", typeDef(o.type).slots.filter(s => s.dir === "config").map(s => o.slots[s.name])]);
   // an unwired input's value is a setting too; a wired one just shows its source
   const typed = (p, o) => JSON.stringify(typeDef(o.type).slots.filter(s => s.dir === "in" && !p.links.some(l => l.dst === o.id && l.dstSlot === s.name)).map(s => o.slots[s.name]));
@@ -1346,7 +1505,7 @@ async function applyAiChange(from, to) {
   for (const o of r.after.objects) {
     const w = old.get(o.id);
     if (!w) marks.set(o.id, "ai-new");
-    else if (cfg(w) !== cfg(o) || wires(r.before, o.id) !== wires(r.after, o.id) || typed(r.before, w) !== typed(r.after, o)) marks.set(o.id, "ai-chg");
+    else if (cfg(w) !== cfg(o) || text(r.before, w) !== text(r.after, o) || wires(r.before, o.id) !== wires(r.after, o.id) || typed(r.before, w) !== typed(r.after, o)) marks.set(o.id, "ai-chg");
   }
   if (marks.size === r.after.objects.length) marks.clear();        // a whole new sheet: nothing to point out
   redraw();
@@ -1477,10 +1636,11 @@ function doBackup() {
 function restoreFrom(text) {
   let p; try { p = JSON.parse(text); } catch (e) { setStatus("restore: invalid JSON", "err", 5000); return; }
   const adc = new Set(META.adcPins), dio = new Set(META.dioPins), issues = [];
+  const has = new Set((p.scripts || []).map(s => "Script:" + s.name)), known = (o) => isScript(o.type || "") ? has.has(o.type) : !!typeDef(o.type);
   for (const o of (p.objects || [])) {
-    if (!typeDef(o.type)) { issues.push((o.name || "?") + ": type '" + o.type + "' not on this " + META.chip); continue; }
+    if (!known(o)) { issues.push((o.name || "?") + ": type '" + o.type + "' not on this " + META.chip); continue; }
     const sl = o.slots || {};
-    if ("pin" in sl && sl.pin >= 0 && o.type !== "AnalogOutput") {  // AO pin is a DAC channel / inert, not a generic GPIO
+    if (!isScript(o.type) && "pin" in sl && sl.pin >= 0 && o.type !== "AnalogOutput") {  // AO pin is a DAC channel / inert, not a generic GPIO
       const ok = (o.type === "AnalogInput") ? adc.has(sl.pin) : dio.has(sl.pin);
       if (!ok) issues.push((o.name || "?") + ": GPIO" + sl.pin + " invalid on this " + META.chip);
     }
@@ -1492,12 +1652,13 @@ function restoreFrom(text) {
   if (issues.length) msg += "\n\nNot supported here:\n- " + issues.slice(0, 12).join("\n- ") +
     (issues.length > 12 ? "\n…and " + (issues.length - 12) + " more" : "") + "\n\nLoad anyway (unsupported objects are dropped)?";
   if (!confirm(msg)) return;
-  loadProgram(p);                       // load into the sheet, then apply it to the device atomically
+  const ids = new Set((p.objects || []).filter(known).map(o => o.id));
+  const prog = { scan_ms: p.scan_ms || 50, scripts: p.scripts || [], objects: (p.objects || []).filter(known), links: (p.links || []).filter(l => ids.has(l.src) && ids.has(l.dst)) };
   (async () => {
-    const r = await applyWholeProgram();
+    const r = await applyWholeProgram(prog);
     setStatus(r.ok ? (issues.length ? ("restored, " + issues.length + " issue(s)") : "restored ✓") : ("restore failed: " + r.error),
               (r.ok && !issues.length) ? "ok" : "err", 5000);
-    if (!r.ok) resyncFromDevice();
+    resyncFromDevice();                 // the sheet shows what the device runs
   })();
   if (p.dashboard) ensureDashboard().then(() => { if (window.DASH && window.DASH.load) window.DASH.load(p.dashboard); });
 }
@@ -1543,6 +1704,7 @@ function captureGroup() {
   return JSON.parse(JSON.stringify({
     nodes: ns.map(n => ({ id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, vals: n.vals, ...(n.expr ? { expr: n.expr } : {}) })),
     links: ls.map(l => ({ src: l.src, srcSlot: l.srcSlot, dst: l.dst, dstSlot: l.dstSlot })),
+    scripts: Object.fromEntries(ns.filter(n => isScript(n.type)).map(n => [typeLabel(n.type), scripts.get(typeLabel(n.type))])),
   }));
 }
 function saveSelectionAsGroup() {
@@ -1552,7 +1714,7 @@ function saveSelectionAsGroup() {
   const lib = loadUserLib(), cap = captureGroup();
   const grp = { name, savedAt: new Date().toISOString(),
                 chip: (META && META.chip) || "?", fwVersion: (META && META.version) || "",
-                nodes: cap.nodes, links: cap.links };
+                nodes: cap.nodes, links: cap.links, scripts: cap.scripts };
   const i = lib.groups.findIndex(g => g.name === name);
   if (i >= 0) { if (!confirm("A group named \"" + name + "\" exists. Overwrite it?")) return; lib.groups[i] = grp; }
   else lib.groups.push(grp);
@@ -1561,7 +1723,7 @@ function saveSelectionAsGroup() {
 // Stamp a saved group onto the sheet at (originX, originY) = the group's top-left.
 // Every check is done BEFORE anything is placed (no incomplete paste); relative
 // positions are preserved by translating the whole cluster as a rigid unit.
-function instantiateGroup(grp, originX, originY) {
+async function instantiateGroup(grp, originX, originY) {
   if (!grp || !grp.nodes || !grp.nodes.length) return;
   const links0 = Array.isArray(grp.links) ? grp.links : [];
   // 1. limit pre-check (whole group)
@@ -1572,7 +1734,7 @@ function instantiateGroup(grp, originX, originY) {
     return;
   }
   // 2. type pre-check — any unsupported type refuses the whole stamp
-  const missing = [...new Set(grp.nodes.map(n => n.type).filter(t => !typeDef(t)))];
+  const missing = [...new Set(grp.nodes.map(n => n.type).filter(t => !typeDef(t) && !(isScript(t) && grp.scripts && grp.scripts[typeLabel(t)])))];
   if (missing.length) {
     setStatus("group not loaded — type(s) not on this " + META.chip + ": " + missing.join(", "), "err", 6000);
     return;
@@ -1598,7 +1760,9 @@ function instantiateGroup(grp, originX, originY) {
   // 4. stamp with relative positions preserved (rigid translate to the drop point)
   let minX = Infinity, minY = Infinity;
   for (const n of grp.nodes) { if (n.x < minX) minX = n.x; if (n.y < minY) minY = n.y; }
-  const ok = stampCluster(grp.nodes, links0, (n) => ({ x: originX + (n.x - minX), y: originY + (n.y - minY) }));
+  const as = await bringScripts(grp.scripts);
+  if (!as) return;
+  const ok = stampCluster(grp.nodes.map(n => ({ ...n, type: as.get(n.type) || n.type })), links0, (n) => ({ x: originX + (n.x - minX), y: originY + (n.y - minY) }));
   if (ok) setStatus("placed \"" + grp.name + "\" (" + grp.nodes.length + " obj)", "ok", 3000);
 }
 function renameGroup(idx) {
@@ -1633,7 +1797,7 @@ function importUserLib(text) {
     while (lib.groups.some(x => x.name === name)) name += "_2";
     lib.groups.push({ name, savedAt: g.savedAt || new Date().toISOString(),
                       chip: g.chip || "?", fwVersion: g.fwVersion || "",
-                      nodes: g.nodes, links: Array.isArray(g.links) ? g.links : [] });
+                      nodes: g.nodes, links: Array.isArray(g.links) ? g.links : [], scripts: g.scripts || {} });
     added++;
   }
   if (saveUserLib(lib)) { renderUserLib(); setStatus("imported " + added + " group(s)", "ok", 3000); }
@@ -1794,7 +1958,14 @@ async function peerDel(ip) {
 async function peerMeta(ip) {
   const c = pcell(ip), now = Date.now();
   if (c.meta && now - c.metaAt < 15000) return c.meta;
-  try { const r = await fetch("http://" + ip + "/api/meta"); if (r.ok) { c.meta = await r.json(); c.metaAt = now; } } catch (e) {}
+  try {
+    const r = await fetch("http://" + ip + "/api/meta");
+    if (r.ok) {
+      const m = await r.json(), s = await fetch("http://" + ip + "/api/scripts").then(x => x.ok ? x.json() : []).catch(() => []);
+      m.types = (m.types || []).concat(s.map(x => ({ name: "Script:" + x.name, category: "control", slots: x.slots })));
+      c.meta = m; c.metaAt = now;
+    }
+  } catch (e) {}
   return c.meta || null;
 }
 async function peerProgram(ip) {
@@ -1872,6 +2043,11 @@ window.ENG = {
   peerSlotsFor:(meta, typeName, mode, valType) => peerSlotsFor(meta, typeName, mode, valType),
   applyAiChange:(from, to) => applyAiChange(from, to),
   mergeProgram,
+  // the script editor (ide.js)
+  scripts:     () => scripts,
+  links:       () => links,
+  scanMs:      () => Number($("scanMs").value) || 50,
+  saveScript:  (name, src, rename) => saveScript(name, src, rename),
   undoAiChange:(r) => undoAiChange(r),
   refreshUndo: () => refreshUndoBtns(),   // dashboard tells us to re-evaluate the undo-redo buttons
   login:       () => promptForToken(),    // open the token box (toolbar lock button)
@@ -1892,7 +2068,7 @@ async function finishInit() {
   initLibSplit();
   initMinimap();
   const p = await fetchJSON("/api/program", 3);
-  if (p) loadProgram(p); else redraw();
+  if (p) { await syncScripts(p); loadProgram(p); } else redraw();
   openLive();
   for (const cb of readySubs) { try { cb(); } catch (e) {} }
   readySubs.clear();

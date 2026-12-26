@@ -10,7 +10,7 @@ import { loadEngine, Engine } from "../src/engine.js";
 
 const main = f => readFileSync(new URL("../../main/" + f, import.meta.url));
 const FILES = { "/": ["index.html", "text/html; charset=utf-8"], "/app.js": ["app.js", "text/javascript"], "/route.js": ["route.js", "text/javascript"],
-  "/dashboard.js": ["dashboard.js", "text/javascript"], "/style.css": ["style.css", "text/css"], "/ai.js": ["ai.js", "text/javascript"], "/ai_sim.wasm": ["ai_sim.wasm", "application/wasm"] };
+  "/dashboard.js": ["dashboard.js", "text/javascript"], "/style.css": ["style.css", "text/css"], "/ai.js": ["ai.js", "text/javascript"], "/ide.js": ["ide.js", "text/javascript"], "/ai_sim.wasm": ["ai_sim.wasm", "application/wasm"] };
 
 export async function startServer({ port = 0, program, host = "127.0.0.1" } = {}) {
   await loadEngine(main("ai_sim.wasm"));
