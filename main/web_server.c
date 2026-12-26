@@ -68,13 +68,14 @@ static esp_err_t send_asset(httpd_req_t *req, const char *type, const char *data
 static esp_err_t root_handler(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");   // legacy clickjacking defence
-    // No default-src/connect-src: the design-time peer picker fetches peers
-    // cross-origin and would break under those. These directives add real value
-    // (framing / plugin / <base> injection) with no risk to the app. A stricter
-    // script-src/style-src CSP is future work (needs inline-style refactor + a
-    // peer connect-src allowlist).
+    // Only this unit's own files run as scripts, so text from a sheet, a peer or the AI can
+    // never become code next to the token and the AI key. The hash is that of the one script
+    // inside index.html (`npm test` tells when it changed); wasm is the engine simulator.
+    // No connect-src: the page talks to peers and to the AI service the user chose.
     httpd_resp_set_hdr(req, "Content-Security-Policy",
-        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+        "script-src 'self' 'wasm-unsafe-eval' 'sha256-hC3yOt//dC/0Th/9BusU0OH8Nk68FwdUg+xWMKoa6Tk='; "
+        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
     return send_asset(req, "text/html", index_html_gz_start, index_html_gz_length);
 }
 

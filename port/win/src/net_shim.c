@@ -75,7 +75,7 @@ static void detect_primary_ipv4(void) {
                 ULONG prefix = u->OnLinkPrefixLength;   // e.g. 24
                 if (prefix == 0 || prefix > 32) prefix = 24;
                 s_ip_net   = sin->sin_addr.s_addr;
-                s_mask_net = htonl(prefix == 0 ? 0u : (0xFFFFFFFFu << (32 - prefix)));
+                s_mask_net = htonl(0xFFFFFFFFu << (32 - prefix));
                 s_have_ip  = 1;
                 free(buf);
                 return;

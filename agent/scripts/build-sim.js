@@ -24,7 +24,7 @@ export const sourceHash = () => {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = ["cc", "-target", "wasm32-wasi", "-mexec-model=reactor", "-Oz", "-flto", "-s", "-std=gnu11",
     "-Wall", "-Wno-unused-function", "-Wno-format-truncation",
-    "-D_GNU_SOURCE", "-DESP_ENGINE_HOST_PORT", "-DESP_ENGINE_BOARD_IO",
+    "-D_GNU_SOURCE", "-DESP_ENGINE_HOST_PORT", "-DESP_ENGINE_BOARD_IO", "-DCJSON_NESTING_LIMIT=16",
     "-include", p("agent/sim/sdkconfig_sim.h"),
     "-I", p("port/win/shim"), "-I", p("port/win/third_party/cjson"), "-I", p("main"),
     ...sources.map(f => p(f)), "-o", p("main/ai_sim.wasm")];

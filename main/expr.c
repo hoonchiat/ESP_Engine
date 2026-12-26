@@ -183,7 +183,7 @@ expr_program_t *expr_compile(const char *src, const float *params, char *err, si
             else break;
         }
         PUSHOP(K_OP, op, 0);
-        s += adv; expect_operand = (op!=0);   // always expect an operand after an operator
+        s += adv; expect_operand = 1;   // always expect an operand after an operator
     }
 
     while (on>0) { if (ops[on-1].kind!=K_OP) FAIL("mismatched '('"); EMIT(ops[--on].op,0); }

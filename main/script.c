@@ -390,7 +390,7 @@ static ty_t expr(cc_t *c, int prec) {
   return a;
 }
 
-// a = 1;  a += 2;  a[i]++;  f(x);  print("x ", x);
+// An assignment, a count up or down, a function call or print()
 static void simple(cc_t *c) {
   pos_t at = c->tok;
   if (c->k != K_NAME) { fail(c, "expected a statement before %s", seen(c), 0); return; }
@@ -444,7 +444,7 @@ static cell_t constant(cc_t *c, ty_t want) {               // 5, -2.5, true, or 
   return v;
 }
 static void block(cc_t *c);
-static void local(cc_t *c) {                               // float x = 1, y;
+static void local(cc_t *c) {                               // variables of a block
   ty_t t = type_word(c); next(c);
   if (t == T_TIMER) { fail(c, "declare a timer at the top of the script, so that it keeps its time", 0, 0); return; }
   do {
@@ -464,7 +464,7 @@ static void statement(cc_t *c) {
   if (++c->nest > MAX_NEST) { fail(c, "too many blocks inside each other", 0, 0); return; }
   int syms = c->nsyms, locals = c->nlocals;
   if (is(c, "{")) block(c);
-  else if (take(c, ";")) { }
+  else if (take(c, ";")) { /* an empty statement */ }
   else if (word(c, "if")) {
     next(c); need(c, "("); expect(c, T_BOOL); need(c, ")");
     int no = emit(c, O_JZ, 0), done = -1;

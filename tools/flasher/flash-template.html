@@ -139,9 +139,9 @@
   const b64bytes = b64 => Math.floor(b64.length * 3 / 4);
   function renderVersions(){
     const sel = $('#verSel');
-    sel.innerHTML = VERSIONS.map(v=>`<option value="${v}">v${v}</option>`).join('');
+    sel.replaceChildren(...VERSIONS.map(v => new Option('v' + v, v)));
     if(ver) sel.value = ver;
-    sel.onchange = () => { ver = sel.value; renderFw(); revalidate(); };
+    sel.onchange = () => { ver = VERSIONS[sel.selectedIndex]; renderFw(); revalidate(); };
   }
   function renderFw(){
     const f = cur();

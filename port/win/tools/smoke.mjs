@@ -30,6 +30,16 @@ const slowPost = (p, body) => new Promise((resolve, reject) => {
     await sleep(300); s.write(data.subarray(half));
   });
 });
+// The bytes as given, for what fetch() will not send. Resolves with the whole reply, "" if the program hung up.
+const raw = (text, { pause = 0, wait = 15000 } = {}) => new Promise(resolve => {
+  const s = connect(port, "127.0.0.1"); let answer = "";
+  const t = setTimeout(() => s.destroy(), wait);
+  s.on("data", d => { answer += d; }); s.on("error", () => {}); s.on("close", () => { clearTimeout(t); resolve(answer); });
+  s.on("connect", async () => { if (!pause) return s.write(text); for (const c of text) { if (s.destroyed) return; s.write(c); await sleep(pause); } });
+});
+const request = (path, { body, host = `127.0.0.1:${port}`, ...headers } = {}) => raw(`${body === undefined ? "GET" : "POST"} ${path} HTTP/1.1\r\nHost: ${host}\r\n` +
+  Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("") + (body === undefined ? "\r\n" : `Content-Length: ${body.length}\r\n\r\n${body}`));
+const code = r => +(/^HTTP\/1\.1 (\d+)/.exec(r)?.[1] ?? 0);
 let child, output = "";
 
 async function start() {
@@ -88,6 +98,51 @@ try {
   await post("/api/script", { name: "Demo", src: src.replace("Add = 1", "Add = 1 \"plus\"") });
   await until("a changed script restarts and keeps its saved variable", async () => await mine() === 228);
   assert.equal((await fetch(base + "/api/script", { method: "POST", body: JSON.stringify({ name: "Demo", src: "loop() { x = 1; }" }) })).status, 400);
+
+  // What a web site, a stranger on the network or a broken client may try
+  const slot = JSON.stringify({ id: 60000, slot: "a", value: 1 });      // no such object: 400 when it gets through
+  assert.equal(code(await request("/api/slot", { body: slot })), 400);
+  assert.equal(code(await request("/api/slot", { body: slot, Origin: base })), 400);
+  assert.equal(code(await request("/api/slot", { body: slot, Origin: "http://evil.example" })), 403);
+  assert.equal(code(await request("/api/slot", { body: slot, Origin: "null" })), 403);
+  assert.equal(code(await request("/api/slot", { body: slot, host: "rebind.evil.example", Origin: "http://rebind.evil.example" })), 403);
+  assert.equal(code(await request("/api/slot", { body: slot, host: "esp32.local", Origin: "http://esp32.local" })), 400);
+  const cors = async o => /Access-Control-Allow-Origin: (.*)\r/.exec(await request("/api/meta", { Origin: o }))?.[1];
+  assert.equal(await cors("http://192.168.1.20"), "http://192.168.1.20");
+  assert.equal(await cors("https://evil.example"), undefined);
+  assert.equal(await cors("http://8.8.8.8"), undefined);
+  const upgrade = o => raw(`GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nOrigin: ${o}\r\n\r\n`, { wait: 1500 });
+  assert.match(await upgrade(base), /"slot"/);
+  assert.doesNotMatch(await upgrade("http://evil.example"), /"slot"/);
+  console.log("ok  other web sites can neither change nor read anything");
+  for (const path of ["/api/slot", "/api/edit", "/api/program", "/api/script", "/api/peersubs", "/api/board"])
+    for (const c of ["[", '{"a":', '"', "\0"]) assert.ok([200, 400, 413].includes(code(await request(path, { body: c.repeat(120) }))), path + " " + c);
+  assert.equal(code(await request("/api/program", { body: "[".repeat(60000) })), 400);
+  assert.equal(code(await request("/api/slot", { body: "x".repeat(513) })), 413);
+  console.log("ok  deeply nested, broken and oversized requests are refused");
+  const t0 = Date.now(), slow = [raw("GET / HTTP/1.1\r\nX: " + "y".repeat(200), { pause: 200, wait: 25000 })];
+  assert.equal(code(await request("/api/status")), 200);
+  await Promise.all(slow);
+  assert.ok(Date.now() - t0 < 14000, "a trickled request kept its place");
+  const t1 = Date.now();
+  assert.doesNotMatch(await raw(`POST /api/program HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 60000\r\n\r\n` + "y".repeat(200), { pause: 200, wait: 25000 }), / 200 /);
+  assert.ok(Date.now() - t1 < 14000, "a trickled body kept the server busy");
+  assert.equal(code(await request("/api/status")), 200);
+  console.log("ok  a sender that trickles is cut off");
+  const page = await get("/");
+  assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
+
+  const token = "smoke-Test-91", say = t => child.stdin.write(t + "\n"), bearer = t => request("/api/slot", { body: slot, Authorization: "Bearer " + t });
+  say("auth set 1234"); say("auth set " + token);
+  await until("the console sets a device token", () => output.includes("auth: rejected") && output.includes("auth: set"));
+  assert.ok(!output.includes(token), "the token is on the screen");
+  assert.equal(code(await request("/api/slot", { body: slot })), 401);
+  assert.equal(code(await bearer(token)), 400);
+  assert.equal(code(await request("/api/slot", { body: slot, Authorization: "Bearer " + token, host: "plant.example.com", Origin: "http://plant.example.com" })), 400);
+  for (let i = 0; i < 10; i++) assert.equal(code(await bearer("wrong-" + i)), 401);
+  assert.equal(code(await bearer(token)), 429);
+  assert.equal(code(await request("/api/slot", { body: slot })), 401);
+  say("auth clear"); await until("ten wrong tokens in a row have to wait", () => output.includes("auth: none"));
 
   await sleep(2500);                                          // the saver waits for a quiet second
   assert.equal(await stop(), 0, "exit code");

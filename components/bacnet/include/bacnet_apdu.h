@@ -148,7 +148,8 @@ typedef struct {
     int         comms_state;
     uint32_t    comms_timer_s;
     bool        reinit_request;
-    const char *dm_password;   /* device-mgmt password (DCC/RD); NULL/"" = none set */
+    const char *dm_password;   /* device-mgmt password (DCC/RD); NULL/"" = both refused */
+    uint32_t    pw_wait_s;     /* after a wrong one: seconds until the next try */
     /* COV (DS-COV-B). `cov` is the subscription sink implemented by the transport
      * (NULL => COV unsupported, so SubscribeCOV is answered with an Error).
      * `cov_src_addr`/`cov_src_port` carry the source address of the request being

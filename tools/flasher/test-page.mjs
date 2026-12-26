@@ -94,7 +94,7 @@ async function run(name, board, use, pid = 0x7523) {
   await page.click("#connectBtn");
   await page.waitForFunction(() => /Connected|only\.|failed/.test(document.querySelector("#connStatus").textContent), null, { timeout: 12000 }).catch(async e => { throw new Error(await page.locator("#connStatus").innerText() + " / " + (await page.locator("#log").innerText()).slice(-600)); });
   const text = s => page.locator(s).innerText();
-  await use({ page, text, asked, keep: () => page.locator("input[value=keep]").isDisabled().then(x => !x), done: () => page.waitForFunction(() => /^Done|failed/.test(document.querySelector("#flashStatus").textContent), null, { timeout: 40000 }).then(() => text("#flashStatus")) });
+  await use({ page, text, asked, keep: () => page.locator("input[value=keep]").isDisabled().then(x => !x), done: () => page.waitForFunction(() => /^(Done|.*failed)/.test(document.querySelector("#flashStatus").textContent), null, { timeout: 40000 }).then(() => text("#flashStatus")) });
   await page.close(); console.log("ok  " + name);
 }
 const written = b => { for (const [at, d] of parts) assert.ok(b.flash.subarray(at, at + d.length).equals(d), "at 0x" + at.toString(16)); };

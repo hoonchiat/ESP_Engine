@@ -53,8 +53,8 @@ effective value.
 | DS-COV-B  | Data Sharing — Change of Value (SubscribeCOV execute, COVNotification initiate) | B |
 | DM-DDB-B  | Device Management — Dynamic Device Binding (Who-Is / I-Am) | B |
 | DM-DOB-B  | Device Management — Dynamic Object Binding (Who-Has / I-Have) | B |
-| DM-DCC-B  | Device Management — DeviceCommunicationControl | B (executes) |
-| DM-RD-B   | Device Management — ReinitializeDevice  | B (executes) |
+| DM-DCC-B  | Device Management — DeviceCommunicationControl | B (executes, once a password is set) |
+| DM-RD-B   | Device Management — ReinitializeDevice  | B (executes, once a password is set) |
 | DM-TS-B   | Device Management — TimeSynchronization | B (receives) |
 | DM-UTC-B  | Device Management — UTCTimeSynchronization | B (receives) |
 
@@ -67,8 +67,8 @@ effective value.
 | WriteProperty (commandable outputs via 16-level priority array) |   | ✔ |
 | SubscribeCOV (change-of-value subscription) |   | ✔ |
 | UnconfirmedCOVNotification (initial + on significant change) | ✔ |   |
-| DeviceCommunicationControl (with timed re-enable) |   | ✔ |
-| ReinitializeDevice (cold/warm restart) |   | ✔ |
+| DeviceCommunicationControl (with timed re-enable; needs a password) |   | ✔ |
+| ReinitializeDevice (cold/warm restart; needs a password) |   | ✔ |
 | Who-Is / I-Am                | ✔ (I-Am) | ✔ (Who-Is) |
 | Who-Has / I-Have             | ✔ (I-Have) | ✔ (Who-Has) |
 | TimeSynchronization          |   | ✔ |

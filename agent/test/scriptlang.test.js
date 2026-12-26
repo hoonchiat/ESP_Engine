@@ -9,7 +9,7 @@ await loadEngine(readFileSync(new URL("../../main/ai_sim.wasm", import.meta.url)
 const check = src => new Engine().call("check", { src });
 const app = readFileSync(new URL("../../main/app.js", import.meta.url), "utf8");
 export const TEMPLATE = app.match(/const NEW_SCRIPT = `([\s\S]*?)`;/)[1];
-const labels = (src, forced) => { const at = src.indexOf("|"); return complete(src.replace("|", ""), at, forced).items.map(i => i.label); };
+const labels = (src, forced) => { const at = src.indexOf("|"); return complete(src.slice(0, at) + src.slice(at + 1), at, forced).items.map(i => i.label); };
 
 test("every function the editor offers exists in the compiler with those values", () => {
   const sample = { timer: "t", float: "1.5", x: "1.5", a: "1", b: "2", y: "1.0", input: "In", amount: "0.5", retain: "sec", bool: "b" };
@@ -48,7 +48,7 @@ test("completions fit the place", () => {
 });
 
 test("the call around the cursor", () => {
-  const at = s => { const c = callAt(s.replace("|", ""), s.indexOf("|")); return c && [c.name, c.index]; };
+  const at = s => { const i = s.indexOf("|"), c = callAt(s.slice(0, i) + s.slice(i + 1), i); return c && [c.name, c.index]; };
   assert.deepEqual(at("on_delay(t, a && (b|), 5)"), ["on_delay", 1]);
   assert.deepEqual(at("x = min(max(1, 2), |"), ["min", 1]);
   assert.deepEqual(at("int f(int a, int b) { } loop() { f(1, |"), ["f", 1]);

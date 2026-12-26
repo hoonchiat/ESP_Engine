@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { sourceHash } from "../scripts/build-sim.js";
 
 const read = f => readFileSync(new URL("../../" + f, import.meta.url));
@@ -30,4 +31,13 @@ test("the Windows copy of the page matches main/", () => {
       assert.ok(f.endsWith(".wasm") ? copy.equals(original) : text(copy) === text(original), `${f}: run python port/win/tools/gen_assets.py`);
     }
   }
+});
+
+test("the page's script policy allows its one inline script, and there are no inline handlers", () => {
+  const html = text(read("main/index.html")), inline = [...html.matchAll(/<script>([^]*?)<\/script>/gi)].map(m => m[1]);
+  assert.equal(inline.length, 1);
+  const hash = createHash("sha256").update(inline[0]).digest("base64");
+  assert.ok(text(read("main/web_server.c")).includes(`'sha256-${hash}'`), `main/web_server.c needs 'sha256-${hash}'`);
+  assert.doesNotMatch(html, /<[^>]+ on[a-z]+=/);
+  for (const f of ["main/app.js", "main/dashboard.js", "main/ide.js", "main/ai.js"]) assert.doesNotMatch(text(read(f)), /<[a-z]+ [^>`]*\bon(click|load|error|input|change)=/, f);
 });

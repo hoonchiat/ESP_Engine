@@ -10,6 +10,7 @@
 # (engine + web UI + BACnet/IP via the shim layer) is added in later phases.
 cmake_minimum_required(VERSION 3.20)
 project(esp_engine_win C)
+add_compile_definitions(CJSON_NESTING_LIMIT=16)   # as on the device
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)

@@ -37,6 +37,7 @@ typedef struct {
     int    in_use;
     int    is_ws;
     int    want_close;
+    ULONGLONG since;      // when it connected: a request must be complete soon after
 
     char  *rbuf;          // HTTP header accumulation
     size_t rlen, rcap;
@@ -133,9 +134,10 @@ static int send_all(SOCKET s, const char *buf, size_t len) {
     while (off<len){ int n=send(s, buf+off, (int)(len-off), 0); if (n==SOCKET_ERROR || n==0) return -1; off+=(size_t)n; }
     return 0;
 }
-static int recv_n(SOCKET s, void *buf, size_t n) {
+#define REQ_TIME_MS 10000                 // for all of one frame, or of one request's headers
+static int recv_n(SOCKET s, void *buf, size_t n, ULONGLONG until) {
     size_t off=0; char *p=buf;
-    while (off<n){ int r=recv(s, p+off, (int)(n-off), 0); if (r<=0) return -1; off+=(size_t)r; }
+    while (off<n){ int r=recv(s, p+off, (int)(n-off), 0); if (r<=0 || GetTickCount64()>until) return -1; off+=(size_t)r; }
     return 0;
 }
 static char *find_seq(char *buf, size_t len, const char *seq, size_t sl) {
@@ -173,19 +175,18 @@ static conn_t *conn_alloc(httpd_server_t *sv, SOCKET s) {
         memset(c,0,sizeof *c);
         // Allocate ids at/above 0x40000000 so a connection id is never mistaken for
         // a real Winsock SOCKET (which are small) by esp_shim_close_fd().
-        c->sock=s; c->in_use=1; c->id=0x40000000 | (++sv->id_ctr);
+        c->sock=s; c->in_use=1; c->since=GetTickCount64(); c->id=0x40000000 | (++sv->id_ctr);
         return c;
     }
     return NULL;
 }
 static void conn_teardown(httpd_server_t *sv, conn_t *c) {
     if (!c->in_use) return;
-    int id=c->id; SOCKET s=c->sock;
+    int id=c->id;
     // Let the app's close hook run first (it clears any /ws slot and closes the
     // socket via esp_shim_close_fd, which sets c->sock = INVALID_SOCKET).
     if (sv->cfg.close_fn) sv->cfg.close_fn((httpd_handle_t)sv, id);
-    if (c->sock != INVALID_SOCKET) { closesocket(c->sock); }
-    else if (s != INVALID_SOCKET)  { /* already closed by the hook */ }
+    if (c->sock != INVALID_SOCKET) closesocket(c->sock);     // else the hook has closed it
     free(c->rbuf); free(c->resp_hdrs); free(c->ws_payload);
     memset(c,0,sizeof *c);
     c->sock=INVALID_SOCKET;
@@ -243,16 +244,13 @@ esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *str) {
 }
 
 // ---------------------------------------------------------------- shim: request
+// Like ESP-IDF: returns what there is, up to buf_len, and waits only for the first byte.
 int httpd_req_recv(httpd_req_t *r, char *buf, size_t buf_len) {
     conn_t *c=r->aux;
-    size_t got=0;
-    while (got<buf_len && c->body_avail>0) { buf[got++]=*c->body_ptr++; c->body_avail--; }
-    while (got<buf_len) {
-        int n=recv(c->sock, buf+got, (int)(buf_len-got), 0);
-        if (n<=0) break;
-        got+=(size_t)n;
-    }
-    return (int)got;
+    if (!c->body_avail) return recv(c->sock, buf, (int)buf_len, 0);
+    size_t n = c->body_avail<buf_len ? c->body_avail : buf_len;
+    memcpy(buf,c->body_ptr,n); c->body_ptr+=n; c->body_avail-=n;
+    return (int)n;
 }
 size_t httpd_req_get_url_query_len(httpd_req_t *r) { conn_t *c=r->aux; return strlen(c->query); }
 esp_err_t httpd_req_get_url_query_str(httpd_req_t *r, char *buf, size_t buf_len) {
@@ -348,6 +346,11 @@ int esp_shim_close_fd(int fd) {
     return closesocket((SOCKET)fd);
 }
 
+int esp_shim_getpeername(int fd, void *addr, int *len) {
+    conn_t *c = s_the_server ? conn_by_id(s_the_server,fd) : NULL;
+    return c ? getpeername(c->sock,(struct sockaddr*)addr,len) : -1;
+}
+
 // ---------------------------------------------------------------- dispatch
 static const httpd_uri_t *match_handler(httpd_server_t *sv, const char *path, int method) {
     for (int i=0;i<sv->n_handlers;i++)
@@ -418,21 +421,22 @@ static void dispatch_http(httpd_server_t *sv, conn_t *c) {
 // read exactly one WebSocket frame (client->server, masked) and dispatch it
 static void ws_readable(httpd_server_t *sv, conn_t *c) {
     uint8_t h2[2];
-    if (recv_n(c->sock,h2,2)!=0) { c->want_close=1; return; }
+    ULONGLONG until=GetTickCount64()+REQ_TIME_MS;
+    if (recv_n(c->sock,h2,2,until)!=0) { c->want_close=1; return; }
     int opcode = h2[0] & 0x0f;
     int masked = h2[1] & 0x80;
     uint64_t len = h2[1] & 0x7f;
-    if (len==126) { uint8_t e[2]; if (recv_n(c->sock,e,2)!=0){c->want_close=1;return;} len=((uint64_t)e[0]<<8)|e[1]; }
-    else if (len==127) { uint8_t e[8]; if (recv_n(c->sock,e,8)!=0){c->want_close=1;return;} len=0; for(int i=0;i<8;i++) len=(len<<8)|e[i]; }
+    if (len==126) { uint8_t e[2]; if (recv_n(c->sock,e,2,until)!=0){c->want_close=1;return;} len=((uint64_t)e[0]<<8)|e[1]; }
+    else if (len==127) { uint8_t e[8]; if (recv_n(c->sock,e,8,until)!=0){c->want_close=1;return;} len=0; for(int i=0;i<8;i++) len=(len<<8)|e[i]; }
     uint8_t mask[4]={0,0,0,0};
-    if (masked && recv_n(c->sock,mask,4)!=0) { c->want_close=1; return; }
-    if (len > 1u<<20) { c->want_close=1; return; }           // 1 MB cap
+    if (!masked || recv_n(c->sock,mask,4,until)!=0) { c->want_close=1; return; }   // RFC 6455: a client must mask
+    if (len > 65536) { c->want_close=1; return; }            // the page sends nothing longer than a word
     uint8_t *pl=NULL;
     if (len) {
         pl=malloc((size_t)len+1);
         if (!pl) { c->want_close=1; return; }
-        if (recv_n(c->sock,pl,(size_t)len)!=0) { free(pl); c->want_close=1; return; }
-        if (masked) for (uint64_t i=0;i<len;i++) pl[i]^=mask[i&3];
+        if (recv_n(c->sock,pl,(size_t)len,until)!=0) { free(pl); c->want_close=1; return; }
+        for (uint64_t i=0;i<len;i++) pl[i]^=mask[i&3];
         pl[len]=0;
     }
     free(c->ws_payload);
@@ -488,7 +492,7 @@ static unsigned __stdcall httpd_thread(void *arg) {
                     // stalls mid-frame (slow-loris) can otherwise freeze the whole server
                     // and the live ws broadcaster. Generous (loopback/LAN frames are tiny
                     // and prompt); a wedged peer is dropped instead of hanging forever.
-                    DWORD rto=30000, sto=10000;   // ms
+                    DWORD rto=5000, sto=10000;   // ms
                     setsockopt(cs,SOL_SOCKET,SO_RCVTIMEO,(const char*)&rto,sizeof rto);
                     setsockopt(cs,SOL_SOCKET,SO_SNDTIMEO,(const char*)&sto,sizeof sto);
                     if (!conn_alloc(sv,cs)) closesocket(cs);   // table full
@@ -503,6 +507,9 @@ static unsigned __stdcall httpd_thread(void *arg) {
             }
         }
         drain_work(sv);
+        // A connection that never completes a request would keep one of the few places.
+        for (int i=0;i<MAXCONN;i++) if (sv->conns[i].in_use && !sv->conns[i].is_ws &&
+                                        GetTickCount64()-sv->conns[i].since>REQ_TIME_MS) sv->conns[i].want_close=1;
         for (int i=0;i<MAXCONN;i++) if (sv->conns[i].in_use && sv->conns[i].want_close) conn_teardown(sv,&sv->conns[i]);
     }
     return 0;
@@ -521,7 +528,8 @@ esp_err_t httpd_start(httpd_handle_t *handle, const httpd_config_t *config) {
 
     sv->listen_sock=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if (sv->listen_sock==INVALID_SOCKET) { DeleteCriticalSection(&sv->qlock); free(sv); return ESP_FAIL; }
-    BOOL yes=TRUE; setsockopt(sv->listen_sock,SOL_SOCKET,SO_REUSEADDR,(char*)&yes,sizeof yes);
+    // On Windows SO_REUSEADDR would let another program take over this port.
+    BOOL yes=TRUE; setsockopt(sv->listen_sock,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(char*)&yes,sizeof yes);
     struct sockaddr_in a; memset(&a,0,sizeof a);
     a.sin_family=AF_INET; a.sin_port=htons(config->server_port ? config->server_port : g_httpd_default_port);
     a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);            // default: 127.0.0.1 only (no firewall prompt)

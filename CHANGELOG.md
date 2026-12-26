@@ -33,7 +33,23 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - GitHub flashes a simulated ESP32-S3 with the web flasher before it is offered for a release.
 - GitHub runs the script, engine and AI tests for every change.
 
+### Security
+A review of the whole code, with [the results and limits](docs/v2/SECURITY.md).
+- **A small damaged request could restart a board.** Earlier versions have this fault,
+  so update boards that others can reach.
+- **BACnet restart and silence need a password.** `ReinitializeDevice` and `DeviceCommunicationControl`
+  are refused until one is set, with `config` on the serial console or `bacpw` on Windows.
+- **Without a device token, open the unit by its IP address or local name.** This stops a web site
+  from reaching it through a DNS trick. With a token, any name works.
+- Ten wrong device tokens in a row block an address for 30 seconds. Slow and oversized requests are cut off.
+- The page runs only its own scripts, and only local pages can read the program from another address.
+- The Windows console can set the device token (`auth set`) and warns when it is missing on a LAN.
+- The BACnet task has more stack; long replies came close to its end.
+- CodeQL and fuzzing run on GitHub for every change, and the workflows use pinned actions.
+
 ### Fixed
+- Replacing a scripted object in a running program lost a little memory each time.
+- On Windows, a crash while saving could leave a damaged settings file.
 - The web flasher said that the board was restarting, but did not restart it.
 
 ## [2.0.0] — 2026-12-26

@@ -84,12 +84,12 @@ static int board_family(const obj_type_t *t, int *n) {
 static const char *board_ch_check(const program_t *p, uint16_t count, const obj_inst_t *o) {
     int n = 0, m = 0, fam = board_family(obj_type_of(o), &n);
     if (fam < 0) return NULL;
-    int ch = (int)o->slots[0].v.f;
+    int ch = whole(o->slots[0].v.f);
     if (ch == -1) return NULL;
     if (ch < 1 || ch > n) return "board channel out of range";
     for (uint16_t j = 0; j < count; j++) {
         const obj_inst_t *q = &p->objs[j];
-        if (q != o && board_family(obj_type_of(q), &m) == fam && (int)q->slots[0].v.f == ch)
+        if (q != o && board_family(obj_type_of(q), &m) == fam && whole(q->slots[0].v.f) == ch)
             return "two objects share a board channel";
     }
     return NULL;
@@ -682,7 +682,7 @@ static void restore_retained(program_t *p, const cJSON *saved) {
     const cJSON *e, *v, *x;
     cJSON_ArrayForEach(e, saved) {
         const cJSON *id = cJSON_GetObjectItem(e, "id"); const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(e, "script"));
-        obj_inst_t *o = cJSON_IsNumber(id) ? find_obj(p, (uint16_t)id->valuedouble) : NULL;
+        obj_inst_t *o = cJSON_IsNumber(id) ? find_obj(p, (uint16_t)id->valueint) : NULL;
         if (!o || !o->script || !o->hw || !name || strcmp(name, o->script->name + 7)) continue;
         cJSON_ArrayForEach(v, cJSON_GetObjectItem(e, "v")) {
             script_var_t d; int i = find_var(o->script->prog, v->string, &d), j = 0;
@@ -878,14 +878,14 @@ static const char *parse_object(program_t *np, cJSON *jo) {
     const obj_type_t *t = obj_type_of(o);
 
     cJSON *jid = cJSON_GetObjectItem(jo, "id");
-    o->id = cJSON_IsNumber(jid) ? (uint16_t)jid->valuedouble : (uint16_t)(np->obj_count + 1);
+    o->id = cJSON_IsNumber(jid) ? (uint16_t)jid->valueint : (uint16_t)(np->obj_count + 1);
     const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(jo, "name"));
     if (nm && nm[0]) strlcpy(o->name, nm, sizeof(o->name));
     else snprintf(o->name, sizeof(o->name), "%.17s_%u", o->script ? t->name + 7 : t->name, (unsigned)o->id);
 
-    cJSON *jord = cJSON_GetObjectItem(jo, "order"); o->order = cJSON_IsNumber(jord) ? (uint8_t)jord->valuedouble : 0;
-    cJSON *jx = cJSON_GetObjectItem(jo, "x"); o->x = cJSON_IsNumber(jx) ? (int16_t)jx->valuedouble : 0;
-    cJSON *jy = cJSON_GetObjectItem(jo, "y"); o->y = cJSON_IsNumber(jy) ? (int16_t)jy->valuedouble : 0;
+    cJSON *jord = cJSON_GetObjectItem(jo, "order"); o->order = cJSON_IsNumber(jord) ? (uint8_t)jord->valueint : 0;
+    cJSON *jx = cJSON_GetObjectItem(jo, "x"); o->x = cJSON_IsNumber(jx) ? (int16_t)jx->valueint : 0;
+    cJSON *jy = cJSON_GetObjectItem(jo, "y"); o->y = cJSON_IsNumber(jy) ? (int16_t)jy->valueint : 0;
     o->hw = NULL; o->hw2 = NULL; o->hw_aux = -1;
     // NB: plain assignment, never free() -- a slot vacated by del_object's tail shift
     // can still hold a duplicate expr pointer that a live object owns.
@@ -918,8 +918,8 @@ static const char *parse_link(program_t *np, cJSON *jl) {
     const char *ss = cJSON_GetStringValue(cJSON_GetObjectItem(jl, "srcSlot"));
     const char *ds = cJSON_GetStringValue(cJSON_GetObjectItem(jl, "dstSlot"));
     if (!cJSON_IsNumber(js) || !cJSON_IsNumber(jd) || !ss || !ds) return "malformed link";
-    obj_inst_t *src = find_obj(np, (uint16_t)js->valuedouble);
-    obj_inst_t *dst = find_obj(np, (uint16_t)jd->valuedouble);
+    obj_inst_t *src = find_obj(np, (uint16_t)js->valueint);
+    obj_inst_t *dst = find_obj(np, (uint16_t)jd->valueint);
     if (!src || !dst) return "link references missing object";
     const obj_type_t *ts = obj_type_of(src), *td = obj_type_of(dst);
     int si = slot_index(ts, ss), di = slot_index(td, ds);
@@ -941,7 +941,7 @@ static const char *parse_link(program_t *np, cJSON *jl) {
 // o->hw == NULL, so freeing expr + the struct here is sufficient and safe.
 static void free_program(program_t *p) {
     if (!p) return;
-    for (uint16_t i = 0; i < p->obj_count; i++) if (p->objs[i].expr) free(p->objs[i].expr);
+    for (uint16_t i = 0; i < p->obj_count; i++) free(p->objs[i].expr);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     for (int i = 0; i < p->script_count; i++) script_unref(p->scripts[i]);
     xSemaphoreGive(s_lock);
@@ -972,12 +972,12 @@ static void release_bacnet(const obj_inst_t *o, const obj_type_t *t, const progr
     else if (g == 4) pt = BAC_PT_BO;
     else if (g == 5) pt = BAC_PT_AO;
     else return;
-    int inst = (int)o->slots[slot_index(t, sl)].v.f;
+    int inst = whole(o->slots[slot_index(t, sl)].v.f);
     if (inst < 0) return;
     for (uint16_t i = 0; i < np->obj_count; i++) {
         const obj_type_t *n = obj_type_of(&np->objs[i]);
         const char *ns = NULL;
-        if (bacnet_group(n, &ns) == g && (int)np->objs[i].slots[slot_index(n, ns)].v.f == inst) return;
+        if (bacnet_group(n, &ns) == g && whole(np->objs[i].slots[slot_index(n, ns)].v.f) == inst) return;
     }
     static const int PR[] = { 1, 5, 16 };
     for (int k = 0; k < 3; k++) bacnet_cmd(pt, inst, PR[k], 0, true);
@@ -998,6 +998,7 @@ static void swap_keep(program_t *old, program_t *np) {
         kept[o - old->objs] = 1;
         if (n->script != o->script) {          // the script was changed: it starts again
             script_replace(n, o);
+            t->unbind(o);                      // frees the variables of the old version
             bind[i] = !n->hw;
             continue;
         }
@@ -1057,7 +1058,7 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
     np->scan_ms = 50;
 
     const char *smv = top_value(json, end, "scan_ms");
-    if (smv) { int v = (int)strtod(smv, NULL); if (v < 10) v = 10; if (v > 60000) v = 60000; np->scan_ms = v; }
+    if (smv) { int v = whole((float)strtod(smv, NULL)); if (v < 10) v = 10; if (v > 60000) v = 60000; np->scan_ms = v; }
 
     emsg = parse_scripts(np, json, end, fbuf, sizeof fbuf);
     if (emsg) goto fail;
@@ -1100,11 +1101,11 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
         }
 #ifdef ESP_ENGINE_BOARD_IO
         { const char *be = board_ch_check(np, i, o);
-          if (be) { emsg = be; edet_name = o->name; edet_id = o->id; edet_slot = "ch"; edet_val = (int)o->slots[0].v.f; edet_hasval = 1; goto fail; } }
+          if (be) { emsg = be; edet_name = o->name; edet_id = o->id; edet_slot = "ch"; edet_val = whole(o->slots[0].v.f); edet_hasval = 1; goto fail; } }
 #endif
         int ps = pin_slot(t);
-        if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {        // pin = -1 => object disabled, no pin check
-            int pin = (int)o->slots[ps].v.f;
+        if (ps >= 0 && whole(o->slots[ps].v.f) >= 0) {        // pin = -1 => object disabled, no pin check
+            int pin = whole(o->slots[ps].v.f);
             if      (strcmp(t->name, "AnalogInput") == 0)  { if (!pin_is_adc(pin)) { emsg = "pin is not an ADC-capable GPIO on this chip"; edet_name = o->name; edet_id = o->id; edet_slot = "pin"; edet_val = pin; edet_hasval = 1; goto fail; } }
             else if (strcmp(t->name, "AnalogOutput") == 0) {
                 // AnalogOutput's pin is unused (the ESP32-S3 has no DAC), so any value is fine.
@@ -1127,13 +1128,13 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
         const obj_type_t *ti = obj_type_of(&np->objs[i]);
         int pi = pin_slot(ti); if (pi < 0) continue;
         if (strcmp(ti->name, "AnalogOutput") == 0) continue;   // unused pin: never conflicts
-        int a = (int)np->objs[i].slots[pi].v.f;
+        int a = whole(np->objs[i].slots[pi].v.f);
         if (a < 0) continue;                                   // pin = -1 => disabled, never conflicts
         for (uint16_t j = i + 1; j < np->obj_count; j++) {
             const obj_type_t *tj = obj_type_of(&np->objs[j]);
             int pj = pin_slot(tj); if (pj < 0) continue;
             if (strcmp(tj->name, "AnalogOutput") == 0) continue;
-            if ((int)np->objs[j].slots[pj].v.f == a) { emsg = "two objects share a pin"; edet_name = np->objs[j].name; edet_id = np->objs[j].id; edet_slot = "pin"; edet_val = a; edet_hasval = 1; goto fail; }
+            if (whole(np->objs[j].slots[pj].v.f) == a) { emsg = "two objects share a pin"; edet_name = np->objs[j].name; edet_id = np->objs[j].id; edet_slot = "pin"; edet_val = a; edet_hasval = 1; goto fail; }
         }
     }
 
@@ -1159,7 +1160,7 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
             if (grp < 0) continue;
             int si = slot_index(t, sl);
             if (si < 0) continue;
-            int inst = (int)np->objs[i].slots[si].v.f;
+            int inst = whole(np->objs[i].slots[si].v.f);
             if (inst < 0) continue;                       // -1 = not mapped to BACnet
             if (inst > bac_max_inst(grp)) { emsg = (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR; edet_name = np->objs[i].name; edet_id = np->objs[i].id; edet_slot = sl; edet_val = inst; edet_hasval = 1; goto fail; }
             for (int k = 0; k < nu; k++)
@@ -1388,12 +1389,12 @@ esp_err_t engine_set_expr(uint16_t id, const char *expr, char *err, size_t errle
     if (!o || !t || strcmp(t->name, "Formula") != 0) {
         xSemaphoreGive(s_lock);
         if (tp) expr_free(tp);
-        if (dup) free(dup);
+        free(dup);
         if (err) snprintf(err, errlen, "object %u is not a Formula", (unsigned)id);
         return ESP_FAIL;
     }
     if (o->hw)   expr_free((expr_program_t *)o->hw);
-    if (o->expr) free(o->expr);
+    free(o->expr);
     o->expr = dup;        // may be NULL (empty formula)
     o->hw   = tp;         // may be NULL (empty formula -> out holds 0)
     o->state[4] = 0.0f;   // force a recompute on the next scan
@@ -1473,11 +1474,11 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
     }
 #ifdef ESP_ENGINE_BOARD_IO
     { const char *be = board_ch_check(p, p->obj_count, o);
-      if (be) { snprintf(err, errlen, "%s: '%s' ch %d", be, o->name, (int)o->slots[0].v.f); return err; } }
+      if (be) { snprintf(err, errlen, "%s: '%s' ch %d", be, o->name, whole(o->slots[0].v.f)); return err; } }
 #endif
     int ps = pin_slot(t);
-    if (ps >= 0 && (int)o->slots[ps].v.f >= 0) {   // pin = -1 => object disabled, no pin check
-        int pin = (int)o->slots[ps].v.f;
+    if (ps >= 0 && whole(o->slots[ps].v.f) >= 0) {   // pin = -1 => object disabled, no pin check
+        int pin = whole(o->slots[ps].v.f);
         bool inert_ao = false;
         if (strcmp(t->name, "AnalogOutput") == 0) inert_ao = true;   // inert pin: never conflicts
         if (!inert_ao) {
@@ -1487,7 +1488,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
                 const obj_type_t *tj = obj_type_of(&p->objs[j]);
                 int pj = pin_slot(tj); if (pj < 0) continue;
                 if (strcmp(tj->name, "AnalogOutput") == 0) continue;
-                if ((int)p->objs[j].slots[pj].v.f == pin) { snprintf(err, errlen, "pin %d is already used by '%s'", pin, p->objs[j].name); return err; }
+                if (whole(p->objs[j].slots[pj].v.f) == pin) { snprintf(err, errlen, "pin %d is already used by '%s'", pin, p->objs[j].name); return err; }
             }
         }
     }
@@ -1496,7 +1497,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
     if (grp >= 0) {
         int si = slot_index(t, isl);
         if (si >= 0) {
-            int inst = (int)o->slots[si].v.f;
+            int inst = whole(o->slots[si].v.f);
             if (inst >= 0) {
                 if (inst > bac_max_inst(grp)) { snprintf(err, errlen, "%s", (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR); return err; }
                 for (uint16_t j = 0; j < p->obj_count; j++) {
@@ -1504,7 +1505,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
                     const char *jsl = NULL; int gj = bacnet_group(tj, &jsl);
                     if (gj != grp) continue;
                     int sj = slot_index(tj, jsl); if (sj < 0) continue;
-                    if ((int)p->objs[j].slots[sj].v.f == inst) { snprintf(err, errlen, "BACnet instance %d already used by '%s'", inst, p->objs[j].name); return err; }
+                    if (whole(p->objs[j].slots[sj].v.f) == inst) { snprintf(err, errlen, "BACnet instance %d already used by '%s'", inst, p->objs[j].name); return err; }
                 }
             }
         }

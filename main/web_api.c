@@ -28,17 +28,43 @@
 static const char *TAG = "web_api";
 #define MAX_BODY 65536   // a full 128-obj / 300-link program JSON is ~45 KB
 
-// Cross-origin read access. Kept ONLY on the GETs a peer unit's design-time picker
-// reads cross-origin (/api/meta, /api/program, /api/slotval); every other endpoint
-// is same-origin and no longer advertises it (v1.6.1 hardening).
-static void cors(httpd_req_t *req) {
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
-}
-
-// --- v1.6.1 hardening ------------------------------------------------------
+// --- who may do what -------------------------------------------------------
 // Defence-in-depth headers set on every reply.
 static void sec_headers(httpd_req_t *req) {
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+}
+
+static esp_err_t fail(httpd_req_t *req, const char *status, const char *error) {
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", false);
+    cJSON_AddStringToObject(r, "error", error);
+    char *s = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    httpd_resp_set_status(req, status);
+    esp_err_t e = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
+    free(s);
+    return e;
+}
+static esp_err_t answer(httpd_req_t *req, esp_err_t e, const char *err) {
+    return e == ESP_OK ? httpd_resp_sendstr(req, "{\"ok\":true}") : fail(req, "400 Bad Request", err[0] ? err : "failed");
+}
+
+// The host in "host:port" or "http://host:port": returns its length, *h its start.
+static size_t host_part(const char *s, const char **h) {
+    const char *p = strstr(s, "://");
+    *h = p = p ? p + 3 : s;
+    return *p == '[' ? strcspn(p, "]") + 1 : strcspn(p, ":/");
+}
+// An IP address, a name without a dot, or an ending that public DNS never answers for.
+static bool local_name(const char *h, size_t n) {
+    static const char *end[] = { ".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost" };
+    if (n == 0) return false;
+    if (h[0] == '[' || strspn(h, "0123456789.") >= n || !memchr(h, '.', n)) return true;
+    for (size_t i = 0; i < sizeof end / sizeof end[0]; i++) {
+        size_t k = strlen(end[i]);
+        if (n > k && strncasecmp(h + n - k, end[i], k) == 0) return true;
+    }
+    return false;
 }
 
 // Classify a request by its Origin header against its Host:
@@ -47,26 +73,50 @@ static void sec_headers(httpd_req_t *req) {
 //   1 = Origin host == Host host -> same-origin browser request -> allow.
 //  -1 = Origin host != Host       -> cross-site browser request -> block.
 // Only hostnames are compared (any :port is ignored); the device serves on :80.
-static int origin_state(httpd_req_t *req) {
+static int origin_state(httpd_req_t *req, bool *local) {
     if (httpd_req_get_hdr_value_len(req, "Origin") == 0) return 0;
     char origin[128], host[80];
     if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof origin) != ESP_OK) return -1;
     if (httpd_req_get_hdr_value_str(req, "Host",   host,   sizeof host)   != ESP_OK) return -1;
-    const char *oh = strstr(origin, "://"); oh = oh ? oh + 3 : origin;
-    size_t ol = 0; while (oh[ol]   && oh[ol]   != ':' && oh[ol] != '/') ol++;
-    size_t hl = 0; while (host[hl] && host[hl] != ':')                  hl++;
-    return (ol == hl && strncasecmp(oh, host, hl) == 0) ? 1 : -1;
+    const char *o, *h;
+    size_t ol = host_part(origin, &o), hl = host_part(host, &h);
+    if (local) *local = local_name(h, hl);
+    return (ol == hl && strncasecmp(o, h, hl) == 0) ? 1 : -1;
+}
+
+// Cross-origin read access, only on the GETs that a peer unit's page reads at design time
+// (/api/meta, /api/program, /api/slotval), and only for a page that is itself on the local
+// network: a web site must not read the sheet through a visitor's browser.
+static void cors(httpd_req_t *req) {
+    static char origin[128];               // kept until the reply is sent; one httpd task
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof origin) != ESP_OK || !strstr(origin, "://")) return;
+    const char *h; unsigned a, b, c, d;
+    size_t n = host_part(origin, &h);
+    if (h[0] == '[' || !local_name(h, n)) return;
+    if (sscanf(h, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {        // an address: private ranges only
+        static const struct { uint32_t net, mask; } lan[] = {
+            { 0x0A000000, 0xFF000000 }, { 0xAC100000, 0xFFF00000 }, { 0xC0A80000, 0xFFFF0000 },
+            { 0xA9FE0000, 0xFFFF0000 }, { 0x64400000, 0xFFC00000 }, { 0x7F000000, 0xFF000000 } };
+        uint32_t ip = a << 24 | (b & 255) << 16 | (c & 255) << 8 | (d & 255);
+        bool ok = false;
+        for (size_t i = 0; i < sizeof lan / sizeof lan[0]; i++) ok |= a < 256 && (ip & lan[i].mask) == lan[i].net;
+        if (!ok) return;
+    }
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", origin);
+    httpd_resp_set_hdr(req, "Vary", "Origin");
 }
 
 // CSRF guard for state-changing (POST) endpoints: reject a cross-site browser
 // request. The UI only ever POSTs same-origin, and device-to-device writes carry
-// no Origin, so both pass; a drive-by page on another origin is rejected. Returns
-// true if it already sent the 403 (handler should just return).
+// no Origin, so both pass; a drive-by page on another origin is rejected. A web site can
+// also point its own name at this unit (DNS rebinding) and so look same-origin: without a
+// token, a browser may therefore write only through a local name or an IP address.
 static bool csrf_blocked(httpd_req_t *req) {
-    if (origin_state(req) != -1) return false;
-    httpd_resp_set_status(req, "403 Forbidden");
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"cross-site request blocked\"}");
+    bool local = true;
+    int o = origin_state(req, &local);
+    if (o == 0 || (o == 1 && (local || auth_enabled()))) return false;
+    fail(req, "403 Forbidden", o == 1 ? "open this unit by its IP address or its .local name, or set a device token"
+                                      : "cross-site request blocked");
     return true;
 }
 
@@ -75,17 +125,43 @@ static bool csrf_blocked(httpd_req_t *req) {
 // provisioned (auth_enabled() == false); once set, a write must carry
 // "Authorization: Bearer <token>" (the shared cluster key). Peer units send the
 // same header on device-to-device writes. Returns true (and sends 401) if blocked.
+// Guessing is slow: after 10 wrong tokens an address waits half a minute.
+#define WRONG_MAX     10
+#define WRONG_WAIT_US 30000000LL
+static uint32_t client_ip(httpd_req_t *req) {
+    struct sockaddr_storage a; socklen_t n = sizeof a;
+    memset(&a, 0, sizeof a);
+    if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &n) != 0) return 0;
+    uint32_t ip;
+    memcpy(&ip, a.ss_family == AF_INET ? (const uint8_t *)&((struct sockaddr_in *)&a)->sin_addr
+                                       : (const uint8_t *)&((struct sockaddr_in6 *)&a)->sin6_addr + 12, 4);
+    return ip;
+}
 static bool auth_blocked(httpd_req_t *req) {
+    static struct { uint32_t ip; int n; int64_t last; } wrong[8];   // only the httpd task is here
     if (!auth_enabled()) return false;
     char hdr[AUTH_TOKEN_MAXLEN + 16];
     const char *tok = NULL;
     if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof hdr) == ESP_OK &&
         strncasecmp(hdr, "Bearer ", 7) == 0)
         tok = hdr + 7;
-    if (auth_match(tok)) return false;
-    httpd_resp_set_status(req, "401 Unauthorized");
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"auth required\"}");
+    if (tok) {
+        uint32_t ip = client_ip(req);
+        int64_t now = esp_timer_get_time();
+        int k = 0;
+        for (int i = 0; i < 8; i++) {
+            if (wrong[i].n && wrong[i].ip == ip) { k = i; break; }
+            if (wrong[i].last < wrong[k].last) k = i;               // else the oldest entry
+        }
+        if (wrong[k].ip != ip || now - wrong[k].last > WRONG_WAIT_US) wrong[k].n = 0;
+        if (wrong[k].n >= WRONG_MAX) {
+            fail(req, "429 Too Many Requests", "too many wrong tokens: wait half a minute");
+            return true;
+        }
+        if (auth_match(tok)) { wrong[k].n = 0; return false; }
+        wrong[k].ip = ip; wrong[k].last = now; wrong[k].n++;
+    }
+    fail(req, "401 Unauthorized", "auth required");
     return true;
 }
 
@@ -109,12 +185,50 @@ static bool rate_limited(httpd_req_t *req) {
     if (s_rl_tokens >= 1.0f) s_rl_tokens -= 1.0f;
     else limited = true;
     portEXIT_CRITICAL(&s_rl_mux);
-    if (limited) {
-        httpd_resp_set_status(req, "429 Too Many Requests");
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"rate limited\"}");
-    }
+    if (limited) fail(req, "429 Too Many Requests", "rate limited");
     return limited;
+}
+
+// --- every state-changing request comes through here ------------------------
+// Checks the request, reads its body whole and hands it over. A sender gets a limited time
+// in total, so that one that trickles bytes cannot hold up the only httpd task.
+#define BODY_TIME_US 10000000LL
+typedef struct { esp_err_t (*fn)(httpd_req_t *req, char *body, int len); size_t max; } post_t;
+
+static bool take(httpd_req_t *req, char *buf, size_t want, int64_t until) {
+    for (size_t got = 0; got < want; ) {
+        int r = httpd_req_recv(req, buf + got, want - got);
+        if (r <= 0 || esp_timer_get_time() > until) return false;
+        got += (size_t)r;
+    }
+    return true;
+}
+static esp_err_t post(httpd_req_t *req) {
+    const post_t *p = req->user_ctx;
+    size_t len = req->content_len;
+    int64_t until = esp_timer_get_time() + BODY_TIME_US;
+    httpd_resp_set_type(req, "application/json");
+    sec_headers(req);
+    if (!csrf_blocked(req) && !rate_limited(req) && !auth_blocked(req)) {
+        char *body = len <= p->max ? malloc(len + 1) : NULL;
+        if (body) {
+            esp_err_t e = ESP_FAIL;                      // not OK makes httpd close the connection
+            if (take(req, body, len, until)) { body[len] = '\0'; e = p->fn(req, body, (int)len); }
+            else fail(req, "400 Bad Request", "receive failed");
+            free(body);
+            return e;
+        }
+        if (len > p->max) fail(req, "413 Content Too Large", "request too large");
+        else              fail(req, "500 Internal Server Error", "out of memory");
+    }
+    char skip[128];                                      // refused: let the sender finish, so that it reads why
+    if (len > MAX_BODY) return ESP_FAIL;
+    for (until -= BODY_TIME_US * 8 / 10; len; ) {
+        size_t n = len < sizeof skip ? len : sizeof skip;
+        if (!take(req, skip, n, until)) return ESP_FAIL;
+        len -= n;
+    }
+    return ESP_OK;
 }
 
 // GET /api/meta -> object-type catalog + valid pin lists.
@@ -189,39 +303,14 @@ static esp_err_t program_get(httpd_req_t *req) {
 static esp_err_t exec_get(httpd_req_t *req) {
     char *s = engine_exec_json();
     httpd_resp_set_type(req, "application/json");
-    cors(req); sec_headers(req);
+    sec_headers(req);
     esp_err_t e = httpd_resp_sendstr(req, s ? s : "{}");
     free(s);
     return e;
 }
 
 // POST /api/program -> validate + apply + persist
-static esp_err_t program_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-
-    int total = req->content_len;
-    if (total <= 0 || total > MAX_BODY) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body size\"}");
-    }
-    char *buf = malloc(total + 1);
-    if (!buf) {
-        httpd_resp_set_status(req, "500 Internal Server Error");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
-    }
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { free(buf); httpd_resp_set_status(req, "400 Bad Request");
-                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"receive failed\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
-
+static esp_err_t program_post(httpd_req_t *req, char *buf, int total) {
     // ?keep=1[&rev=N]: change the running program in place (engine_update_json)
     char q[48], v[16];
     bool keep = false; long long rev = -1;
@@ -232,22 +321,13 @@ static esp_err_t program_post(httpd_req_t *req) {
     char err[224] = {0};   // room for the reason + object/slot/value detail
     esp_err_t e = keep ? engine_update_json(buf, total, rev, err, sizeof(err))
                        : engine_apply_json(buf, total, err, sizeof(err));
-    free(buf);
 
     if (e == ESP_OK) {
         snprintf(q, sizeof q, "{\"ok\":true,\"rev\":%u}", (unsigned)engine_rev());
         return httpd_resp_sendstr(req, q);
     }
 
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddBoolToObject(r, "ok", false);
-    cJSON_AddStringToObject(r, "error", err[0] ? err : "apply failed");
-    char *s = cJSON_PrintUnformatted(r);
-    cJSON_Delete(r);
-    httpd_resp_set_status(req, e == ESP_ERR_INVALID_STATE ? "409 Conflict" : "400 Bad Request");
-    esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
-    free(s);
-    return re;
+    return fail(req, e == ESP_ERR_INVALID_STATE ? "409 Conflict" : "400 Bad Request", err[0] ? err : "apply failed");
 }
 
 // GET /api/bacnet -> BACnet server status
@@ -284,61 +364,16 @@ static esp_err_t dashboard_get(httpd_req_t *req) {
 }
 
 // POST /api/dashboard -> persist the dashboard layout blob
-static esp_err_t dashboard_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len;
-    if (total <= 0 || total > MAX_BODY) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body size\"}");
-    }
-    char *buf = malloc(total + 1);
-    if (!buf) {
-        httpd_resp_set_status(req, "500 Internal Server Error");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
-    }
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { free(buf); httpd_resp_set_status(req, "400 Bad Request");
-                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"receive failed\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
-    esp_err_t e = dash_save(buf, total);
-    free(buf);
-    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
-    httpd_resp_set_status(req, "500 Internal Server Error");
-    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"save failed\"}");
+static esp_err_t dashboard_post(httpd_req_t *req, char *buf, int total) {
+    if (total == 0) return fail(req, "400 Bad Request", "empty body");
+    return dash_save(buf, total) == ESP_OK ? httpd_resp_sendstr(req, "{\"ok\":true}")
+                                           : fail(req, "500 Internal Server Error", "save failed");
 }
 
 // POST /api/slot {id, slot, value} -> live-edit one slot (no reprogram)
-static esp_err_t slot_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len;
-    if (total <= 0 || total > 512) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
-    }
-    char buf[513];
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { httpd_resp_set_status(req, "400 Bad Request");
-                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
+static esp_err_t slot_post(httpd_req_t *req, char *buf, int total) {
     cJSON *j = cJSON_ParseWithLength(buf, total);
-    if (!j) { httpd_resp_set_status(req, "400 Bad Request");
-              return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"invalid JSON\"}"); }
+    if (!j) return fail(req, "400 Bad Request", "invalid JSON");
     cJSON *jid = cJSON_GetObjectItem(j, "id");
     const char *slot = cJSON_GetStringValue(cJSON_GetObjectItem(j, "slot"));
     cJSON *jidx = cJSON_GetObjectItem(j, "idx");   // alternative to slot name (RemoteOutput writes)
@@ -347,71 +382,33 @@ static esp_err_t slot_post(httpd_req_t *req) {
     char err[128] = {0};
     esp_err_t e;
     if (cJSON_IsNumber(jid) && slot)
-        e = engine_set_slot((uint16_t)jid->valuedouble, slot, val, err, sizeof(err));
+        e = engine_set_slot((uint16_t)jid->valueint, slot, val, err, sizeof(err));
     else if (cJSON_IsNumber(jid) && cJSON_IsNumber(jidx))
-        e = engine_set_slot_idx((uint16_t)jid->valuedouble, (int)jidx->valuedouble, val, err, sizeof(err));
+        e = engine_set_slot_idx((uint16_t)jid->valueint, jidx->valueint, val, err, sizeof(err));
     else { snprintf(err, sizeof(err), "missing id/slot"); e = ESP_FAIL; }
     cJSON_Delete(j);
-    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
-    httpd_resp_set_status(req, "400 Bad Request");
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddBoolToObject(r, "ok", false);
-    cJSON_AddStringToObject(r, "error", err[0] ? err : "failed");
-    char *s = cJSON_PrintUnformatted(r);
-    cJSON_Delete(r);
-    esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
-    free(s);
-    return re;
+    return answer(req, e, err);
 }
 
 // POST /api/expr {id, expr} -> live-edit a Formula object's expression (no reprogram).
 // A bad expression is rejected with the engine's columned reason.
-static esp_err_t expr_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len;
-    if (total <= 0 || total > 512) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
-    }
-    char buf[513];
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { httpd_resp_set_status(req, "400 Bad Request");
-                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
+static esp_err_t expr_post(httpd_req_t *req, char *buf, int total) {
     cJSON *j = cJSON_ParseWithLength(buf, total);
-    if (!j) { httpd_resp_set_status(req, "400 Bad Request");
-              return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"invalid JSON\"}"); }
+    if (!j) return fail(req, "400 Bad Request", "invalid JSON");
     cJSON *jid = cJSON_GetObjectItem(j, "id");
     const char *expr = cJSON_GetStringValue(cJSON_GetObjectItem(j, "expr"));
     char err[128] = {0};
     esp_err_t e;
-    if (cJSON_IsNumber(jid)) e = engine_set_expr((uint16_t)jid->valuedouble, expr ? expr : "", err, sizeof(err));
+    if (cJSON_IsNumber(jid)) e = engine_set_expr((uint16_t)jid->valueint, expr ? expr : "", err, sizeof(err));
     else { snprintf(err, sizeof(err), "missing id"); e = ESP_FAIL; }
     cJSON_Delete(j);
-    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
-    httpd_resp_set_status(req, "400 Bad Request");
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddBoolToObject(r, "ok", false);
-    cJSON_AddStringToObject(r, "error", err[0] ? err : "failed");
-    char *s = cJSON_PrintUnformatted(r);
-    cJSON_Delete(r);
-    esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
-    free(s);
-    return re;
+    return answer(req, e, err);
 }
 
 // GET /api/scripts -> the slots of every script; GET /api/script?id=N -> what one object is doing now
 static esp_err_t send_json(httpd_req_t *req, char *s) {
     httpd_resp_set_type(req, "application/json");
-    cors(req); sec_headers(req);
+    sec_headers(req);
     esp_err_t e = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
     free(s);
     return e;
@@ -423,21 +420,8 @@ static esp_err_t script_get_live(httpd_req_t *req) {
     return send_json(req, engine_script_live_json((uint16_t)atoi(v)));
 }
 // POST /api/script {name, src[, rename]} or {name, delete:true} -> create, change or remove a script
-static esp_err_t script_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len, got = 0;
-    char *buf = total > 0 && total <= 20000 ? malloc((size_t)total + 1) : NULL;
-    while (buf && got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) break;
-        got += r;
-    }
-    cJSON *j = buf && got == total ? cJSON_ParseWithLength(buf, total) : NULL;
-    free(buf);
+static esp_err_t script_post(httpd_req_t *req, char *buf, int total) {
+    cJSON *j = cJSON_ParseWithLength(buf, total);
     char err[160] = "bad body";
     int dropped = 0, line = 0, col = 0;
     esp_err_t e = ESP_FAIL;
@@ -468,65 +452,36 @@ static esp_err_t script_post(httpd_req_t *req) {
 // or link, move, rename, scan rate) applied to the RUNNING program between scans, so
 // the Program button is no longer needed. Invalid edits are rejected here with the
 // engine's clear reason instead of being batched.
-static esp_err_t edit_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len;
-    if (total <= 0 || total > 2048) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
-    }
-    char *buf = malloc((size_t)total + 1);
-    if (!buf) { httpd_resp_set_status(req, "500 Internal Server Error"); return httpd_resp_sendstr(req, "{\"ok\":false}"); }
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { free(buf); httpd_resp_set_status(req, "400 Bad Request"); return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
+static esp_err_t edit_post(httpd_req_t *req, char *buf, int total) {
     cJSON *j = cJSON_ParseWithLength(buf, total);
-    free(buf);
-    if (!j) { httpd_resp_set_status(req, "400 Bad Request"); return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"invalid JSON\"}"); }
+    if (!j) return fail(req, "400 Bad Request", "invalid JSON");
     const char *op = cJSON_GetStringValue(cJSON_GetObjectItem(j, "op"));
     char err[128] = {0};
     esp_err_t e = ESP_FAIL;
     if (!op) snprintf(err, sizeof err, "missing op");
     else if (!strcmp(op, "addObj")) e = engine_add_object(cJSON_GetObjectItem(j, "obj"), err, sizeof err);
-    else if (!strcmp(op, "delObj")) { cJSON *id = cJSON_GetObjectItem(j, "id"); if (cJSON_IsNumber(id)) e = engine_del_object((uint16_t)id->valuedouble, err, sizeof err); else snprintf(err, sizeof err, "missing id"); }
+    else if (!strcmp(op, "delObj")) { cJSON *id = cJSON_GetObjectItem(j, "id"); if (cJSON_IsNumber(id)) e = engine_del_object((uint16_t)id->valueint, err, sizeof err); else snprintf(err, sizeof err, "missing id"); }
     else if (!strcmp(op, "addLink")) e = engine_add_link(cJSON_GetObjectItem(j, "link"), err, sizeof err);
     else if (!strcmp(op, "delLink")) {
         cJSON *lk = cJSON_GetObjectItem(j, "link"); if (!lk) lk = j;
         cJSON *d = cJSON_GetObjectItem(lk, "dst"); const char *ds = cJSON_GetStringValue(cJSON_GetObjectItem(lk, "dstSlot"));
-        if (cJSON_IsNumber(d) && ds) e = engine_del_link((uint16_t)d->valuedouble, ds, err, sizeof err); else snprintf(err, sizeof err, "missing dst/dstSlot");
+        if (cJSON_IsNumber(d) && ds) e = engine_del_link((uint16_t)d->valueint, ds, err, sizeof err); else snprintf(err, sizeof err, "missing dst/dstSlot");
     }
     else if (!strcmp(op, "move")) {
         cJSON *id = cJSON_GetObjectItem(j, "id"), *x = cJSON_GetObjectItem(j, "x"), *y = cJSON_GetObjectItem(j, "y");
-        if (cJSON_IsNumber(id) && cJSON_IsNumber(x) && cJSON_IsNumber(y)) e = engine_move_object((uint16_t)id->valuedouble, (int)x->valuedouble, (int)y->valuedouble, err, sizeof err);
+        if (cJSON_IsNumber(id) && cJSON_IsNumber(x) && cJSON_IsNumber(y)) e = engine_move_object((uint16_t)id->valueint, x->valueint, y->valueint, err, sizeof err);
         else snprintf(err, sizeof err, "missing id/x/y");
     }
     else if (!strcmp(op, "rename")) {
         cJSON *id = cJSON_GetObjectItem(j, "id"); const char *nm = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
-        if (cJSON_IsNumber(id) && nm) e = engine_rename_object((uint16_t)id->valuedouble, nm, err, sizeof err); else snprintf(err, sizeof err, "missing id/name");
+        if (cJSON_IsNumber(id) && nm) e = engine_rename_object((uint16_t)id->valueint, nm, err, sizeof err); else snprintf(err, sizeof err, "missing id/name");
     }
     else if (!strcmp(op, "scan")) {
-        cJSON *ms = cJSON_GetObjectItem(j, "ms"); if (cJSON_IsNumber(ms)) e = engine_set_scan_ms((uint32_t)ms->valuedouble); else snprintf(err, sizeof err, "missing ms");
+        cJSON *ms = cJSON_GetObjectItem(j, "ms"); if (cJSON_IsNumber(ms)) e = engine_set_scan_ms((uint32_t)ms->valueint); else snprintf(err, sizeof err, "missing ms");
     }
     else snprintf(err, sizeof err, "unknown op '%s'", op);
     cJSON_Delete(j);
-    if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
-    httpd_resp_set_status(req, "400 Bad Request");
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddBoolToObject(r, "ok", false);
-    cJSON_AddStringToObject(r, "error", err[0] ? err : "failed");
-    char *s = cJSON_PrintUnformatted(r);
-    cJSON_Delete(r);
-    esp_err_t re = httpd_resp_sendstr(req, s ? s : "{\"ok\":false}");
-    free(s);
-    return re;
+    return answer(req, e, err);
 }
 
 // ---- WebSocket live monitor -----------------------------------------------
@@ -561,7 +516,7 @@ void web_api_on_sock_close(httpd_handle_t hd, int sockfd) {
 // GET /ws -> upgrade; track client fd, drain inbound frames.
 static esp_err_t ws_handler(httpd_req_t *req) {
     if (req->method == HTTP_GET) {                 // handshake completed by framework
-        if (origin_state(req) == -1) return ESP_FAIL;  // reject cross-site /ws hijack (peers send no Origin)
+        if (origin_state(req, NULL) == -1) return ESP_FAIL;  // reject cross-site /ws hijack (peers send no Origin)
         int fd = httpd_req_to_sockfd(req);
         ws_drop_fd(fd);                            // clear any stale slot that reused this fd number
         int slot = -1, evicted = 0;
@@ -720,29 +675,9 @@ static esp_err_t peers_get(httpd_req_t *req) {
 
 // POST /api/peers {op:"add"|"del", ip, name?} -> edit the saved manual-peer list
 // (persisted to NVS and shared by the wiresheet + dashboard device pickers).
-static esp_err_t peers_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len;
-    if (total <= 0 || total > 256) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
-    }
-    char buf[257];
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { httpd_resp_set_status(req, "400 Bad Request");
-                      return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
+static esp_err_t peers_post(httpd_req_t *req, char *buf, int total) {
     cJSON *j = cJSON_ParseWithLength(buf, total);
-    if (!j) { httpd_resp_set_status(req, "400 Bad Request");
-              return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"invalid JSON\"}"); }
+    if (!j) return fail(req, "400 Bad Request", "invalid JSON");
     const char *op   = cJSON_GetStringValue(cJSON_GetObjectItem(j, "op"));
     const char *ip   = cJSON_GetStringValue(cJSON_GetObjectItem(j, "ip"));
     const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
@@ -751,8 +686,7 @@ static esp_err_t peers_post(httpd_req_t *req) {
     else if (op && ip && !strcmp(op, "del")) e = net_remote_manual_del(ip);
     cJSON_Delete(j);
     if (e == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
-    httpd_resp_set_status(req, "400 Bad Request");
-    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad op/ip or list full\"}");
+    return fail(req, "400 Bad Request", "bad op/ip or list full");
 }
 
 static bool ip4_parse(const char *s, uint8_t ip[4]) {
@@ -768,61 +702,24 @@ static bool ip4_parse(const char *s, uint8_t ip[4]) {
 // POST /api/peersubs {"subs":[{"ip","id","idx"},...]} -> the dashboard's peer
 // subscriptions. This unit subscribes to those peers and re-emits their values on
 // its own /ws (as id:-2 elements), so the browser reads peers same-origin (Phase 2).
-static esp_err_t peersubs_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len;
-    if (total < 0 || total > 8192) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
-    }
-    char *buf = malloc((size_t)total + 1);
-    if (!buf) { httpd_resp_set_status(req, "500 Internal Server Error"); return httpd_resp_sendstr(req, "{\"ok\":false}"); }
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { free(buf); httpd_resp_set_status(req, "400 Bad Request"); return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
+static esp_err_t peersubs_post(httpd_req_t *req, char *buf, int total) {
+    (void)total;
     net_remote_set_subs(buf);
-    free(buf);
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
 // POST /api/peerwrite {"ip":"a.b.c.d","id":N,"idx":M,"value":v} -> relay a dashboard
 // write to a peer (same-origin from the browser; this unit forwards it).
-static esp_err_t peerwrite_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    int total = req->content_len;
-    if (total <= 0 || total > 256) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad body\"}");
-    }
-    char buf[257];
-    int got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) { httpd_resp_set_status(req, "400 Bad Request"); return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"recv\"}"); }
-        got += r;
-    }
-    buf[total] = '\0';
+static esp_err_t peerwrite_post(httpd_req_t *req, char *buf, int total) {
     cJSON *j = cJSON_ParseWithLength(buf, total);
-    if (!j) { httpd_resp_set_status(req, "400 Bad Request"); return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"invalid JSON\"}"); }
+    if (!j) return fail(req, "400 Bad Request", "invalid JSON");
     const char *ip = cJSON_GetStringValue(cJSON_GetObjectItem(j, "ip"));
     cJSON *jid = cJSON_GetObjectItem(j, "id");
     cJSON *jidx = cJSON_GetObjectItem(j, "idx");
     cJSON *jval = cJSON_GetObjectItem(j, "value");
     uint8_t ipb[4];
     bool ok = ip4_parse(ip, ipb) && cJSON_IsNumber(jid) && cJSON_IsNumber(jidx) && cJSON_IsNumber(jval) &&
-              net_remote_relay_write(ipb, (int)jid->valuedouble, (int)jidx->valuedouble, (float)jval->valuedouble);
+              net_remote_relay_write(ipb, jid->valueint, jidx->valueint, (float)jval->valuedouble);
     cJSON_Delete(j);
     if (!ok) httpd_resp_set_status(req, "502 Bad Gateway");
     return httpd_resp_sendstr(req, ok ? "{\"ok\":true}" : "{\"ok\":false}");
@@ -831,76 +728,45 @@ static esp_err_t peerwrite_post(httpd_req_t *req) {
 #ifdef ESP_ENGINE_BOARD_IO
 // POST /api/board {"ui":[ch,value|null]} or {"contact":[ch,bool]} -> what a terminal reads
 // until the board hardware exists (board_io_bench.c). null = sensor fault.
-static esp_err_t board_post(httpd_req_t *req) {
-    httpd_resp_set_type(req, "application/json");
-    sec_headers(req);
-    if (csrf_blocked(req)) return ESP_OK;
-    if (rate_limited(req)) return ESP_OK;
-    if (auth_blocked(req)) return ESP_OK;
-    char buf[129];
-    int total = req->content_len, got = 0;
-    bool ok = total > 0 && total < (int)sizeof buf;
-    while (ok && got < total) {
-        int r = httpd_req_recv(req, buf + got, total - got);
-        if (r <= 0) ok = false; else got += r;
-    }
-    cJSON *j = ok ? cJSON_ParseWithLength(buf, total) : NULL;
+static esp_err_t board_post(httpd_req_t *req, char *buf, int total) {
+    cJSON *j = cJSON_ParseWithLength(buf, total);
     const cJSON *a = cJSON_GetObjectItem(j, "ui"), *c = cJSON_GetObjectItem(j, "contact");
     const cJSON *ch = cJSON_GetArrayItem(a ? a : c, 0), *v = cJSON_GetArrayItem(a ? a : c, 1);
-    ok = cJSON_IsNumber(ch) &&
+    bool ok = cJSON_IsNumber(ch) &&
          (a ? (cJSON_IsNumber(v) || cJSON_IsNull(v)) && board_bench_ui(ch->valueint, cJSON_IsNull(v) ? NAN : (float)v->valuedouble)
             : cJSON_IsBool(v) && board_bench_contact(ch->valueint, cJSON_IsTrue(v)));
     cJSON_Delete(j);
-    if (ok) return httpd_resp_sendstr(req, "{\"ok\":true}");
-    httpd_resp_set_status(req, "400 Bad Request");
-    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"bad terminal or value\"}");
+    return answer(req, ok ? ESP_OK : ESP_FAIL, "bad terminal or value");
 }
 #endif
 
 void web_api_register(httpd_handle_t server) {
     s_srv = server;
-    static const httpd_uri_t meta  = { .uri = "/api/meta",    .method = HTTP_GET,  .handler = meta_get };
-    static const httpd_uri_t pget  = { .uri = "/api/program", .method = HTTP_GET,  .handler = program_get };
-    static const httpd_uri_t xget  = { .uri = "/api/exec",    .method = HTTP_GET,  .handler = exec_get };
-    static const httpd_uri_t ppost = { .uri = "/api/program", .method = HTTP_POST, .handler = program_post };
-    static const httpd_uri_t bac   = { .uri = "/api/bacnet",  .method = HTTP_GET,  .handler = bacnet_get };
-    static const httpd_uri_t slot  = { .uri = "/api/slot",    .method = HTTP_POST, .handler = slot_post };
-    static const httpd_uri_t dget  = { .uri = "/api/dashboard", .method = HTTP_GET,  .handler = dashboard_get };
-    static const httpd_uri_t dpost = { .uri = "/api/dashboard", .method = HTTP_POST, .handler = dashboard_post };
-    static const httpd_uri_t ws    = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true };
-    static const httpd_uri_t sval  = { .uri = "/api/slotval",  .method = HTTP_GET,  .handler = slotval_get };
-    static const httpd_uri_t peerg = { .uri = "/api/peers",    .method = HTTP_GET,  .handler = peers_get };
-    static const httpd_uri_t peerp = { .uri = "/api/peers",    .method = HTTP_POST, .handler = peers_post };
-    static const httpd_uri_t psubs = { .uri = "/api/peersubs", .method = HTTP_POST, .handler = peersubs_post };
-    static const httpd_uri_t pwr   = { .uri = "/api/peerwrite",.method = HTTP_POST, .handler = peerwrite_post };
-    static const httpd_uri_t edit  = { .uri = "/api/edit",     .method = HTTP_POST, .handler = edit_post };
-    static const httpd_uri_t xpr   = { .uri = "/api/expr",     .method = HTTP_POST, .handler = expr_post };
-    httpd_register_uri_handler(server, &meta);
-    httpd_register_uri_handler(server, &pget);
-    httpd_register_uri_handler(server, &xget);
-    httpd_register_uri_handler(server, &ppost);
-    httpd_register_uri_handler(server, &bac);
-    httpd_register_uri_handler(server, &slot);
-    httpd_register_uri_handler(server, &dget);
-    httpd_register_uri_handler(server, &dpost);
-    httpd_register_uri_handler(server, &ws);
-    httpd_register_uri_handler(server, &sval);
-    httpd_register_uri_handler(server, &peerg);
-    httpd_register_uri_handler(server, &peerp);
-    httpd_register_uri_handler(server, &psubs);
-    httpd_register_uri_handler(server, &pwr);
-    httpd_register_uri_handler(server, &edit);
-    httpd_register_uri_handler(server, &xpr);
-    static const httpd_uri_t scrs  = { .uri = "/api/scripts",  .method = HTTP_GET,  .handler = scripts_get };
-    static const httpd_uri_t scrg  = { .uri = "/api/script",   .method = HTTP_GET,  .handler = script_get_live };
-    static const httpd_uri_t scrp  = { .uri = "/api/script",   .method = HTTP_POST, .handler = script_post };
-    httpd_register_uri_handler(server, &scrs);
-    httpd_register_uri_handler(server, &scrg);
-    httpd_register_uri_handler(server, &scrp);
+    static const struct { const char *uri; esp_err_t (*fn)(httpd_req_t *); } gets[] = {
+        { "/api/meta", meta_get },       { "/api/program", program_get }, { "/api/exec", exec_get },
+        { "/api/bacnet", bacnet_get },   { "/api/dashboard", dashboard_get }, { "/api/slotval", slotval_get },
+        { "/api/peers", peers_get },     { "/api/scripts", scripts_get }, { "/api/script", script_get_live },
+    };
+    static const struct { const char *uri; post_t p; } posts[] = {
+        { "/api/program",   { program_post,   MAX_BODY } }, { "/api/dashboard", { dashboard_post, MAX_BODY } },
+        { "/api/slot",      { slot_post,      512 } },      { "/api/expr",      { expr_post,      512 } },
+        { "/api/edit",      { edit_post,      2048 } },     { "/api/script",    { script_post,    20000 } },
+        { "/api/peers",     { peers_post,     256 } },      { "/api/peersubs",  { peersubs_post,  8192 } },
+        { "/api/peerwrite", { peerwrite_post, 256 } },
 #ifdef ESP_ENGINE_BOARD_IO
-    static const httpd_uri_t board = { .uri = "/api/board",    .method = HTTP_POST, .handler = board_post };
-    httpd_register_uri_handler(server, &board);
+        { "/api/board",     { board_post,     128 } },
 #endif
+    };
+    for (size_t i = 0; i < sizeof gets / sizeof gets[0]; i++) {
+        const httpd_uri_t u = { .uri = gets[i].uri, .method = HTTP_GET, .handler = gets[i].fn };
+        httpd_register_uri_handler(server, &u);
+    }
+    for (size_t i = 0; i < sizeof posts / sizeof posts[0]; i++) {
+        const httpd_uri_t u = { .uri = posts[i].uri, .method = HTTP_POST, .handler = post, .user_ctx = (void *)&posts[i].p };
+        httpd_register_uri_handler(server, &u);
+    }
+    static const httpd_uri_t ws = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true };
+    httpd_register_uri_handler(server, &ws);
     // Pin the live-value broadcaster to the network core so its periodic JSON
     // build + async sends never land on the engine core.
     xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, CORE_NET);

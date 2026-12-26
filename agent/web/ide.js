@@ -309,7 +309,7 @@ function accept() {
   const it = sug.items[on], from = sug.from, indent = /[ \t]*$/.exec(ta.value.slice(0, from).split("\n").pop())[0];
   let text = it.insert.replace(/\n/g, "\n" + (/\n/.test(it.insert) ? indent : ""));
   const cur = text.indexOf("|"), end = ta.selectionStart;
-  if (cur >= 0) text = text.replace("|", "");
+  if (cur >= 0) text = text.slice(0, cur) + text.slice(cur + 1);
   if (/^\w+\(\)?;?$/.test(text) && ta.value[end] === "(") text = it.label;
   hidePop(); type(text, from, end);
   if (cur >= 0 && text !== it.label) ta.setSelectionRange(from + cur, from + cur);

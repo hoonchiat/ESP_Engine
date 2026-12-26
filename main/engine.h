@@ -33,6 +33,9 @@ typedef enum { DIR_CONFIG, DIR_IN, DIR_OUT } slot_dir_t;
 typedef enum { CAT_INPUT, CAT_CONTROL, CAT_OUTPUT } obj_cat_t;
 
 typedef struct { val_type_t type; union { bool b; float f; } v; } slot_val_t;
+// A number slot used as a pin, channel, instance or mode. Any float may arrive over the
+// network, and converting one that does not fit is undefined in C. Not a number gives -1.
+static inline int whole(float f) { return f >= 2e9f ? 2000000000 : f > -2e9f ? (int)f : -1; }
 
 struct obj_inst;
 

@@ -122,12 +122,10 @@ uint32_t bacnet_objects_cov_gen(void) { return g_cov_gen; }
 static int check_range(uint16_t type, uint16_t num_states, float v)
 {
     if (cls_binary(type)) {
-        int iv = (int)(v + 0.5f);
-        return (iv == 0 || iv == 1) ? 0 : 1;
+        return (v > -0.5f && v < 1.5f) ? 0 : 1;
     }
     if (cls_multistate(type)) {
-        int iv = (int)(v + 0.5f);
-        return (iv >= 1 && iv <= (int)num_states) ? 0 : 1;
+        return (v >= 0.5f && v < (float)num_states + 0.5f) ? 0 : 1;
     }
     return isfinite(v) ? 0 : 1;   /* analog */
 }

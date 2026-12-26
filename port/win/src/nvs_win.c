@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <windows.h>
 
 #include "nvs.h"
@@ -88,19 +89,21 @@ static void store_load(void) {
         uint8_t *d = (uint8_t *)malloc(dl ? dl : 1);
         if (!d) break;
         if (dl && fread(d, 1, dl, f) != dl) { free(d); break; }
-        strcpy(s_entries[s_count].ns, ns);
-        strcpy(s_entries[s_count].key, key);
+        memcpy(s_entries[s_count].ns, ns, sizeof ns);
+        memcpy(s_entries[s_count].key, key, sizeof key);
         s_entries[s_count].data = d;
         s_entries[s_count].len = dl;
         s_count++;
     }
     fclose(f);
 }
-static void store_save(void) {
-    char path[600];
+// Writes a new file and then swaps it in: a full disk or a power cut leaves the old one whole.
+static bool store_save(void) {
+    char path[600], tmp[608];
     store_path(path, sizeof path);
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return false;
     uint32_t n = (uint32_t)s_count;
     fwrite(&n, 4, 1, f);
     for (int i = 0; i < s_count; i++) {
@@ -111,7 +114,9 @@ static void store_save(void) {
         fwrite(&kl, 1, 1, f); fwrite(s_entries[i].key, 1, kl, f);
         fwrite(&dl, 4, 1, f); if (dl) fwrite(s_entries[i].data, 1, dl, f);
     }
-    fclose(f);
+    bool ok = !ferror(f);
+    if (fclose(f) != 0) ok = false;
+    return ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
 // ---- table helpers (call under s_lock) -----------------------------------
@@ -199,9 +204,9 @@ esp_err_t nvs_commit(nvs_handle_t h) {
     (void)h;
     ensure_lock();
     EnterCriticalSection(&s_lock);
-    store_save();
+    bool ok = store_save();
     LeaveCriticalSection(&s_lock);
-    return ESP_OK;
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 // ---- get / set -----------------------------------------------------------

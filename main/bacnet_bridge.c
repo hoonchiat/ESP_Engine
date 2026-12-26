@@ -255,6 +255,7 @@ static void handle_npdu(const uint8_t *npdu, uint16_t npdu_len, uint32_t from_ip
     else       send_to(from_ip, from_port, out, (size_t)on);
 }
 static void tick_dcc(void) {
+    if (s_rt.pw_wait_s) s_rt.pw_wait_s--;
     if (s_rt.comms_state != BACNET_COMMS_ENABLED && s_rt.comms_timer_s > 0) {
         if (--s_rt.comms_timer_s == 0) s_rt.comms_state = BACNET_COMMS_ENABLED;
     }
@@ -309,7 +310,7 @@ static void start_transport(void) {
         close(s_sock); s_sock = -1; return;
     }
     s_rx_stop = false;
-    if (xTaskCreatePinnedToCore(rx_task, "bacnet_rx", 4096, NULL, 6, NULL, CORE_NET) != pdPASS) {
+    if (xTaskCreatePinnedToCore(rx_task, "bacnet_rx", 6144, NULL, 6, NULL, CORE_NET) != pdPASS) {
         close(s_sock); s_sock = -1; return;
     }
     s_started = true;
@@ -419,10 +420,10 @@ void bacnet_bridge_apply_units_from_program(program_t *p) {
         if (si < 0 || su < 0) continue;
         for (uint16_t k = 0; k < p->obj_count; k++) {
             if (p->objs[k].type != ti) continue;
-            int inst = (int)p->objs[k].slots[si].v.f;
+            int inst = whole(p->objs[k].slots[si].v.f);
             if (inst >= 0)
                 bacnet_objects_set_units(map[m].bac, (uint32_t)inst,
-                                         (uint16_t)p->objs[k].slots[su].v.f);
+                                         (uint16_t)whole(p->objs[k].slots[su].v.f));
         }
     }
 }
@@ -438,9 +439,9 @@ void bacnet_bridge_apply_from_program(program_t *p) {
             if (p->objs[i].type != ti) continue;
             obj_inst_t *o = &p->objs[i];
             bacnet_bridge_apply(o->name,
-                                (uint32_t)(si >= 0 ? o->slots[si].v.f : 100),
-                                (uint16_t)(sp >= 0 ? o->slots[sp].v.f : 47808),
-                                (uint16_t)(sv >= 0 ? o->slots[sv].v.f : 0),
+                                (uint32_t)(si >= 0 ? whole(o->slots[si].v.f) : 100),
+                                (uint16_t)(sp >= 0 ? whole(o->slots[sp].v.f) : 47808),
+                                (uint16_t)(sv >= 0 ? whole(o->slots[sv].v.f) : 0),
                                 se >= 0 ? o->slots[se].v.b : true);
             return;
         }

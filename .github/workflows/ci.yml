@@ -11,6 +11,9 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build ${{ matrix.target }}
@@ -20,14 +23,16 @@ jobs:
       matrix:
         target: [ esp32s3 ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: ESP-IDF build (${{ matrix.target }})
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d # v1
         with:
           esp_idf_version: v5.4.4
           target: ${{ matrix.target }}
           path: '.'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ESP_Engine-${{ matrix.target }}
           path: |
@@ -40,19 +45,24 @@ jobs:
     name: tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - run: tests/run.sh 1 20000
-      - run: npm ci && npm test
+      - run: sudo apt-get update -q && sudo apt-get install -qy clang && tests/fuzz.sh 60
+      - run: npm ci && npm audit --audit-level=high && npm test
         working-directory: agent
 
   windows:
     name: build windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Build (MinGW-w64)
         run: |
           cmake -S port/win -B build-win -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release
@@ -60,7 +70,7 @@ jobs:
           objdump -p build-win/web_engine.exe | Select-String "DLL Name"
       - name: Run it
         run: node port/win/tools/smoke.mjs build-win/web_engine.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ESP_Engine-win64
           path: build-win/web_engine.exe
@@ -71,8 +81,10 @@ jobs:
     needs: [ build, tests, windows ]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: in
       - name: Web flasher and Windows zip
@@ -88,7 +100,7 @@ jobs:
           sed "s#](../../#](https://github.com/$GITHUB_REPOSITORY/blob/v$v/#g" port/win/README.md > win/README.md
           (cd win && zip "../out/ESP_Engine-win64-$v.zip" ESP_Engine.exe README.md)
           (cd out && sha256sum * | tee SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ESP_Engine-release
           path: out
@@ -104,8 +116,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ESP_Engine-release
           path: out

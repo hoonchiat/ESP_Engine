@@ -6,7 +6,7 @@
 //             {"from":310,"to":600,"is":{"CoolValve":0}}]}
 // A key is an object name, Object.slot, or a point such as UI1, AO2, DO3, AV0, BV1.
 // "set" on a sensor is in its engineering units. On AV, BV, AO or DO it is a BMS write.
-import { catalog, callEngine, slotOf, slotsOf, mainOut, BOARD, BACNET_VALUE, useScripts } from "./catalog.js";
+import { callEngine, slotOf, slotsOf, mainOut, BOARD, BACNET_VALUE, useScripts } from "./catalog.js";
 import { find, toProgram } from "./draft.js";
 
 const TEMP_ONLY = 3;   // sigType below this reads degC directly

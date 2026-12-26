@@ -12,6 +12,9 @@ const main = f => readFileSync(new URL("../../main/" + f, import.meta.url));
 const FILES = { "/": ["index.html", "text/html; charset=utf-8"], "/app.js": ["app.js", "text/javascript"], "/route.js": ["route.js", "text/javascript"],
   "/dashboard.js": ["dashboard.js", "text/javascript"], "/style.css": ["style.css", "text/css"], "/ai.js": ["ai.js", "text/javascript"], "/ide.js": ["ide.js", "text/javascript"], "/ai_sim.wasm": ["ai_sim.wasm", "application/wasm"] };
 
+// The policy of the real controller, so that the page is tried under the same rules
+export const CSP = [...main("web_server.c").toString().match(/"Content-Security-Policy",\n([^;]*?;[^]*?)\);/)[1].matchAll(/"([^"]*)"/g)].map(m => m[1]).join("");
+
 export async function startServer({ port = 0, program, host = "127.0.0.1" } = {}) {
   await loadEngine(main("ai_sim.wasm"));
   const engine = new Engine(), sockets = new Set(), posts = [];
@@ -39,7 +42,7 @@ export async function startServer({ port = 0, program, host = "127.0.0.1" } = {}
     "/api/peers": () => [],
   };
   const server = createServer((req, res) => {
-    const url = new URL(req.url, "http://x"), send = (code, type, body) => { res.writeHead(code, { "content-type": type }); res.end(body); };
+    const url = new URL(req.url, "http://x"), send = (code, type, body) => { res.writeHead(code, { "content-type": type, "content-security-policy": CSP }); res.end(body); };
     const json = o => send(o.conflict ? 409 : o.ok === false ? 400 : 200, "application/json", JSON.stringify(o));
     if (req.method === "GET" && FILES[url.pathname]) return send(200, FILES[url.pathname][1], main(FILES[url.pathname][0]));
     if (req.method === "GET" && get[url.pathname]) return json(get[url.pathname](url.searchParams));

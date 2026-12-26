@@ -121,11 +121,11 @@ static void local_drive(obj_inst_t *o, int i1, int i5, int i16, int e1, int e5, 
 // eval functions (slot indices match the slot_def arrays below)
 // --------------------------------------------------------------------------
 static void ev_binin(obj_inst_t *o, float dt) { (void)dt;  // slots: pin,pull,invert,biInst,out
-    int pin = (int)o->slots[0].v.f;
+    int pin = whole(o->slots[0].v.f);
     bool level = (pin >= 0) ? (gpio_get_level(pin) != 0) : false;
     bool out = o->slots[2].v.b ? !level : level;           // invert for active-low wiring
     o->slots[4].v.b = out;
-    int bi = (int)o->slots[3].v.f;
+    int bi = whole(o->slots[3].v.f);
     if (bi >= 0) bacnet_pub_bi(bi, out);
 }
 static void ev_anain(obj_inst_t *o, float dt) { (void)dt;   // slots: pin,aiInst,out
@@ -133,7 +133,7 @@ static void ev_anain(obj_inst_t *o, float dt) { (void)dt;   // slots: pin,aiInst
         int raw = 0;
         if (adc_oneshot_read(s_adc, o->hw_aux, &raw) == ESP_OK) o->slots[2].v.f = (float)raw;
     }
-    int ai = (int)o->slots[1].v.f;
+    int ai = whole(o->slots[1].v.f);
     if (ai >= 0) bacnet_pub_ai(ai, o->slots[2].v.f);
 }
 // ---- Network data sharing (v1.6.0) ----
@@ -211,7 +211,7 @@ static void ev_mv(obj_inst_t *o, float dt) {
     o->slots[3].v.b = (o->state[1] != 0.0f);
 }
 static void ev_ramp(obj_inst_t *o, float dt) {
-    float mn=o->slots[0].v.f, mx=o->slots[1].v.f, per=o->slots[2].v.f; int mode=(int)o->slots[3].v.f;
+    float mn=o->slots[0].v.f, mx=o->slots[1].v.f, per=o->slots[2].v.f; int mode=whole(o->slots[3].v.f);
     if (!o->slots[4].v.b) { o->state[0]=0; o->slots[5].v.f=mn; return; }
     if (per < 1.0f) per = 1.0f;
     o->state[0] += dt*1000.0f;
@@ -268,7 +268,7 @@ static void ev_boolsw(obj_inst_t *o, float dt) {    // slots: sel,whenTrue,whenF
     (void)dt; o->slots[3].v.b = o->slots[0].v.b ? o->slots[1].v.b : o->slots[2].v.b;
 }
 static void ev_select(obj_inst_t *o, float dt) {    // slots: sel,in0,in1,in2,in3,out
-    (void)dt; int i=(int)(o->slots[0].v.f + 0.5f); if (i<0) i=0; if (i>3) i=3;
+    (void)dt; int i=whole(o->slots[0].v.f + 0.5f); if (i<0) i=0; if (i>3) i=3;
     o->slots[5].v.f = o->slots[1+i].v.f;
 }
 static void ev_hyst(obj_inst_t *o, float dt) {      // slots: highLimit,lowLimit,in,out ; state[0]=q
@@ -289,7 +289,7 @@ static void ev_reset(obj_inst_t *o, float dt) {     // slots: inLow,inHigh,outLo
 static void ev_curve(obj_inst_t *o, float dt) {
     (void)dt;
     float in = o->slots[0].v.f;
-    int n = (int)o->slots[2].v.f;
+    int n = whole(o->slots[2].v.f);
     if (n < 2)  n = 2;
     if (n > 15) n = 15;
     #define CX(k) (o->slots[3 + 2*(k)].v.f)
@@ -329,7 +329,7 @@ static void ev_tstat(obj_inst_t *o, float dt) {     // slots: cv,sp,diff,action,
 static void ev_seqlin(obj_inst_t *o, float dt) {    // slots: in,inMin,inMax,numOut,out1..out4
     (void)dt;
     float in=o->slots[0].v.f, lo=o->slots[1].v.f, hi=o->slots[2].v.f;
-    int n=(int)o->slots[3].v.f;
+    int n=whole(o->slots[3].v.f);
     if (n < 1) n = 1;
     if (n > 4) n = 4;
     float span = hi - lo;
@@ -342,7 +342,7 @@ static void ev_seqlin(obj_inst_t *o, float dt) {    // slots: in,inMin,inMax,num
         o->slots[4+k].v.b = (k < active);
 }
 static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
-    int pin = (int)o->slots[0].v.f, bo = (int)o->slots[1].v.f;
+    int pin = whole(o->slots[0].v.f), bo = whole(o->slots[1].v.f);
     float v1 = o->slots[2].v.b?1:0, v5 = o->slots[4].v.b?1:0, v16 = o->slots[6].v.b?1:0;
     float relq = o->slots[8].v.b?1:0, eff; int ap;
     if (bo >= 0) bac_drive(o, BAC_PT_BO, bo, 2,4,6, 3,5,7, v1,v5,v16, relq, &eff, &ap);
@@ -358,7 +358,7 @@ static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,
 // Temperature types read in degC; 0-10 V and 4-20 mA scale to scaleLow..scaleHigh.
 // On a fault, out holds the last good value and `fault` goes true so logic can react.
 static void ev_uniin(obj_inst_t *o, float dt) { (void)dt;
-    int ch = (int)o->slots[0].v.f, sig = (int)o->slots[1].v.f;
+    int ch = whole(o->slots[0].v.f), sig = whole(o->slots[1].v.f);
     float lo = o->slots[2].v.f, hi = o->slots[3].v.f, v = 0;
     bool ok = ch >= 1 && ch <= BOARD_UI_COUNT && board_ui_read(ch, (ui_sig_t)sig, &v);
     if (ok) {
@@ -367,17 +367,17 @@ static void ev_uniin(obj_inst_t *o, float dt) { (void)dt;
         o->slots[7].v.f = v + o->slots[4].v.f;
     }
     o->slots[8].v.b = !ok;
-    int ai = (int)o->slots[5].v.f;
+    int ai = whole(o->slots[5].v.f);
     if (ai >= 0) bacnet_pub_ai(ai, o->slots[7].v.f);
 }
 static void ev_unict(obj_inst_t *o, float dt) { (void)dt;   // slots: ch,invert,biInst,out
-    int ch = (int)o->slots[0].v.f, bi = (int)o->slots[2].v.f;
+    int ch = whole(o->slots[0].v.f), bi = whole(o->slots[2].v.f);
     bool closed = ch >= 1 && ch <= BOARD_UI_COUNT && board_ui_contact(ch);
     o->slots[3].v.b = o->slots[1].v.b ? !closed : closed;
     if (bi >= 0) bacnet_pub_bi(bi, o->slots[3].v.b);
 }
 static void ev_bdao(obj_inst_t *o, float dt) { (void)dt;    // ch,aoInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
-    int ch = (int)o->slots[0].v.f, ao = (int)o->slots[1].v.f;
+    int ch = whole(o->slots[0].v.f), ao = whole(o->slots[1].v.f);
     float eff; int ap;
     if (ao >= 0) bac_drive(o, BAC_PT_AO, ao, 2,4,6, 3,5,7, o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f,
                            o->slots[8].v.f, &eff, &ap);
@@ -390,7 +390,7 @@ static void ev_bdao(obj_inst_t *o, float dt) { (void)dt;    // ch,aoInst,in1,en1
     o->slots[10].v.f = (float)ap;
 }
 static void ev_bddo(obj_inst_t *o, float dt) { (void)dt;    // ch,boInst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
-    int ch = (int)o->slots[0].v.f, bo = (int)o->slots[1].v.f;
+    int ch = whole(o->slots[0].v.f), bo = whole(o->slots[1].v.f);
     float v1 = o->slots[2].v.b?1:0, v5 = o->slots[4].v.b?1:0, v16 = o->slots[6].v.b?1:0;
     float relq = o->slots[8].v.b?1:0, eff; int ap;
     if (bo >= 0) bac_drive(o, BAC_PT_BO, bo, 2,4,6, 3,5,7, v1,v5,v16, relq, &eff, &ap);
@@ -403,7 +403,7 @@ static void ev_bddo(obj_inst_t *o, float dt) { (void)dt;    // ch,boInst,in1,en1
 // ---- BACnet objects ----
 static void ev_bacsrv(obj_inst_t *o, float dt) { (void)dt; o->slots[4].v.b = bacnet_bridge_running(); }
 static void ev_bacav(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
-    int inst = (int)o->slots[0].v.f;
+    int inst = whole(o->slots[0].v.f);
     float eff; int ap;
     bac_drive(o, BAC_PT_AV, inst, 1,3,5, 2,4,6,
               o->slots[1].v.f, o->slots[3].v.f, o->slots[5].v.f, o->slots[7].v.f, &eff, &ap);
@@ -411,7 +411,7 @@ static void ev_bacav(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,e
     o->slots[9].v.f = (float)ap;
 }
 static void ev_bacbv(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,en1,in5,en5,in16,en16,relinqDef,out,prio
-    int inst = (int)o->slots[0].v.f;
+    int inst = whole(o->slots[0].v.f);
     float eff; int ap;
     bac_drive(o, BAC_PT_BV, inst, 1,3,5, 2,4,6,
               o->slots[1].v.b?1:0, o->slots[3].v.b?1:0, o->slots[5].v.b?1:0, o->slots[7].v.b?1:0, &eff, &ap);
@@ -420,7 +420,7 @@ static void ev_bacbv(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,e
 }
 static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
     if (!o->hw || !o->hw2) return;
-    int n = (int)o->slots[1].v.f; if (n < 1) n = 1; if (n > 16) n = 16;
+    int n = whole(o->slots[1].v.f); if (n < 1) n = 1; if (n > 16) n = 16;
     uint8_t r=clamp255(o->slots[2].v.f), g=clamp255(o->slots[3].v.f), b=clamp255(o->slots[4].v.f);
     uint8_t buf[48];
     for (int i = 0; i < n; i++) { buf[i*3]=g; buf[i*3+1]=r; buf[i*3+2]=b; }   // WS2812 GRB order
@@ -433,7 +433,7 @@ static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
 // bind / unbind
 // --------------------------------------------------------------------------
 static esp_err_t bd_gpio(obj_inst_t *o, gpio_mode_t mode) {
-    int pin = (int)o->slots[0].v.f;
+    int pin = whole(o->slots[0].v.f);
     if (pin < 0) return ESP_OK;   // pin = -1 => object disabled (no HW), not an error
     gpio_config_t c = {
         .pin_bit_mask = 1ULL << pin, .mode = mode,
@@ -442,9 +442,9 @@ static esp_err_t bd_gpio(obj_inst_t *o, gpio_mode_t mode) {
     return gpio_config(&c);
 }
 static esp_err_t bd_binin(obj_inst_t *o) {
-    int pin = (int)o->slots[0].v.f;
+    int pin = whole(o->slots[0].v.f);
     if (pin < 0) return ESP_OK;   // pin = -1 => disabled
-    int pull = (int)o->slots[1].v.f;                       // 0=none, 1=up, 2=down
+    int pull = whole(o->slots[1].v.f);                       // 0=none, 1=up, 2=down
     gpio_config_t c = {
         .pin_bit_mask = 1ULL << pin, .mode = GPIO_MODE_INPUT,
         .pull_up_en   = (pull == 1) ? GPIO_PULLUP_ENABLE   : GPIO_PULLUP_DISABLE,
@@ -456,7 +456,7 @@ static esp_err_t bd_binin(obj_inst_t *o) {
 static esp_err_t bd_binout(obj_inst_t *o) { return bd_gpio(o, GPIO_MODE_OUTPUT); }
 
 static esp_err_t bd_anain(obj_inst_t *o) {
-    int pin = (int)o->slots[0].v.f;
+    int pin = whole(o->slots[0].v.f);
     if (pin < 0) return ESP_OK;   // pin = -1 => disabled
     int ch = adc_channel_for(pin);
     if (ch < 0) return ESP_ERR_INVALID_ARG;
@@ -468,7 +468,7 @@ static esp_err_t bd_anain(obj_inst_t *o) {
 }
 
 static esp_err_t bd_rgb(obj_inst_t *o) {
-    int pin = (int)o->slots[0].v.f;
+    int pin = whole(o->slots[0].v.f);
     if (pin < 0) return ESP_OK;   // pin = -1 => disabled
     rmt_tx_channel_config_t cc = {
         .clk_src = RMT_CLK_SRC_DEFAULT, .gpio_num = pin,
@@ -507,7 +507,7 @@ static const slot_def_t sd_anaout[] = {{"pin",DIR_CONFIG,VT_FLOAT,25},{"aoInst",
                                        {"out",DIR_OUT,VT_FLOAT,0},{"prio",DIR_OUT,VT_FLOAT,0},
                                        {"units",DIR_CONFIG,VT_FLOAT,62}};
 static void ev_anaout(obj_inst_t *o, float dt) { (void)dt;
-    int ao = (int)o->slots[1].v.f;
+    int ao = whole(o->slots[1].v.f);
     float relq = o->slots[8].v.f, eff; int ap;
     if (ao >= 0) bac_drive(o, BAC_PT_AO, ao, 2,4,6, 3,5,7,
                            o->slots[2].v.f, o->slots[4].v.f, o->slots[6].v.f, relq, &eff, &ap);
@@ -810,7 +810,7 @@ int obj_type_index(const char *name) {
     return -1;
 }
 int slot_index(const obj_type_t *t, const char *name) {
-    if (!t) return -1;
+    if (!t || !name) return -1;
     for (int i = 0; i < t->slot_count; i++) if (strcmp(t->slots[i].name, name) == 0) return i;
     // back-compat: the Multivibrator output was once named "q" (now "out")
     if (!strcmp(t->name, "Multivibrator") && !strcmp(name, "q")) return slot_index(t, "out");
@@ -842,18 +842,18 @@ void objects_unbind(program_t *p) {
 
 static bool output_in_use(const program_t *np, uint8_t type, int addr) {
     for (uint16_t i = 0; i < np->obj_count; i++)
-        if (np->objs[i].type == type && (int)np->objs[i].slots[0].v.f == addr) return true;
+        if (np->objs[i].type == type && whole(np->objs[i].slots[0].v.f) == addr) return true;
     return false;
 }
 void objects_release_output(const obj_inst_t *o, const program_t *np) {
     if (o->type == OBJ_TYPE_SCRIPT) return;
     const char *n = TYPES[o->type].name;
-    int addr = (int)o->slots[0].v.f;          // pin or board channel: slot 0 of every output
+    int addr = whole(o->slots[0].v.f);          // pin or board channel: slot 0 of every output
     if (!strcmp(n, "BinaryOutput")) {
         // the pin may also have been given to another object type
         for (uint16_t i = 0; i < np->obj_count; i++) {
             int ps = pin_slot(obj_type_of(&np->objs[i]));
-            if (ps >= 0 && (int)np->objs[i].slots[ps].v.f == addr) return;
+            if (ps >= 0 && whole(np->objs[i].slots[ps].v.f) == addr) return;
         }
         if (addr >= 0) gpio_set_level(addr, 0);
     }

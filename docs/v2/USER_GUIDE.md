@@ -523,8 +523,10 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 ## 10. HTTP / WebSocket API
 
 The wiresheet is built entirely on these endpoints; you can drive the device from
-your own tools the same way. Pages from another address can only read `/api/meta`,
-`/api/program` and `/api/slotval`; see [Security](SECURITY.md).
+your own tools the same way. Pages from another local address can only read `/api/meta`,
+`/api/program` and `/api/slotval`. Changes can get `401` (device token missing or wrong), `403` (from
+another page, or the unit was opened by an outside name), `413` (too large) or `429` (too many);
+see [Security](SECURITY.md).
 
 | Method & path | Purpose |
 | --- | --- |

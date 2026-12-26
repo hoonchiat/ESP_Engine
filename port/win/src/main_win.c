@@ -53,6 +53,9 @@ static void print_console_help(void) {
         "  exec            scan execution order\n"
         "  peers           discovered + manual peer units\n"
         "  scan [ms]       show, or set, the scan period\n"
+        "  auth            is a device token set? (writes from the network then need it)\n"
+        "  auth set TOKEN  set it; auth clear removes it\n"
+        "  bacpw PASSWORD  let BACnet restart or silence this unit with this password; bacpw - removes it\n"
         "  quit, exit      stop the soft-controller\n");
 }
 
@@ -102,6 +105,15 @@ static void console_loop(void) {
             } else {
                 printf("scan=%u ms\n", (unsigned)engine_get_scan_ms());
             }
+        } else if (!strcmp(cmd,"auth")) {
+            const char *tok = arg && !strncmp(arg, "set ", 4) ? trim(arg + 4) : NULL, *why = tok ? auth_weak_reason(tok) : NULL;
+            if (why)                             printf("auth: rejected - token %s\n", why);
+            else if (tok && auth_set(tok))       printf("auth: could not be saved\n");
+            else if (arg && !strcmp(arg, "clear") && auth_clear()) printf("auth: could not be saved\n");
+            else                                 printf("auth: %s\n", auth_enabled() ? "set" : "none");
+        } else if (!strcmp(cmd,"bacpw") && arg && *arg) {
+            esp_err_t e = bacnet_bridge_set_dm_password(strcmp(arg, "-") ? arg : "");
+            printf("bacpw: %s\n", e ? "could not be saved" : bacnet_bridge_has_dm_password() ? "set" : "none");
         } else if (!strcmp(cmd,"quit") || !strcmp(cmd,"exit")) {
             engine_save_retained();
             printf("stopping.\n");
@@ -158,6 +170,8 @@ int main(int argc, char **argv) {
             printf("web UI:  http://<this-host-ip>:%u/   (LAN - bound all interfaces)\n", (unsigned)port);
         }
         printf("note:    Windows Firewall may prompt to allow inbound connections.\n");
+        if (!auth_enabled())
+            printf("warning: anyone on this network can change the program; type  auth set <token>\n");
     } else {
         printf("web UI:  http://127.0.0.1:%u/   (loopback only; --bind any for LAN)\n", (unsigned)port);
     }

@@ -89,6 +89,7 @@ function authIconSvg(open) {
 function updateAuthIcon() {
   const b = document.getElementById("btnAuth");
   if (!b) return;
+  b.onclick = promptForToken;
   let open, color, title;
   if (authState === "locked")     { open = false; color = "var(--good)"; title = "Device token set — you’re authorized (click to change)"; }
   else if (authState === "needs") { open = true;  color = "var(--out)"; title = "Token required for changes — click to enter"; }
@@ -475,7 +476,7 @@ function applyLive(list) {
     // program-load seed. Without this, every drag frame rebuilds nodes from the
     // seed values (prio->0, outputs->default) and only the next ~4 Hz /ws frame
     // corrects them -- the "other objects' values change while moving" flicker.
-    n.vals[it.slot] = (sd.type === "bool") ? !!it.v : it.v;
+    n.vals[sd.name] = (sd.type === "bool") ? !!it.v : it.v;
     const el = layerNodes.querySelector(`text[data-live="${it.id}/${it.slot}"]`);
     if (el) el.textContent = el.dataset.name + "=" + fmt(it.v, sd.type);
     if (it.slot === "fault" && isScript(n.type) && nodeEls.get(n)) nodeEls.get(n).classList.toggle("fault", !!it.v);
@@ -596,7 +597,7 @@ function renderLibrary() {
     types.forEach(t => {
       const d = document.createElement("div");
       d.className = "lib-item cat-" + g; d.draggable = true;
-      d.innerHTML = `<span class="dot"></span>${t.name}`;
+      d.innerHTML = `<span class="dot"></span>`; d.append(t.name);
       d.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/type", t.name); e.dataTransfer.effectAllowed = "copy"; });
       body.appendChild(d);
     });

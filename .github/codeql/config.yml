@@ -1,0 +1,9 @@
+name: ESP_Engine
+queries:
+  - uses: security-and-quality
+paths-ignore:
+  - main/ai.js                    # built from agent/, which is analysed itself
+  - main/ide.js
+  - port/win/src/assets_win.c     # the page as bytes
+  - port/win/src/assets_ai_win.c
+  - port/win/third_party          # cJSON as published

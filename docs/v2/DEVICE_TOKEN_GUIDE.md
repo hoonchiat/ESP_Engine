@@ -144,6 +144,10 @@ lock icon → paste the new one → Save) and on any peer units in the same grou
   different tokens.
 - **Save the token somewhere safe.** It is shown only when you create it. If you lose
   it, set a new one with `auth set` (job ①).
+- **Ten wrong tokens in a row** make the unit refuse that computer's changes for 30 seconds. Wait, then
+  enter the right one.
+- **The Windows program** takes the same commands, `auth`, `auth set <token>` and `auth clear`, in its
+  console window.
 - **Reads are always open.** Viewing the dashboard, watching live values, and BACnet
   reads work with or without a token. The token only gates **changes**.
 - **This protects your local network, not the internet.** The token stops casual

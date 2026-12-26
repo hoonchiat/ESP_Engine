@@ -1,0 +1,9 @@
+# Monthly pull requests for the pinned GitHub actions and the build tools of the page.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: npm
+    directory: /agent
+    schedule: { interval: monthly }

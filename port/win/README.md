@@ -98,7 +98,7 @@ A copy you built yourself is `build-win\web_engine.exe`.
 |--------|---------|
 | `--port N` | HTTP / WebSocket listen port (default **8080**). |
 | `--bind loopback` | Listen on **127.0.0.1 only** (default). Windows Firewall never prompts. |
-| `--bind any` (or `lan`, `0.0.0.0`) | Listen on **all interfaces** — LAN browser access and cross-device peer sharing. Windows Firewall may prompt to allow inbound connections the first time. |
+| `--bind any` (or `lan`, `0.0.0.0`) | Listen on **all interfaces** — LAN browser access and cross-device peer sharing. Windows Firewall may prompt to allow inbound connections the first time. Set a device token first: `auth set <token>` in the console. |
 | `--bind <ipv4>` | Listen on one specific local interface address. |
 | `--help`, `-h` | Usage. |
 
@@ -116,6 +116,9 @@ live            live slot values (one snapshot)
 exec            scan execution order
 peers           discovered + manual peer units
 scan [ms]       show, or set, the scan period
+auth            is a device token set?
+auth set TOKEN  set the device token; auth clear removes it
+bacpw PASSWORD  let BACnet restart or silence this unit with this password; bacpw - removes it
 quit, exit      stop the soft-controller
 ```
 

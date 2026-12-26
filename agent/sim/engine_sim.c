@@ -108,35 +108,36 @@ static double num(const cJSON *o, const char *k, double d) {
     const cJSON *v = cJSON_GetObjectItem(o, k);
     return cJSON_IsNumber(v) ? v->valuedouble : d;
 }
+static long long clip(double v) { return v > -2e9 && v < 2e9 ? (long long)v : -1; }
 static double as_num(const cJSON *v) { return cJSON_IsBool(v) ? cJSON_IsTrue(v) : v ? v->valuedouble : 0; }
 
 static const char *apply_event(const cJSON *e) {
     static char err[160];
     const cJSON *a;
     if ((a = cJSON_GetObjectItem(e, "ui"))) {
-        int ch = (int)as_num(cJSON_GetArrayItem(a, 0));
+        int ch = (int)clip(as_num(cJSON_GetArrayItem(a, 0)));
         const cJSON *v = cJSON_GetArrayItem(a, 1);
         if (ch < 1 || ch > BOARD_UI_COUNT) return "event: bad UI channel";
         s_ui_fault[ch] = cJSON_IsNull(v);
         if (!s_ui_fault[ch]) s_ui[ch] = (float)as_num(v);
     }
     if ((a = cJSON_GetObjectItem(e, "contact"))) {
-        int ch = (int)as_num(cJSON_GetArrayItem(a, 0));
+        int ch = (int)clip(as_num(cJSON_GetArrayItem(a, 0)));
         if (ch < 1 || ch > BOARD_UI_COUNT) return "event: bad UI channel";
         s_contact[ch] = as_num(cJSON_GetArrayItem(a, 1)) != 0;
     }
-    if ((a = cJSON_GetObjectItem(e, "pin"))) hwsim_set_pin((int)as_num(cJSON_GetArrayItem(a, 0)), as_num(cJSON_GetArrayItem(a, 1)) != 0);
+    if ((a = cJSON_GetObjectItem(e, "pin"))) hwsim_set_pin((int)clip(as_num(cJSON_GetArrayItem(a, 0))), as_num(cJSON_GetArrayItem(a, 1)) != 0);
     if ((a = cJSON_GetObjectItem(e, "bac"))) {
         const char *k = cJSON_GetStringValue(cJSON_GetArrayItem(a, 0));
         const cJSON *v = cJSON_GetArrayItem(a, 2);
         int pt = !k ? -1 : !strcmp(k, "AV") ? BAC_PT_AV : !strcmp(k, "BV") ? BAC_PT_BV :
                  !strcmp(k, "BO") ? BAC_PT_BO : !strcmp(k, "AO") ? BAC_PT_AO : -1;
         if (pt < 0) return "event: bad BACnet point";
-        bacnet_cmd((bac_pt_t)pt, (int)as_num(cJSON_GetArrayItem(a, 1)), 8, (float)as_num(v), cJSON_IsNull(v));
+        bacnet_cmd((bac_pt_t)pt, (int)clip(as_num(cJSON_GetArrayItem(a, 1))), 8, (float)as_num(v), cJSON_IsNull(v));
     }
     if ((a = cJSON_GetObjectItem(e, "slot"))) {
         const char *sl = cJSON_GetStringValue(cJSON_GetArrayItem(a, 1));
-        if (!sl || engine_set_slot((uint16_t)as_num(cJSON_GetArrayItem(a, 0)), sl,
+        if (!sl || engine_set_slot((uint16_t)clip(as_num(cJSON_GetArrayItem(a, 0))), sl,
                                    as_num(cJSON_GetArrayItem(a, 2)), err, sizeof err) != ESP_OK)
             return sl ? err : "event: bad slot";
     }
@@ -157,7 +158,7 @@ static void init(void) {
     s_lock = xSemaphoreCreateMutex();
     objects_init();
     s_prog = calloc(1, sizeof(program_t));
-    s_prog->scan_ms = 50;
+    if (s_prog) s_prog->scan_ms = 50;
 }
 
 static void run(const cJSON *rq) {
@@ -179,7 +180,7 @@ static void run(const cJSON *rq) {
     if (!w) { fail("out of memory"); return; }
     const cJSON *e;
     cJSON_ArrayForEach(e, watch) {
-        w[n].id = (uint16_t)as_num(cJSON_GetArrayItem(e, 0));
+        w[n].id = (uint16_t)clip(as_num(cJSON_GetArrayItem(e, 0)));
         const obj_inst_t *o = find_obj(s_prog, w[n].id);
         const char *sl = cJSON_GetStringValue(cJSON_GetArrayItem(e, 1));
         w[n].slot = o && sl ? slot_index(obj_type_of(o), sl) : -1;
@@ -231,16 +232,16 @@ static void edit(cJSON *j) {                          // the operations of POST 
     char err[160] = "";
     esp_err_t e = ESP_FAIL;
     const char *op = cJSON_GetStringValue(cJSON_GetObjectItem(j, "op"));
-    uint16_t id = (uint16_t)num(j, "id", 0);
+    uint16_t id = (uint16_t)clip(num(j, "id", 0));
     cJSON *lk = cJSON_GetObjectItem(j, "link");
     if (!op) snprintf(err, sizeof err, "missing op");
     else if (!strcmp(op, "addObj"))  e = engine_add_object(cJSON_GetObjectItem(j, "obj"), err, sizeof err);
     else if (!strcmp(op, "delObj"))  e = engine_del_object(id, err, sizeof err);
     else if (!strcmp(op, "addLink")) e = engine_add_link(lk, err, sizeof err);
-    else if (!strcmp(op, "delLink")) e = engine_del_link((uint16_t)num(lk, "dst", 0), cJSON_GetStringValue(cJSON_GetObjectItem(lk, "dstSlot")), err, sizeof err);
-    else if (!strcmp(op, "move"))    e = engine_move_object(id, (int)num(j, "x", 0), (int)num(j, "y", 0), err, sizeof err);
+    else if (!strcmp(op, "delLink")) e = engine_del_link((uint16_t)clip(num(lk, "dst", 0)), cJSON_GetStringValue(cJSON_GetObjectItem(lk, "dstSlot")), err, sizeof err);
+    else if (!strcmp(op, "move"))    e = engine_move_object(id, (int)clip(num(j, "x", 0)), (int)clip(num(j, "y", 0)), err, sizeof err);
     else if (!strcmp(op, "rename"))  e = engine_rename_object(id, cJSON_GetStringValue(cJSON_GetObjectItem(j, "name")), err, sizeof err);
-    else if (!strcmp(op, "scan"))    e = engine_set_scan_ms((uint32_t)num(j, "ms", 50));
+    else if (!strcmp(op, "scan"))    e = engine_set_scan_ms((uint32_t)clip(num(j, "ms", 50)));
     reply(e, err);
 }
 
@@ -263,15 +264,15 @@ static void call(cJSON *rq) {
         char *j = cJSON_PrintUnformatted(cJSON_GetObjectItem(rq, "program"));
         if (!j) { fail("bad request"); return; }
         reply(cmd[0] == 'a' ? engine_apply_json(j, strlen(j), err, sizeof err)
-                            : engine_update_json(j, strlen(j), (long long)num(rq, "rev", -1), err, sizeof err), err);
+                            : engine_update_json(j, strlen(j), (long long)clip(num(rq, "rev", -1)), err, sizeof err), err);
         free(j);
     }
     else if (!strcmp(cmd, "edit"))    edit(cJSON_GetObjectItem(rq, "body"));
-    else if (!strcmp(cmd, "expr"))    reply(engine_set_expr((uint16_t)num(rq, "id", 0), cJSON_GetStringValue(cJSON_GetObjectItem(rq, "expr")), err, sizeof err), err);
+    else if (!strcmp(cmd, "expr"))    reply(engine_set_expr((uint16_t)clip(num(rq, "id", 0)), cJSON_GetStringValue(cJSON_GetObjectItem(rq, "expr")), err, sizeof err), err);
     else if (!strcmp(cmd, "program")) raw_json(engine_program_json());
     else if (!strcmp(cmd, "live"))    raw_json(engine_live_json());
     else if (!strcmp(cmd, "scripts")) raw_json(engine_scripts_json());
-    else if (!strcmp(cmd, "scriptlive")) raw_json(engine_script_live_json((uint16_t)num(rq, "id", 0)));
+    else if (!strcmp(cmd, "scriptlive")) raw_json(engine_script_live_json((uint16_t)clip(num(rq, "id", 0))));
     else if (!strcmp(cmd, "script")) {                // POST /api/script
         const cJSON *b = cJSON_GetObjectItem(rq, "body");
         const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(b, "name"));
