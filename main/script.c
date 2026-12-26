@@ -38,9 +38,10 @@ static const int8_t EFFECT[] = { OPS(X) };
 #undef X
 #define INS(op, arg) ((uint32_t)(op) | (uint32_t)(arg) << 8)
 
-// Built-in functions. args: f float, i int, n either (all int -> int result), b bool, t timer variable
+// Built-in functions. args: f float, i int, n either (all int -> int result), b bool, t timer variable, h retain int variable
 typedef enum { F_ABS, F_MIN, F_MAX, F_CLAMP, F_SCALE, F_SQRT, F_POW, F_EXP, F_LN, F_LOG10, F_SIN, F_COS, F_TAN, F_ATAN2,
-  F_FLOOR, F_CEIL, F_ROUND, F_ONDELAY, F_OFFDELAY, F_PULSE, F_EVERY, F_RISING, F_FALLING, F_ELAPSED, F_RESET, F_UPTIME, F_CHANGED, F_CHANGEDBY } fn_t;
+  F_FLOOR, F_CEIL, F_ROUND, F_ONDELAY, F_OFFDELAY, F_PULSE, F_EVERY, F_RISING, F_FALLING, F_ELAPSED, F_RESET, F_UPTIME, F_CHANGED, F_CHANGEDBY,
+  F_DEWPOINT, F_WETBULB, F_ENTHALPY, F_MEDIAN, F_PID, F_HYSTERESIS, F_MINONOFF, F_RAMP, F_PWM, F_SMOOTH, F_STALE, F_RUNHOURS } fn_t;
 static const struct { const char *name, *args; char ret; } FN[] = {
   {"abs","n",'n'}, {"min","nn",'n'}, {"max","nn",'n'}, {"clamp","nnn",'n'}, {"scale","fffff",'f'}, {"sqrt","f",'f'}, {"pow","ff",'f'},
   {"exp","f",'f'}, {"ln","f",'f'}, {"log10","f",'f'}, {"sin","f",'f'}, {"cos","f",'f'}, {"tan","f",'f'}, {"atan2","ff",'f'},
@@ -48,7 +49,11 @@ static const struct { const char *name, *args; char ret; } FN[] = {
   {"on_delay","tbf",'b'}, {"off_delay","tbf",'b'}, {"pulse","tbf",'b'}, {"every","tf",'b'}, {"rising","tb",'b'}, {"falling","tb",'b'},
   {"elapsed","t",'f'}, {"reset","t",'v'}, {"uptime","",'i'},
   {"changed","n",'b'}, {"changed by","nnn",'b'},          // the second is changed(x, amount); its name cannot be typed
+  {"dewpoint","ff",'f'}, {"wetbulb","ff",'f'}, {"enthalpy","ff",'f'}, {"median","nnn",'n'},
+  {"pid","tfffff",'f'}, {"hysteresis","tfff",'b'}, {"min_on_off","tbff",'b'}, {"ramp","tff",'f'}, {"pwm","tff",'b'},
+  {"smooth","tff",'f'}, {"stale","tff",'b'}, {"run_hours","hb",'f'},
 };
+#define TIMER_CELLS 4
 #define NFN ((int)(sizeof FN / sizeof FN[0]))
 
 typedef struct { char name[NAME_LEN]; uint8_t type; bool retain; uint16_t addr, len; } var_t;
@@ -234,11 +239,13 @@ static ty_t call_builtin(cc_t *c, int f) {
     if (n) { if (!is(c, ",")) { fail(c, "%s() needs more values", FN[f].name, 0); return T_VOID; } next(c); }
     if (is(c, ")")) { fail(c, "%s() needs more values", FN[f].name, 0); return T_VOID; }
     pos_t p = c->tok;
-    if (a[n] == 't') {
+    if (a[n] == 't' || a[n] == 'h') {
+      bool timer = a[n] == 't';
       sym_t *s = c->k == K_NAME ? find(c, c->s) : NULL;
-      if (!s || s->type != T_TIMER) { fail(c, "%s() needs a timer here, declared with: timer t;", FN[f].name, 0); return T_VOID; }
+      if (timer && (!s || s->type != T_TIMER)) { fail(c, "%s() needs a timer here, declared with: timer t;", FN[f].name, 0); return T_VOID; }
+      if (!timer && (!s || s->kind != S_VAR || s->type != T_INT || !s->retain)) { fail(c, "%s() needs a variable here, declared with: retain int seconds;", FN[f].name, 0); return T_VOID; }
       next(c);
-      if (s->len) { index_of(c); emit(c, O_PUSH, s->len); emit(c, O_FN, 254); c->depth--; emit(c, O_PUSH, s->addr); emit(c, O_FN, 255); c->depth--; }
+      if (s->len) { index_of(c); emit(c, O_PUSH, s->len); emit(c, O_FN, 254); c->depth--; emit(c, O_PUSH, s->addr); emit(c, O_FN, timer ? 255 : 253); c->depth--; }
       else emit(c, O_PUSH, s->addr);
     } else if (a[n] == 'n') {
       // min(3, 2.5): an int before the first float is converted where it lies
@@ -617,7 +624,7 @@ static void toplevel(cc_t *c, bool scan, bool bodies) {
       } else {
         int len = 0;
         if (take(c, "[")) { pos_t a = c->tok; len = constant(c, T_INT).i; if (len < 1 || len > 500) { fail_at(c, a, "an array can have 1 to 500 places", 0, 0); return; } need(c, "]"); }
-        if (scan) { s->retain = retain; s->len = (uint16_t)len; s->addr = (uint16_t)cells(c, (len ? len : 1) * (t == T_TIMER ? 2 : 1)); }
+        if (scan) { s->retain = retain; s->len = (uint16_t)len; s->addr = (uint16_t)cells(c, (len ? len : 1) * (t == T_TIMER ? TIMER_CELLS : 1)); }
         if (is(c, "=")) {
           if (len || t == T_TIMER) { fail(c, "set the values of '%s' in start()", n, 0); return; }
           next(c);
@@ -725,7 +732,21 @@ void script_log(const script_inst_t *s, char *out, size_t len) {
 static float fin(float x) { return isfinite(x) ? x : 0.0f; }   // no calculation leaves a NaN or infinity behind
 static int32_t to_int(float f) { return f >= 2147483520.0f ? INT32_MAX : f <= -2147483648.0f ? INT32_MIN : (int32_t)f; }
 
-// Timers: cell 0 = milliseconds, cell 1 = the input of the last call (bit 0), running (bit 1)
+// Moist air at sea level. Vapour pressure over water in hPa (Magnus), t in C, rh in %
+static float vapour(float t) { t = t < -80 ? -80 : t > 100 ? 100 : t; return 6.112f * expf(17.62f * t / (243.12f + t)); }
+static float vapour_rh(float t, float rh) { return vapour(t) * (rh < 0.1f ? 0.1f : rh > 100 ? 100 : rh) / 100; }
+#define AIR_HPA 1013.25f
+static float wetbulb(float t, float rh) {
+  const float k = 6.62e-4f * AIR_HPA;                  // psychrometer constant, moving air
+  float goal = vapour_rh(t, rh) + k * t, w = t;
+  for (int i = 0; i < 8; i++) { float e = vapour(w), q = 243.12f + w; w -= (e + k * w - goal) / (e * 17.62f * 243.12f / (q * q) + k); }   // Newton, from above
+  return w;
+}
+static double get_d(const cell_t *c) { double d; memcpy(&d, c, sizeof d); return d; }           // two cells, so that small steps are not lost
+static void   put_d(cell_t *c, double d) { memcpy(c, &d, sizeof d); }
+
+// Timers: cell 0 = milliseconds, cell 1 = the input of the last call (bit 0), running (bit 1).
+// The other functions with a memory use cells 1 to 3; cell 3 is 0 until the first call.
 static void builtin(script_inst_t *s, int f, cell_t *a, int ms) {
   bool fl = f >= 128; if (fl) f -= 128;
   cell_t *t = FN[f].args[0] == 't' ? &s->g[a[0].i] : NULL;
@@ -759,12 +780,47 @@ static void builtin(script_inst_t *s, int f, cell_t *a, int ms) {
     case F_RISING:   { int was = t[1].i & 1; t[1].i = a[1].i != 0; a[0].i = a[1].i && !was; break; }
     case F_FALLING:  { int was = t[1].i & 1; t[1].i = a[1].i != 0; a[0].i = !a[1].i && was; break; }
     case F_ELAPSED:  a[0].f = (float)t[0].i / 1000.0f; break;
-    case F_RESET:    t[0].i = t[1].i = 0; break;
+    case F_RESET:    memset(t, 0, TIMER_CELLS * sizeof *t); break;
     case F_CHANGED:  a[0].i = s->moved[a[0].i - s->p->vars[0].addr]; break;
     case F_CHANGEDBY: { int i = a[0].i - s->p->vars[0].addr; cell_t *h = &s->g[a[1].i]; bool in = s->p->ty[i] == T_INT;
                      float x = in ? (float)s->g[a[0].i].i : s->g[a[0].i].f;
                      if (!h[0].i) { h[0].i = 1; h[1].f = in ? (float)s->prev[i].i : s->prev[i].f; }
                      a[0].i = x != h[1].f && fabsf(x - h[1].f) >= a[2].f; if (a[0].i) h[1].f = x; break; }
+    case F_DEWPOINT: { float x = logf(vapour_rh(a[0].f, a[1].f) / 6.112f); a[0].f = fin(243.12f * x / (17.62f - x)); break; }
+    case F_WETBULB:  a[0].f = fin(wetbulb(a[0].f, a[1].f)); s->ops += 10; break;
+    case F_ENTHALPY: { float e = vapour_rh(a[0].f, a[1].f); if (e > 0.9f * AIR_HPA) e = 0.9f * AIR_HPA;
+                     a[0].f = fin(1.006f * a[0].f + 0.622f * e / (AIR_HPA - e) * (2501 + 1.86f * a[0].f)); break; }
+    case F_MEDIAN:   if (fl) { float x = a[0].f, y = a[1].f, z = a[2].f; a[0].f = x < y ? (y < z ? y : x < z ? z : x) : (x < z ? x : y < z ? z : y); }
+                     else { int32_t x = a[0].i, y = a[1].i, z = a[2].i; a[0].i = x < y ? (y < z ? y : x < z ? z : x) : (x < z ? x : y < z ? z : y); } break;
+    // t, setpoint, value, kp, ti, td. The integral is an int in 0.0000001 %, so that small steps add up
+    case F_PID: {    float dt = s->g[0].f, e = a[1].f - a[2].f, tf = a[5].f / 8;
+                     if (!t[3].i) { t[3].i = 1; t[2].f = a[2].f; }
+                     TICK();
+                     float d = tf > 0 ? -a[3].f * a[5].f * (a[2].f - t[2].f) / (tf + dt) : 0;       // on the measured value, smoothed
+                     t[2].f = tf > 0 ? t[2].f + (a[2].f - t[2].f) * dt / (tf + dt) : a[2].f;
+                     float pd = a[3].f * e + d, step = a[4].f > 0 ? a[3].f * e * dt / a[4].f : 0, out = pd + (float)t[1].i / 1e7f;
+                     if (a[4].f <= 0) t[1].i = 0;
+                     else if (!(out >= 100 && step > 0) && !(out <= 0 && step < 0)) {               // no windup
+                       double i = t[1].i + (double)step * 1e7; t[1].i = i < 0 ? 0 : i > 1e9 ? 1000000000 : (int32_t)lrint(i); }
+                     out = fin(pd + (float)t[1].i / 1e7f); a[0].f = out < 0 ? 0 : out > 100 ? 100 : out; break; }
+    // t, value, on, off: on above off for cooling, on below off for heating. Timer = time in this state
+    case F_HYSTERESIS: { bool up = a[2].f >= a[3].f, on = up ? a[1].f >= a[2].f : a[1].f <= a[2].f, off = up ? a[1].f <= a[3].f : a[1].f >= a[3].f;
+                     TICK(); if (on ? !t[1].i : off && t[1].i) { t[1].i = on; t[0].i = 0; } a[0].i = t[1].i; break; }
+    case F_MINONOFF: TICK(); if ((a[1].i != 0) != t[1].i && t[0].i >= SECS(a[t[1].i ? 2 : 3].f)) { t[1].i = a[1].i != 0; t[0].i = 0; } a[0].i = t[1].i; break;
+    case F_RAMP: {   double y = t[3].i ? get_d(t + 1) : 0, d = a[1].f - y, m = a[2].f > 0 ? (double)a[2].f * s->g[0].f : 0; t[3].i = 1; TICK();
+                     y = d > m ? y + m : d < -m ? y - m : a[1].f; put_d(t + 1, y); a[0].f = (float)y; break; }
+    // on at the start of each period; once off, it stays off until the next one
+    case F_PWM: {    int32_t per = SECS(a[2].f); if (t[3].i) TICK(); else t[3].i = 1;
+                     if (t[0].i >= per) { t[0].i = per && t[0].i - per < per ? t[0].i - per : 0; t[1].i = 0; }
+                     if (a[1].f < 100 && (float)t[0].i >= a[1].f / 100 * (float)per) t[1].i = 1;
+                     a[0].i = a[1].f >= 100 || !t[1].i; break; }
+    case F_SMOOTH: { double y = t[3].i ? get_d(t + 1) : a[1].f, dt = s->g[0].f; t[3].i = 1; TICK();
+                     y += a[2].f > 0 ? (a[1].f - y) * dt / (a[2].f + dt) : a[1].f - y; put_d(t + 1, y); a[0].f = (float)y; break; }
+    case F_STALE:    if (!t[3].i || t[1].f != a[1].f) { t[3].i = 1; t[1].f = a[1].f; t[0].i = 0; } else TICK(); a[0].i = t[0].i >= SECS(a[2].f); break;
+    // adds a second when a full second passes while running: exact on average, and nothing to remember but the total
+    case F_RUNHOURS: { cell_t *h = &s->g[a[0].i]; int32_t n = (int32_t)(s->up_ms / 1000 - (s->up_ms - ms) / 1000);
+                     if (a[1].i && h->i < INT32_MAX - n) h->i += n;
+                     a[0].f = (float)h->i / 3600.0f; break; }
     case F_UPTIME:   a[0].i = (int32_t)(s->up_ms / 1000); break;
   }
 }
@@ -829,7 +885,8 @@ static bool run(script_inst_t *s, int pc, int f, int ms) {
       case O_RETV: { cell_t v = sp[-1]; if (!nc) return true; sp = fp; *sp++ = v; pc = calls[--nc].pc; fp = calls[nc].fp; break; }
       case O_FN:
         if (a == 254) { sp--; if ((uint32_t)sp[-1].i >= (uint32_t)sp[0].i) goto range; break; }     // place in an array of timers
-        if (a == 255) { sp--; sp[-1].i = sp[0].i + 2 * sp[-1].i; break; }
+        if (a == 255) { sp--; sp[-1].i = sp[0].i + TIMER_CELLS * sp[-1].i; break; }
+        if (a == 253) { sp--; sp[-1].i += sp[0].i; break; }                                          // the same for ints
         { int n = (int)strlen(FN[a & 127].args); builtin(s, a, sp - n, ms); sp += (FN[a & 127].ret == 'v' ? 0 : 1) - n; } break;
       case O_PRS: put(s, p->text + a); break;
       case O_PRI: snprintf(b, sizeof b, "%ld", (long)(--sp)->i); put(s, b); break;
@@ -890,7 +947,7 @@ int script_ops(const script_inst_t *s) { return s->ops; }
 int script_var_count(const script_prog_t *p) { return p->nvars; }
 script_var_t script_var(const script_prog_t *p, int i) { const var_t *v = &p->vars[i]; return (script_var_t){ v->name, "vbift"[v->type], v->len, v->retain }; }
 double script_get(const script_inst_t *s, int i, int k) {
-  const var_t *v = &s->p->vars[i]; const cell_t *c = &s->g[v->addr + (v->type == T_TIMER ? 2 * k : k)];
+  const var_t *v = &s->p->vars[i]; const cell_t *c = &s->g[v->addr + (v->type == T_TIMER ? TIMER_CELLS * k : k)];
   if (s->set && i >= s->p->nslots - 1) {           // a value to retain, waiting for the first run
     int at = k; for (int j = s->p->nslots - 1; j < i; j++) at += s->p->vars[j].len ? s->p->vars[j].len : 1;
     if (s->set[at]) c = &s->kept[at];

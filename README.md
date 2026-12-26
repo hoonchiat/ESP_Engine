@@ -35,7 +35,7 @@ device joins your network on boot and serves the wiresheet at its IP.
   operators, functions, the `X`/`Y`/`Z`/`W` inputs and tunable params `a`–`d`, with
   worked HVAC / chiller / BMS examples.
 - **[Script Guide](docs/v2/SCRIPT_GUIDE.md)** — write your own object, step by step.
-  With 22 **[examples to copy](docs/v2/SCRIPT_EXAMPLES.md)** and the **[language reference](docs/v2/SCRIPT_LANGUAGE.md)**.
+  With 25 **[examples to copy](docs/v2/SCRIPT_EXAMPLES.md)** and the **[language reference](docs/v2/SCRIPT_LANGUAGE.md)**.
 - **[Control Engine](docs/v2/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
   the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/v2/PICS.md)** — protocol conformance statement.

@@ -220,7 +220,7 @@ for the full syntax, the params `a`–`d`, and the limit-guard table.
 
 The editor colours the text, suggests words and names, marks mistakes and shows live values.
 You can use one script in many objects, each with its own settings. See the
-**[Script Guide](SCRIPT_GUIDE.md)**, 22 [examples to copy](SCRIPT_EXAMPLES.md) and the
+**[Script Guide](SCRIPT_GUIDE.md)**, 25 [examples to copy](SCRIPT_EXAMPLES.md) and the
 [language reference](SCRIPT_LANGUAGE.md).
 
 ### Describe it to the AI

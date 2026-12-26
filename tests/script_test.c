@@ -36,7 +36,7 @@ static void fault(const char *src, int line, const char *part) {
 
 static void fuzz(unsigned seed, int rounds) {
   static const char *const W[] = {"input","output","config","retain","const","bool","int","float","timer","void","if","else","for","while","switch","case","default","break","continue","return",
-    "true","false","print","dt","start","loop","change","changed","a","b","c","f","min","clamp","on_delay","every","elapsed","scale","(",")","(",")","{","}","{","}","[","]",";",";",",","=","==","!=","<",">=","+","-","*","/","%","&&","||","!","?",":","+=","++","1","2.5","0","\"x\"","100000","3e9"};
+    "true","false","print","dt","start","loop","change","changed","pid","ramp","pwm","smooth","stale","median","wetbulb","run_hours","min_on_off","hysteresis","a","b","c","f","min","clamp","on_delay","every","elapsed","scale","(",")","(",")","{","}","{","}","[","]",";",";",",","=","==","!=","<",">=","+","-","*","/","%","&&","||","!","?",":","+=","++","1","2.5","0","\"x\"","100000","3e9"};
   static const char *const SEED[] = {
     "input bool a; config float b = 2; output float c \"doc\"; timer t; int x[5]; retain float r = 1; int f(int k) { return k > 0 ? f(k-1) + 1 : 0; } change() { if (changed(a) || changed(b, 0.5)) r += 1; } start() { r = r + 1; } loop() { for (int i = 0; i < 5; i++) { x[i] += i; if (i == 3) continue; } switch (x[1]) { case 1: c = 2; break; default: c = 3; case 4: c += b; } if (on_delay(t, a, 1.5)) c = f(9); else if (a) c = 1; else c = min(1, b); print(\"v \", c, a); }" };
   srand(seed);
@@ -106,6 +106,57 @@ int main(int argc, char **argv) {
     for (const char *i = "0110000"; *i; i++) { v[0].v.b = *i == '1'; script_run(s, v, 0.05f); int k = v[1].v.b * 8 + v[2].v.b * 4 + v[3].v.b * 2 + v[4].v.b; sprintf(got + strlen(got), "%x", k); }
     ok(!strcmp(got, "0ec9000"), got); script_delete(s); script_free(p);
   }
+  { // moist air: psychrometric tables at sea level
+    static const struct { float t, rh, dew, wet, h; } A[] = { {20, 50, 9.3f, 13.8f, 38.6f}, {30, 50, 18.4f, 22.0f, 64.3f}, {35, 40, 19.4f, 23.9f, 71.6f}, {24, 100, 24, 24, 72.0f}, {5, 80, 1.8f, 3.6f, 15.9f}, {25, 20, 0.5f, 12.5f, 35.0f} };
+    for (size_t i = 0; i < sizeof A / sizeof *A; i++) {
+      char src[200]; snprintf(src, sizeof src, "output float D, W, H; loop() { D = dewpoint(%g, %g); W = wetbulb(%g, %g); H = enthalpy(%g, %g); }", (double)A[i].t, (double)A[i].rh, (double)A[i].t, (double)A[i].rh, (double)A[i].t, (double)A[i].rh);
+      script_err_t e; script_prog_t *p = script_compile(src, &e); script_inst_t *s = script_new(p); slot_val_t v[MAX_SLOTS] = {0}; script_run(s, v, 0.05f);
+      char got[120]; snprintf(got, sizeof got, "air %g %g: %g %g %g", (double)A[i].t, (double)A[i].rh, (double)v[0].v.f, (double)v[1].v.f, (double)v[2].v.f);
+      ok(fabsf(v[0].v.f - A[i].dew) < 0.15f && fabsf(v[1].v.f - A[i].wet) < 0.25f && fabsf(v[2].v.f - A[i].h) < 0.5f, got); script_delete(s); script_free(p);
+    }
+    val("x = median(3, 1, 2);", 2); val("x = median(1, 2.5, 99);", 2.5); val("x = median(5, 5, -1);", 5); val("x = median(7, 9, 8.0);", 8); val("x = median(2, 3, 1);", 2);
+    val("x = wetbulb(-300, -5) > -1000 && wetbulb(1000, 500) < 2000 && dewpoint(20, 0) < -40 && enthalpy(500, 100) > 0 ? 1 : 0;", 1);
+  }
+  { // functions with a memory; 50 ms scans, inputs changed at scan k
+    script_err_t e; script_prog_t *p = script_compile("input float V; input bool C; output bool Hot, Cold, Comp, Pwm, Stale; output float Ramp, Smooth;\ntimer a, b, c, d, f, g, h[2];\n"
+      "loop() { Hot = hysteresis(a, V, 20, 22); Cold = hysteresis(b, V, 24, 22); Comp = min_on_off(c, C, 0.2, 0.3); Pwm = pwm(d, 25, 1); Stale = stale(f, V, 0.5); Ramp = ramp(h[1], V, 10); Smooth = smooth(g, V, 1); }", &e);
+    ok(p != NULL, e.msg); script_inst_t *s = script_new(p); slot_val_t v[MAX_SLOTS] = {0}; char comp[80] = "", pwm[80] = "", st[80] = "", hot[80] = "", cold[80] = "";
+    for (int k = 0; k < 40; k++) {
+      v[0].v.f = k < 5 ? 21 : k < 10 ? 24 : k < 15 ? 23 : k < 20 ? 22 : k < 25 ? 19 : 21; v[1].v.b = k < 7 || k > 30;
+      script_run(s, v, 0.05f);
+      strcat(hot, v[2].v.b ? "1" : "0"); strcat(cold, v[3].v.b ? "1" : "0"); strcat(comp, v[4].v.b ? "1" : "0"); strcat(pwm, v[5].v.b ? "1" : "0"); strcat(st, v[6].v.b ? "1" : "0");
+      if (k == 0) ok(fabsf(v[7].v.f - 0.5f) < 1e-4f && v[8].v.f == 21, "ramp starts at 0, smooth at its value");
+      if (k == 9) ok(fabsf(v[7].v.f - 5) < 1e-4f, "ramp 10 per second");
+    }
+    ok(!strcmp(hot,  "0000000000000000000011111111111111111111"), hot); ok(!strcmp(cold, "0000011111111110000000000000000000000000"), cold);
+    ok(!strcmp(comp, "0000011110000000000000000000000111111111"), comp); ok(!strcmp(pwm, "1111100000000000000011111000000000000000"), pwm); ok(!strcmp(st, "0000000000000000000000000000000000011111"), st);
+    script_delete(s); script_free(p);
+  }
+  { // small steps over a long time: 0.00001 per second and a one-hour filter do not get stuck
+    script_err_t e; script_prog_t *p = script_compile("input float V; output float R, S; timer a, b; start() { ramp(a, 100, 2000); } loop() { R = ramp(a, 200, 0.00001); S = smooth(b, V, 3600); }", &e); ok(p != NULL, e.msg);
+    script_inst_t *s = script_new(p); slot_val_t v[MAX_SLOTS] = {0}; v[0].v.f = 20; for (int k = 0; k < 720000; k++) { script_scan_begin(); script_run(s, v, 0.05f); if (!k) v[0].v.f = 21; }
+    char got[60]; snprintf(got, sizeof got, "long: %.4f %.5f", (double)v[1].v.f, (double)v[2].v.f); ok(fabsf(v[1].v.f - 100.36f) < 0.001f && fabsf(v[2].v.f - 21) < 0.0002f, got); script_delete(s); script_free(p);
+  }
+  { // pid with a room: heating and cooling reach the setpoint, no windup, reset
+    for (int cool = 0; cool < 2; cool++) {
+      script_err_t e; script_prog_t *p = script_compile("input float Set, T, Kp; input bool On; output float Y; timer t; loop() { if (On) Y = pid(t, Set, T, Kp, 200, 10); else { reset(t); Y = 0; } }", &e); ok(p != NULL, e.msg);
+      script_inst_t *s = script_new(p); slot_val_t v[MAX_SLOTS] = {0}; float T = cool ? 32 : 10, out = T, worst = 0, set = cool ? 24 : 21; v[2].v.f = cool ? -20 : 20; v[3].v.b = true; v[0].v.f = set;
+      for (int k = 0; k < 160000; k++) { v[1].v.f = T; script_scan_begin(); script_run(s, v, 0.05f); T += (out + (cool ? -1 : 1) * v[4].v.f * 0.2f - T) / 300 * 0.05f; float over = cool ? set - T : T - set; if (over > worst) worst = over; if (v[4].v.f < 0 || v[4].v.f > 100) worst = 99; }
+      char got[80]; snprintf(got, sizeof got, "pid cool %d: %g, over by %g", cool, (double)T, (double)worst); ok(fabsf(T - set) < 0.02f && worst < 0.6f, got);
+      v[3].v.b = false; script_run(s, v, 0.05f); v[3].v.b = true; v[1].v.f = set; script_run(s, v, 0.05f); ok(v[4].v.f == 0, "pid after reset"); script_delete(s); script_free(p);
+    }
+  }
+  { // run hours: three pumps in turn, any scan period; the total is retained
+    for (int scan = 20; scan <= 1500; scan = scan * 4 + 7) {
+      script_err_t e; script_prog_t *p = script_compile("input bool A; input bool Zero; output float H, G; retain int s[3]; loop() { H = run_hours(s[2], A); G = run_hours(s[0], !A); run_hours(s[1], true); if (Zero) s[2] = 0; }", &e); ok(p != NULL, e.msg);
+      script_inst_t *s = script_new(p); slot_val_t v[MAX_SLOTS] = {0}; script_set(s, 4, 2, 3600 * 5000); int n2 = 7200000 / scan;
+      for (int k = 0; k < n2; k++) { v[0].v.b = k * (long long)scan % 600000 < 150000; script_scan_begin(); script_run(s, v, (float)scan / 1000); }
+      char got[80]; snprintf(got, sizeof got, "run hours at %d ms: %.4f %.4f %g", scan, (double)v[2].v.f, (double)v[3].v.f, script_get(s, 4, 1)); ok(fabsf(v[2].v.f - 5000.5f) < 0.005f && fabsf(v[3].v.f - 1.5f) < 0.005f && fabs(script_get(s, 4, 1) - 7200) < 3, got);
+      v[1].v.b = true; script_run(s, v, 0.05f); script_run(s, v, 0.05f); ok(v[2].v.f == 0, "run hours back to 0"); script_delete(s); script_free(p);
+    }
+  }
+  err("int n; float x; loop() { x = run_hours(n, true); }", 1, 40, "retain int seconds;"); err("retain int n; float x; loop() { x = run_hours(5, true); }", 1, 47, "retain int seconds;"); err("float pid; loop() { }", 1, 7, "word of the language");
+  err("float x; loop() { x = ramp(x, 1, 2); }", 1, 28, "needs a timer"); err("timer t; float x; loop() { x = pid(t, 1, 2, 3); }", 1, 46, "more values"); fault("retain int n[2]; int i;\nloop() {\n  i = 2;\n  run_hours(n[i], true);\n}", 4, "outside");
   { // change() before loop(), and what changed
     script_err_t e; script_prog_t *p = script_compile("input bool A; input float T = 20; input int N; config float C; output int Runs, Which, Moved, Loops;\n"
       "start() { if (changed(A)) Which = 99; }\nchange() { Runs++; Which = 0; if (changed(A)) Which += 1; if (changed(T)) Which += 2; if (changed(N)) Which += 4; if (changed(C)) Which += 8; }\n"

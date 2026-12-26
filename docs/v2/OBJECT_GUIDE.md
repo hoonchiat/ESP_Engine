@@ -329,21 +329,16 @@ Examples:
 
 ### Script — an object you write yourself
 Click **+ New script** in the library. The text declares the slots and says what happens in every
-scan, in a small C-like language with variables, loops, functions and timers:
+scan, in a small C-like language with variables, loops, functions, timers and
+ready-made HVAC functions such as `pid()` and `dewpoint()`:
 
 ```c
 input  bool  Run;
 output float Hours;
-retain int minutes;
-float seconds;
+retain int seconds;
 
 loop() {
-  if (Run) seconds += dt;
-  if (seconds >= 60) {
-    seconds -= 60;
-    minutes++;
-  }
-  Hours = minutes / 60.0;
+  Hours = run_hours(seconds, Run);
 }
 ```
 

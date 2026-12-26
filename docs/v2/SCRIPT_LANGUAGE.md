@@ -160,8 +160,8 @@ loop() {
 - Several in one line: `float a, b = 2, c;`
 
 > **Count long totals in an `int`.** A `float` keeps about 7 digits, so adding a very small step to a
-> large number changes nothing. `hours += dt / 3600` stops growing at about 256 hours. The
-> [run hours example](SCRIPT_EXAMPLES.md#run-hours-with-a-service-reminder) counts minutes instead.
+> large number changes nothing. `hours += dt / 3600` stops growing at about 256 hours. For
+> run hours use `run_hours()`, which counts whole seconds in an `int`.
 
 ---
 
@@ -504,7 +504,26 @@ There is no clock and no date. For times of the day, use a signal from the BMS, 
 | `reset(t)` | | Sets the timer back to zero |
 | `uptime()` | int | Seconds since this script started |
 
-**Numbers.** `abs`, `min`, `max` and `clamp` give an `int` if all their values are ints.
+**HVAC**
+
+| | Gives | |
+| --- | --- | --- |
+| `pid(t, setpoint, value, kp, ti, td)` | float | 0 to 100 %, to bring `value` to `setpoint` |
+| `hysteresis(t, value, on, off)` | bool | Turns on at one limit, off at the other. For cooling, `on` is the higher one; for heating, the lower |
+| `min_on_off(t, call, minOn, minOff)` | bool | Follows `call`, but stays on and off for at least that many seconds |
+| `ramp(t, target, perSecond)` | float | Moves to `target` by at most that much per second |
+| `pwm(t, percent, period)` | bool | On for that share of each period, in seconds |
+| `smooth(t, value, seconds)` | float | `value` without its quick movements. After a step, 63 % has come through after that many seconds |
+| `stale(t, value, seconds)` | bool | True once `value` has not changed for that long |
+| `run_hours(seconds, running)` | float | Hours that `running` was true. Counts in a variable: `retain int seconds;` |
+| `median(a, b, c)` | same | The middle one of three, so that one wrong sensor is left out |
+| `dewpoint(temp, rh)` | float | Dew point in °C, from °C and % |
+| `wetbulb(temp, rh)` | float | Wet bulb temperature in °C, from °C and % |
+| `enthalpy(temp, rh)` | float | Heat in moist air in kJ/kg, from °C and % |
+
+[How to use them](#hvac-functions) is explained below the lists.
+
+**Numbers.** `abs`, `min`, `max`, `clamp` and `median` give an `int` if all their values are ints.
 
 | | Gives | |
 | --- | --- | --- |
@@ -523,6 +542,66 @@ There is no clock and no date. For times of the day, use a signal from the BMS, 
 | | |
 | --- | --- |
 | `print("text", value, …)` | Writes a line to the log in the editor. It adds no spaces: `print("T=", 22.5)` gives `T=22.5`. In a text, write `\"` for a quote. The log keeps the last 512 characters |
+
+### HVAC functions
+
+Where the first value is `t`, the function has to remember something. Give each place a `timer` of its own,
+as for `on_delay()`.
+
+```c
+input  bool  Enable;
+input  float RoomTemp = 22;
+input  float Setpoint = 21;
+output float Valve "Heating valve, %";
+output float FanHours;
+config float Kp = 10 "% per degree";
+config float Ti = 300 "Seconds";
+timer loopMemory;
+timer filter;
+retain int seconds;
+
+loop() {
+  float t = smooth(filter, RoomTemp, 10);
+  if (Enable) {
+    Valve = pid(loopMemory, Setpoint, t, Kp, Ti, 0);
+  } else {
+    reset(loopMemory);           // begin again next time
+    Valve = 0;
+  }
+  FanHours = run_hours(seconds, Enable);
+}
+```
+
+**`pid`**
+
+- `kp` is in % per unit: with 10, a room 1 degree too cold opens the valve by 10 %. **For cooling, make it
+  negative**, such as `-10`.
+- `ti` is in seconds: the time in which a lasting error adds the same amount again. A longer time is calmer. 0 turns
+  this part off.
+- `td` is in seconds and is nearly always 0 in HVAC.
+- To begin a new control loop, try `kp` 5 to 10 and `ti` 300 for a room, or `kp` 2 to 5 and `ti` 60 to 120 for supply
+  air. Then watch the real plant and adjust.
+- It does not wind up while the output is at 0 or 100.
+- When the plant is off, call `reset(t)` instead of `pid()`, as in the script above.
+
+**The others**
+
+- **`ramp`** begins at 0 after a power-up, which suits a fan speed. For a setpoint, let it jump there first:
+  `ramp(t, Target, uptime() < 1 ? 100000 : 0.01)`.
+- **`min_on_off`** also waits `minOff` after a power-up. Wire a safety that must stop the machine at once after the
+  script, not into `call`.
+- **`pwm`** begins each period with the on time. A larger percentage during the off time waits for the next period.
+  Use long periods for relays: every period is one switching operation.
+- **`stale`** suits a counter or a value with decimals. A good sensor can also stand still, so choose a long
+  time, such as 1800.
+- **`run_hours`** stays exact for years. Declare `retain int seconds;`, or an array for several machines:
+  `run_hours(seconds[i], on[i])`. Set the variable to 0 to start again. A power cut can lose the last 5 minutes,
+  because that is how often `retain` is written.
+- **`elapsed(t)`** also works with these timers. After `hysteresis` and `min_on_off` it gives the seconds since the last
+  change, after `stale` the seconds without a change.
+- **The air functions** are for normal air pressure at sea level. At 1500 m, `enthalpy()` reads about 10 % low for warm,
+  humid air. Values of `rh` are kept between 0.1 and 100.
+- All of them are metric. For °F, convert first: `(f - 32) / 1.8`.
 
 ---
 
@@ -544,6 +623,7 @@ The editor marks the place and says what is wrong. The most common ones:
 | `x = list;` | 'list' is an array; write list[0] | `x = list[0];` |
 | `b = on_delay(n, b, 5);` | on_delay() needs a timer here, declared with: timer t; | `timer wait;` at the top, then `on_delay(wait, b, 5)` |
 | `b = changed(x);` | changed() needs the name of an input or a config setting | Keep the old value in a variable and compare |
+| `x = run_hours(n, b);` | run_hours() needs a variable here, declared with: retain int seconds; | `retain int seconds;` at the top, then `run_hours(seconds, b)` |
 | `timer t2;` | declare a timer at the top of the script, so that it keeps its time | Move it to the top |
 | `float a[4];` | declare an array at the top of the script | Move it to the top |
 | `delay(1000);` | 'delay' is not declared | Never wait. Use a [timer](#10-time-and-timers) |
@@ -573,7 +653,7 @@ stays as it is.
 | Slots | 16 inputs; 33 inputs, outputs and settings together |
 | Length of a name | 23 characters |
 | Names in a script | 160: slots, variables, constants and functions |
-| Memory for slots and variables | 1024 values. An array uses one for each place, a timer uses two |
+| Memory for slots and variables | 1024 values. An array uses one for each place, a timer uses four |
 | Length of an array | 1 to 500 |
 | Retained values | 500 in all scripts together, copies included |
 | Functions | 32 with `start()`, `change()` and `loop()`, each with 8 values at most |

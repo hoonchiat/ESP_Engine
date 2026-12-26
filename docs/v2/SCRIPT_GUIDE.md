@@ -6,7 +6,7 @@ ESP_Engine 2.1.0 or later, on the ESP32-S3 or on Windows.
 
 This guide shows how to use scripts. There are two companions:
 
-- **[Script Examples](SCRIPT_EXAMPLES.md)**: 22 scripts to copy, from a thermostat to pump rotation.
+- **[Script Examples](SCRIPT_EXAMPLES.md)**: 25 scripts to copy, from a thermostat to pump rotation.
 - **[Script Language](SCRIPT_LANGUAGE.md)**: every word, function, limit and error message.
 
 **Blocks or a script?** Use ordinary blocks for ordinary logic, because anybody can read them on the
@@ -120,8 +120,8 @@ loop() {
 }
 ```
 
-**Step 3. Run hours that survive a power cut.** `retain` keeps the minutes. `dt` is the time since the
-last loop, in seconds.
+**Step 3. Run hours that survive a power cut.** `run_hours()` counts the seconds in a variable
+that is marked `retain`, and gives the hours.
 
 ```c
 input  float RoomTemp = 22;
@@ -133,24 +133,21 @@ config float On = 28;
 config float Off = 25;
 config float ProveTime = 10 "Seconds for the fan to start";
 timer prove;
-retain int minutes;
-float seconds;
+retain int seconds;
 
 loop() {
   if (RoomTemp > On) Fan = true;
   if (RoomTemp < Off) Fan = false;
   Alarm = on_delay(prove, Fan && !Status, ProveTime);
 
-  if (Status) seconds += dt;
-  if (seconds >= 60) {
-    seconds -= 60;
-    minutes++;
-  }
-  Hours = minutes / 60.0;
+  Hours = run_hours(seconds, Status);
 }
 ```
 
 When you save step 2, the wires and settings of step 1 are still there. Only the new ports are empty.
+
+**Ready-made HVAC functions.** Besides `run_hours()` there are `pid()`, `hysteresis()`, `min_on_off()`, `ramp()`, `pwm()`,
+`dewpoint()`, `enthalpy()` and more. See [HVAC functions](SCRIPT_LANGUAGE.md#hvac-functions).
 
 **Do something once when an input changes.** Add `change()`, and ask with `changed(Name)` which input it was. The
 example [the last setpoint wins](SCRIPT_EXAMPLES.md#the-last-setpoint-wins) uses it, and

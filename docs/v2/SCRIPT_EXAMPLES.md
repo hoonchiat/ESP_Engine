@@ -1,6 +1,6 @@
 # Script Examples
 
-Twenty-two scripts to copy, for the [script object](SCRIPT_GUIDE.md). Each one is compiled and run in a simulation by
+Twenty-five scripts to copy, for the [script object](SCRIPT_GUIDE.md). Each one is compiled and run in a simulation by
 ESP_Engine's own tests. They have not been tried on real equipment, so check the settings and try each
 one before you rely on it.
 
@@ -13,11 +13,13 @@ New to scripts? Start with the [Script Guide](SCRIPT_GUIDE.md). Every word is ex
 | --- | --- | --- | --- |
 | [Thermostat](#thermostat-with-a-dead-band) | [Run hours](#run-hours-with-a-service-reminder) | [Compressor protection](#compressor-with-minimum-on-and-off-times) | [Four alarms, first-out](#four-alarms-with-horn-and-first-out) |
 | [Heating curve](#heating-curve-from-a-table) | [Energy from pulses](#energy-meter-from-pulses) | [Two pumps, lead/lag](#two-pumps-in-leadlag) | [Sensors that work](#average-of-the-sensors-that-work) |
-| [Boiler stages](#boiler-stages-with-delays) | [Average over 15 minutes](#average-of-the-last-15-minutes) | [Three pumps, equal hours](#three-pumps-with-equal-run-hours) | [Lost communication](#lost-communication) |
-| [Trim and respond](#pressure-reset-trim-and-respond) | | [Start sequence](#a-start-sequence) | [Highest demand](#highest-of-four-zone-demands) |
-| [Free cooling by enthalpy](#free-cooling-by-enthalpy) | | [Defrost](#cold-room-defrost) | [Daily times](#daily-times-from-a-midnight-signal) |
-| [Heater on an on/off output](#heater-on-an-onoff-output) | | [Open/close valve](#valve-with-an-open-and-a-close-output) | |
+| [Boiler stages](#boiler-stages-with-delays) | [Average over 15 minutes](#average-of-the-last-15-minutes) | [Three pumps, equal hours](#three-pumps-with-equal-run-hours) | [Three sensors, one value](#three-sensors-one-good-value) |
+| [Trim and respond](#pressure-reset-trim-and-respond) | | [Start sequence](#a-start-sequence) | [Lost communication](#lost-communication) |
+| [Free cooling by enthalpy](#free-cooling-by-enthalpy) | | [Defrost](#cold-room-defrost) | [Highest demand](#highest-of-four-zone-demands) |
+| [Heater on an on/off output](#heater-on-an-onoff-output) | | [Open/close valve](#valve-with-an-open-and-a-close-output) | [Daily times](#daily-times-from-a-midnight-signal) |
 | [The last setpoint wins](#the-last-setpoint-wins) | | [Pump exercise](#weekly-pump-exercise) | |
+| [Heating and cooling PID](#heating-and-cooling-valve-with-pid) | | | |
+| [Chilled ceiling](#chilled-ceiling-above-the-dew-point) | | | |
 
 ---
 
@@ -156,12 +158,6 @@ output float OutEnthalpy "kJ/kg";
 output float RetEnthalpy "kJ/kg";
 config float Margin = 2 "kJ/kg needed to switch";
 
-float enthalpy(float t, float rh) {
-  float vapour = rh / 100 * 0.61094 * exp(17.625 * t / (243.04 + t));   // kPa
-  float water = 0.622 * vapour / (101.325 - vapour);                    // kg/kg, at sea level
-  return 1.006 * t + water * (2501 + 1.86 * t);
-}
-
 loop() {
   OutEnthalpy = enthalpy(OutTemp, OutRH);
   RetEnthalpy = enthalpy(RetTemp, RetRH);
@@ -182,16 +178,70 @@ on for 15 seconds of each minute. For a solid-state relay, not for a mechanical 
 input  float Demand "0 to 100 %";
 output bool  Heater;
 config float Period = 60 "Seconds";
-float t;
+timer t;
 
 loop() {
-  t += dt;
-  if (t >= Period) t -= Period;
-  Heater = t < Demand / 100 * Period;
+  Heater = pwm(t, Demand, Period);
 }
 ```
 
 *Try it:* `Demand` 25. After 10 seconds it is on, after 20 seconds it is off.
+
+### Heating and cooling valve with PID
+
+One room sensor, two valves. A dead zone between the two setpoints keeps them from working against each other.
+
+```c
+input  bool  Enable = true;
+input  float Room = 22;
+input  float Setpoint = 22;
+output float Heating "%";
+output float Cooling "%";
+config float DeadZone = 1 "Degrees between heating and cooling";
+config float Kp = 10 "% per degree";
+config float Ti = 300 "Seconds";
+timer heat;
+timer cool;
+
+loop() {
+  if (Enable) {
+    Heating = pid(heat, Setpoint - DeadZone / 2, Room, Kp, Ti, 0);
+    Cooling = pid(cool, Setpoint + DeadZone / 2, Room, -Kp, Ti, 0);   // negative: cooling
+  } else {
+    reset(heat);
+    reset(cool);
+    Heating = 0;
+    Cooling = 0;
+  }
+}
+```
+
+*Try it:* `Room` 20.5: `Heating` starts at 10 % and rises. `Room` 25: `Cooling` starts at 25 %, and `Heating` closes.
+
+### Chilled ceiling above the dew point
+
+Keeps the chilled water warm enough that the ceiling stays dry, and closes the valve if it gets too close.
+
+```c
+input  float Room = 24;
+input  float RH = 50 "%";
+input  float Water = 16 "Supply temperature";
+input  float Wanted = 16 "Wanted supply temperature";
+output float Setpoint "For the mixing valve";
+output float Dew "Dew point";
+output bool  Close "Too close to the dew point";
+config float Margin = 2 "Degrees above the dew point";
+timer t;
+
+loop() {
+  Dew = dewpoint(Room, RH);
+  Setpoint = max(Wanted, Dew + Margin);
+  Close = hysteresis(t, Water - Dew, 1, Margin);   // on at 1 degree, off at Margin
+}
+```
+
+*Try it:* the start values give a dew point of 12.9. `RH` 70: it is 18.2, the setpoint rises to 20.2 and `Close`
+turns on.
 
 ### The last setpoint wins
 
@@ -236,7 +286,7 @@ If the panel sends a measured value that never stands still, write `changed(Pane
 
 ### Run hours with a service reminder
 
-Shows how to count a long total: whole minutes in an `int`.
+Shows `run_hours()`. It counts whole seconds in a `retain int`.
 
 ```c
 input  bool  Run "Fan status";
@@ -244,22 +294,16 @@ input  bool  ServiceDone;
 output float Hours;
 output bool  Service;
 config float Limit = 2000 "Hours between services";
-retain int minutes;
-float seconds;
+retain int seconds;
 
 loop() {
-  if (ServiceDone) minutes = 0;
-  if (Run) seconds += dt;
-  if (seconds >= 60) {
-    seconds -= 60;
-    minutes++;
-  }
-  Hours = minutes / 60.0;
+  if (ServiceDone) seconds = 0;
+  Hours = run_hours(seconds, Run);
   Service = Hours >= Limit;
 }
 ```
 
-A `float` has about 7 digits. `total += dt / 3600` in every scan stops growing at about 256 hours,
+Do not add up hours yourself in a `float`. It has about 7 digits, so `total += dt / 3600` in every scan stops growing at about 256 hours,
 because each step is too small to change it.
 
 *Try it:* `Limit` 1, `Run` on, and run 1 hour: `Service` turns true.
@@ -337,15 +381,10 @@ output bool  Run;
 output bool  Waiting "Would like to change, but may not yet";
 config float MinOn = 180 "Seconds";
 config float MinOff = 180 "Seconds, also after a power-up";
-float inState;             // seconds since the last change
+timer t;
 
 loop() {
-  inState += dt;
-  bool allowed = Run ? inState >= MinOn : inState >= MinOff;
-  if (Call != Run && allowed) {
-    Run = Call;
-    inState = 0;
-  }
+  Run = min_on_off(t, Call, MinOn, MinOff);
   Waiting = Call != Run;
 }
 ```
@@ -419,9 +458,8 @@ output bool Pump1;
 output bool Pump2;
 output bool Pump3;
 config float StepDelay = 10 "Seconds between changes";
-retain int minutes[3];
+retain int seconds[3];
 bool  on[3];
-float seconds;
 timer step;
 
 loop() {
@@ -436,16 +474,12 @@ loop() {
     for (int i = 0; i < 3; i++) {
       if (on[i] != stop) continue;               // not one of those to choose from
       if (pick < 0) pick = i;
-      else if (stop ? minutes[i] > minutes[pick] : minutes[i] < minutes[pick]) pick = i;
+      else if (stop ? seconds[i] > seconds[pick] : seconds[i] < seconds[pick]) pick = i;
     }
     if (pick >= 0) on[pick] = !on[pick];
   }
 
-  seconds += dt;
-  if (seconds >= 60) {
-    seconds -= 60;
-    for (int i = 0; i < 3; i++) if (on[i]) minutes[i]++;
-  }
+  for (int i = 0; i < 3; i++) run_hours(seconds[i], on[i]);
   Pump1 = on[0];
   Pump2 = on[1];
   Pump3 = on[2];
@@ -691,6 +725,39 @@ loop() {
 ```
 
 *Try it:* `T1` 21, `T2` 23, `T3` 150: the average is 22, with an alarm.
+
+### Three sensors, one good value
+
+Uses the middle one of three sensors, so a single wrong one does no harm, and smooths it. Reports a sensor
+that is far from the others or has not moved for a long time.
+
+```c
+input  float T1 = 20;
+input  float T2 = 20;
+input  float T3 = 20;
+output float Value = 20;
+output int   Check "Sensor to look at, 0 = none";
+config float Difference = 3 "Allowed distance from the middle one";
+config float Frozen = 7200 "Seconds without any change";
+timer filter;
+timer still[3];
+float s[3];
+
+loop() {
+  s[0] = T1;
+  s[1] = T2;
+  s[2] = T3;
+  float middle = median(T1, T2, T3);
+  Value = smooth(filter, middle, 30);
+  Check = 0;
+  for (int i = 0; i < 3; i++) {
+    bool frozen = stale(still[i], s[i], Frozen);
+    if (frozen || abs(s[i] - middle) > Difference) Check = i + 1;
+  }
+}
+```
+
+*Try it:* `T1` 21, `T2` 85, `T3` 22: `Value` goes to 22, and `Check` is 2.
 
 ### Lost communication
 
