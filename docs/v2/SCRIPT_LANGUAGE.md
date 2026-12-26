@@ -460,17 +460,40 @@ Mistakes that the editor cannot see:
 
 ## 13. Limits
 
+**Checked when you save.** A script that is over one of these is refused with a message, and the one that runs
+stays as it is.
+
 | | |
 | --- | --- |
 | Scripts in a program | 32 |
-| Text | 8000 characters in a script, 24000 in all |
+| Script text | 8000 characters in a script, 24000 in all, comments included |
 | Slots | 16 inputs; 33 inputs, outputs and settings together |
-| Names | 23 characters |
+| Length of a name | 23 characters |
+| Names in a script | 160: slots, variables, constants and functions |
 | Memory for slots and variables | 1024 values. An array uses one for each place, a timer uses two |
+| Length of an array | 1 to 500 |
 | Retained values | 500 in all scripts together, copies included |
+| Functions | 32 with `start()` and `loop()`, each with 8 values at most |
+| Texts in quotes | About 2000 characters: `print()` texts and slot notes together |
+| Blocks and brackets inside each other | 28 levels; a pair of round brackets counts as two |
 | Compiled size | 4096 instructions |
+
+**Checked while it runs.** A script that goes over one of these is
+[stopped](SCRIPT_GUIDE.md#9-when-a-script-is-stopped).
+
+| | |
+| --- | --- |
 | Steps in one `start()` or `loop()` | 20000. The **Live** tab shows how many it uses |
 | Steps of all scripts in one scan | 100000 |
+| Functions inside each other | 16 |
+
+**Good to know**
+
+| | |
+| --- | --- |
+| `print()` log | The last 512 characters |
+| `retain` | Written every 5 minutes, if changed |
+| Objects and links | 128 and 300 in a program. Each copy of a script is one object |
 
 ---
 
