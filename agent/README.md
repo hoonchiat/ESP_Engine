@@ -4,6 +4,8 @@ Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controll
 
 ## Use it
 
+Step by step, with many examples: [AI User Guide](../docs/v2/AI_GUIDE.md). In short:
+
 1. Open the wiresheet of an ESP32-S3 or of the [Windows program](../port/win/README.md), and press **AI**.
 2. Choose an AI service in Settings:
    - **Google Gemini** with an AI Studio key (free or paid)

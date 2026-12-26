@@ -5,6 +5,11 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+- [AI User Guide](docs/v2/AI_GUIDE.md): setup, a first application step by step, and examples.
+
 ## [2.0.0] — 2026-12-26
 
 ### Added
