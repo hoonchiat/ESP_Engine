@@ -172,7 +172,7 @@ idf.py -p COM7 flash monitor     # your board's COM port
 
 Or flash a prebuilt image from the browser: download **`ESP_Engine-flasher.html`** from the
 [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in desktop Chrome or
-Edge. It works offline. [How it is made](tools/flasher/README.md).
+Edge. It works offline, and can update a board that runs 2.x without losing its program. [How it is made](tools/flasher/README.md).
 
 For the Windows program, see [port/win](port/win/README.md).
 

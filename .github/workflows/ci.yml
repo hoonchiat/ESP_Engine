@@ -82,6 +82,7 @@ jobs:
           find in/ESP_Engine-esp32s3 -name '*.bin' -exec cp {} "tools/flasher/fw/$v/s3/" \;
           pwsh tools/flasher/build.ps1
           node tools/flasher/check.mjs tools/flasher/ESP_Engine-flasher.html "$v"
+          (cd tools/flasher && npm install --no-save --no-package-lock playwright-core@1.56.0 && node test-page.mjs ESP_Engine-flasher.html)
           cp tools/flasher/ESP_Engine-flasher.html out/
           cp in/ESP_Engine-win64/web_engine.exe win/ESP_Engine.exe
           sed "s#](../../#](https://github.com/$GITHUB_REPOSITORY/blob/v$v/#g" port/win/README.md > win/README.md

@@ -38,20 +38,25 @@
   .note.info{background:#0f1b2e;border:1px solid #26324a;color:var(--mut)}
   .hide{display:none}
   a{color:var(--acc)}
+  .opt{display:flex;gap:10px;align-items:flex-start;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px;cursor:pointer}
+  .opt.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+  .opt.off{opacity:.55;cursor:not-allowed}
+  .opt .d{color:var(--mut);font-size:12.5px;margin-top:2px}
+  .opt input{accent-color:var(--acc);margin-top:4px}
   code{font:12.5px ui-monospace,monospace;color:var(--acc)}
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>ESP_Engine Firmware Flasher</h1>
-  <div class="sub">Flashes <b>ESP_Engine</b> — the control engine + wiresheet + BACnet/IP server — onto an <b>ESP32-S3</b> (1.x also onto an <b>ESP32-C6</b> or <b>ESP32-WROOM</b>), over USB from your browser. It reads the connected chip and flashes the matching build. Firmware is embedded here — no downloads, works offline.</div>
+  <div class="sub">Puts <b>ESP_Engine 2.x</b> on an <b>ESP32-S3</b>, over USB from your browser. A board that already runs 2.x can be updated and keeps its program. The firmware is in this page, so it works offline.</div>
 
-  <div class="note info" style="margin-top:14px">Fill in <b>Provisioning</b> (step 2) to auto-apply the same Wi-Fi and one shared access token to every board right after it flashes — each gets a unique hostname <code>ESP32_&lt;MAC&gt;</code>, and the whole fleet can then talk to each other. Leave it off to just flash.</div>
+  <div class="note info" style="margin-top:14px">For new boards, fill in <b>Provisioning</b> (step 2) to give every board the same Wi-Fi and one shared access token right after flashing — each gets a unique hostname <code>ESP32_&lt;MAC&gt;</code>, and the whole fleet can then talk to each other. Leave it off to just flash.</div>
 
   <div id="unsupported" class="note warn hide"><b>Web Serial not available.</b> Open this file in <b>desktop Chrome or Edge</b>. Firefox, Safari, and mobile browsers can't talk to USB serial.</div>
 
   <div class="card">
-    <div class="step">1 · Choose firmware</div>
+    <div class="step">1 · Firmware</div>
     <div class="row" style="margin-bottom:14px">
       <label class="lbl" for="verSel">Firmware version</label>
       <select id="verSel"></select>
@@ -61,7 +66,7 @@
 
   <div class="card">
     <div class="step">2 · Provisioning (optional)</div>
-    <div class="sub">Set these once; they're applied to every board you flash in this session. Same Wi-Fi + one shared token means the units can read and write each other. Each board gets a unique hostname <code>ESP32_&lt;MAC&gt;</code> from its own MAC.</div>
+    <div class="sub">For new and erased boards. An updated board keeps its own Wi-Fi and token, so this step is skipped for it. Set these once; they're applied to every board you flash in this session. Same Wi-Fi + one shared token means the units can read and write each other. Each board gets a unique hostname <code>ESP32_&lt;MAC&gt;</code> from its own MAC.</div>
     <label style="display:flex;gap:10px;align-items:center;margin-top:12px;cursor:pointer">
       <input type="checkbox" id="provEn" checked> <span>Provision over the serial console after flashing</span>
     </label>
@@ -84,8 +89,8 @@
   </div>
 
   <div class="card">
-    <div class="step">3 · Connect &amp; verify chip</div>
-    <div class="sub">Plug the board into USB, click connect, and pick its serial port. I'll read the chip and confirm it matches your choice.</div>
+    <div class="step">3 · Connect</div>
+    <div class="sub">Plug the board into USB, click connect, and pick its serial port. The page checks that it is an ESP32-S3 and reads what is on it.</div>
     <div class="row" style="margin-top:12px">
       <button class="act" id="connectBtn">Select port &amp; connect</button>
       <button class="act sec hide" id="disconnectBtn">Disconnect</button>
@@ -94,17 +99,21 @@
   </div>
 
   <div class="card">
-    <div class="step">4 · Erase &amp; flash</div>
-    <div class="sub">Full-chip erase, then writes the selected firmware. <b>Don't unplug</b> until it says done.</div>
-    <div class="row" style="margin-top:12px">
-      <button class="act" id="flashBtn" disabled>Erase &amp; Flash</button>
+    <div class="step">4 · Flash</div>
+    <label class="opt off" id="optKeep"><input type="radio" name="mode" value="keep" disabled>
+      <span><b>Update and keep</b><div class="d" id="keepNote">Keeps the program, settings, Wi-Fi and token. For a board that already runs ESP_Engine 2.x.</div></span></label>
+    <label class="opt sel" id="optErase"><input type="radio" name="mode" value="erase" checked>
+      <span><b>Erase everything</b><div class="d">For a new board, for a board with 1.x, or to start again. The program, settings, Wi-Fi and token are lost.</div></span></label>
+    <div class="row" style="margin-top:14px">
+      <button class="act" id="flashBtn" disabled>Erase &amp; flash</button>
+      <span class="sub"><b>Don't unplug</b> until it says done.</span>
     </div>
     <div class="bar hide" id="barWrap"><i id="bar"></i></div>
     <div class="status" id="flashStatus"></div>
     <pre class="log hide" id="log"></pre>
   </div>
 
-  <div class="note info">Tip: the board shows up as a COM port over USB. If it doesn't respond, hold its <b>BOOT</b> button while connecting, then release. Erase &amp; Flash wipes the chip (including any saved logic).</div>
+  <div class="note info">Tip: the board shows up as a COM port over USB. If it doesn't respond, hold its <b>BOOT</b> button while connecting, then release. Before you flash a board that is in use, press <b>Backup</b> in its web page.</div>
 </div>
 
 <script>/*__ESPTOOL__*/</script>
@@ -116,48 +125,69 @@
   const supported = 'serial' in navigator;
   if(!supported) $('#unsupported').classList.remove('hide');
 
-  // FW = { versions:["1.0.0",...newest first], builds:{ "1.0.0":{ c6:{chip,label,desc,parts}, esp32:{...}, s3:{...} } } }
+  // FW = { versions: ["2.1.0", ...newest first], builds: { "2.1.0": [{addr, md5, b64}, ...] } }: ESP32-S3 only
   const FW = window.FW || { versions:[], builds:{} };
-  const VERSIONS = (FW.versions && FW.versions.length) ? FW.versions : Object.keys(FW.builds || {});
-  const buildsFor = v => (FW.builds && FW.builds[v]) || {};
+  const VERSIONS = FW.versions, CHIP = 'ESP32-S3', AT_TABLE = 0x8000, AT_APP = 0x30000;
+  // Releases whose image carries a commit instead of its version
+  const NAMED = { b61d024: '2.0.0' };
   let ver = VERSIONS[0] || null;
-  let chosen = Object.keys(buildsFor(ver))[0] || null;
-  const cur = () => buildsFor(ver)[chosen] || null;
+  const cur = () => FW.builds[ver] || null;
   let transport = null, esploader = null, detected = null, busy = false, port = null, mac = "";
+  let board = null;        // what is on the board: {engine, version, table}
 
-  // ---------- firmware selector ----------
+  // ---------- firmware ----------
   const b64bytes = b64 => Math.floor(b64.length * 3 / 4);
-  const fwSize = f => (f.parts.reduce((a,p)=>a+b64bytes(p.b64),0)/1048576).toFixed(2) + ' MB';
-  // When a chip is detected, prefer the build for that chip in the chosen version.
-  function autoPickForDetected(){
-    if(!detected) return;
-    const b = buildsFor(ver);
-    const k = Object.keys(b).find(key => b[key].chip === detected);
-    if(k) chosen = k;
-  }
   function renderVersions(){
     const sel = $('#verSel');
     sel.innerHTML = VERSIONS.map(v=>`<option value="${v}">v${v}</option>`).join('');
     if(ver) sel.value = ver;
-    sel.disabled = busy || VERSIONS.length === 0;
-    sel.onchange = () => {
-      if(busy){ sel.value = ver; return; }
-      ver = sel.value;
-      const keys = Object.keys(buildsFor(ver));
-      if(!keys.includes(chosen)) chosen = keys[0] || null;
-      autoPickForDetected();
-      renderFw(); revalidate();
-    };
+    sel.onchange = () => { ver = sel.value; renderFw(); revalidate(); };
   }
   function renderFw(){
-    const vs = $('#verSel'); if(vs) vs.disabled = busy || VERSIONS.length === 0;
-    $('#fwsel').innerHTML = Object.entries(buildsFor(ver)).map(([k,f])=>`
-      <button class="fwb ${k===chosen?'sel':''}" data-k="${k}" ${busy?'disabled':''}>
-        <b>${f.label}</b>
-        <div class="d">${f.desc||''}</div>
-        <span class="chip">${f.chip}</span> &nbsp;<span class="d" style="display:inline">${fwSize(f)}</span>
-      </button>`).join('');
-    $('#fwsel').querySelectorAll('.fwb').forEach(b=>b.onclick=()=>{ if(busy) return; chosen=b.dataset.k; renderFw(); revalidate(); });
+    const f = cur();
+    $('#verSel').disabled = busy || VERSIONS.length < 2;
+    $('#fwsel').innerHTML = f ? `<div class="fwb" style="cursor:default"><b>ESP_Engine ${ver}</b>
+        <div class="d">Control engine, wiresheet, scripts, AI panel and BACnet/IP</div>
+        <span class="chip">${CHIP}</span> &nbsp;<span class="d" style="display:inline">${(f.reduce((a,p)=>a+b64bytes(p.b64),0)/1048576).toFixed(2)} MB</span></div>` : 'No firmware in this page.';
+  }
+
+  // ---------- update or erase ----------
+  const mode = () => $('input[name=mode]:checked').value;
+  const newer = (a, b) => { a = a.split('.').map(Number); b = b.split('.').map(Number); for(let i=0;i<3;i++) if(a[i]!==b[i]) return a[i]>b[i]; return false; };
+  // Why this board cannot be updated in place, or ''
+  function noKeep(){
+    if(!detected) return 'Connect the board first.';
+    if(!board) return 'What is on this board could not be read.';
+    if(!board.engine) return 'There is no ESP_Engine on this board.';
+    if(!board.version) return 'This board has a version of ESP_Engine that this page does not know.';
+    if(!/^2\./.test(board.version)) return `This board has ${board.version}. Press Backup in its web page, erase, then Restore the file.`;
+    if(!board.table) return 'The flash of this board is divided in another way.';
+    if(newer(board.version, ver)) return `This board has ${board.version}, which is newer.`;
+    return '';
+  }
+  function renderMode(pick){
+    const why = noKeep(), keep = $('input[value=keep]'), erase = $('input[value=erase]');
+    if(pick) (why ? erase : keep).checked = true;
+    if(why) erase.checked = true;
+    keep.disabled = !!why || busy; erase.disabled = busy;
+    $('#keepNote').textContent = 'Keeps the program, settings, Wi-Fi and token. For a board that already runs ESP_Engine 2.x.' + (why && detected ? ' Not possible here: ' + why : '');
+    $('#optKeep').classList.toggle('off', !!why);
+    $('#optKeep').classList.toggle('sel', mode() === 'keep'); $('#optErase').classList.toggle('sel', mode() === 'erase');
+    $('#flashBtn').textContent = mode() === 'keep' ? 'Update' : 'Erase & flash';
+  }
+  document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => renderMode());
+
+  // Reads which firmware the board holds. The table is compared by its checksum on the board.
+  async function readBoard(){
+    const table = cur().find(p => p.addr === AT_TABLE);
+    const same = (await esploader.flashMd5sum(AT_TABLE, b64bytes(table.b64))) === table.md5;
+    const d = await esploader.readFlash(AT_APP, 256);
+    await transport.read(3000).next();                       // the checksum that follows the data, which readFlash() leaves behind
+    const u32 = at => (d[at] | d[at+1]<<8 | d[at+2]<<16 | d[at+3]<<24) >>> 0;
+    const text = at => { let t = ''; for(let i=at;i<at+32 && d[i];i++) t += String.fromCharCode(d[i]); return t; };
+    if(d[0] !== 0xE9 || u32(32) !== 0xABCD5432 || text(80) !== 'ESP_Engine') return { engine: false, version: '', table: same };
+    const v = text(48), n = v.match(/^v?(\d+\.\d+\.\d+)/);
+    return { engine: true, version: n ? n[1] : NAMED[v] || '', table: same };
   }
 
   // ---------- log / status / progress ----------
@@ -168,16 +198,16 @@
   const setFlash = (html,cls='') => { $('#flashStatus').className='status '+cls; $('#flashStatus').innerHTML=html; };
   function progress(pct){ $('#barWrap').classList.remove('hide'); $('#bar').style.width = Math.max(0,Math.min(100,pct)) + '%'; }
 
-  function revalidate(){
-    const f = cur();
-    if(!esploader || !detected || !f){ $('#flashBtn').disabled = true; return; }
-    const want = f.chip;
-    if(detected === want){
-      setConn(`Connected · chip <b>${detected}</b> — matches ${f.label} <span class="ok">&#10003;</span>`, 'ok');
-    } else {
-      setConn(`Connected · chip <b>${detected}</b>, but you chose <b>${f.label}</b> (needs ${want}). <span class="warnc">&#9888; Flashing anyway may make the board unbootable.</span>`, 'warnc');
+  function revalidate(pick){
+    renderMode(pick);
+    if(!esploader || !detected || !cur()){ $('#flashBtn').disabled = true; return; }
+    if(detected !== CHIP){
+      setConn(`This is an <b>${detected}</b>. ESP_Engine 2.x runs on the <b>${CHIP}</b> only.`, 'err');
+      $('#flashBtn').disabled = true; return;
     }
-    $('#flashBtn').disabled = false;
+    const has = !board ? '' : board.engine ? ` · has ESP_Engine <b>${board.version || '(unknown version)'}</b>` : ' · no ESP_Engine on it yet';
+    setConn(`Connected · <b>${detected}</b>${has} <span class="ok">&#10003;</span>`, 'ok');
+    $('#flashBtn').disabled = busy;
   }
 
   // ---------- connect + detect ----------
@@ -196,10 +226,15 @@
       detected = esploader.chip.CHIP_NAME;
       log('Detected chip: ' + detected);
       try{ mac = await esploader.chip.readMac(esploader); log('MAC: ' + mac); }catch(e){ mac = ''; }
-      autoPickForDetected(); renderFw();   // jump to the matching chip's build in the chosen version
+      board = null;
+      if(detected === CHIP && esploader.IS_STUB){
+        setConn('Reading what is on the board…');
+        try{ board = await readBoard(); log('On the board: ' + (board.engine ? 'ESP_Engine ' + (board.version || '(unknown version)') : 'no ESP_Engine')); }
+        catch(e){ throw new Error('the board stopped answering. Unplug it, plug it in and connect again'); }
+      }
       $('#connectBtn').classList.add('hide');
       $('#disconnectBtn').classList.remove('hide');
-      revalidate();
+      revalidate(true);
     }catch(e){
       if(e && e.name === 'NotFoundError'){ setConn('No port selected.'); }
       else { setConn('Connect failed: ' + (e && e.message ? e.message : e), 'err'); }
@@ -211,52 +246,63 @@
   async function cleanup(){
     try{ if(transport) await transport.disconnect(); }catch(e){}
     try{ if(port && port.readable) await port.close(); }catch(e){}
-    transport = null; esploader = null; detected = null; port = null; mac = "";
+    transport = null; esploader = null; detected = null; port = null; mac = ""; board = null;
     $('#connectBtn').classList.remove('hide');
     $('#disconnectBtn').classList.add('hide');
     $('#flashBtn').disabled = true;
     progress(0); $('#barWrap').classList.add('hide');
+    renderMode();
+  }
+
+  // A pulse on the reset line. The engine's own hard reset only ends one, and never begins it.
+  async function restartBoard(){
+    await transport.setDTR(false); await transport.setRTS(true);
+    await delay(120);
+    await transport.setRTS(false);
   }
 
   // ---------- flash ----------
   $('#flashBtn').onclick = async () => {
     const f = cur();
     if(!esploader || busy || !f) return;
-    if(detected && detected !== f.chip){
-      if(!confirm(`The connected chip is ${detected}, but the selected firmware targets ${f.chip}.\n\nFlashing mismatched firmware can make the board unbootable.\n\nProceed anyway?`)) return;
-    }
-    if(provEnabled()){
+    if(detected !== CHIP) return;
+    const keep = mode() === 'keep', prov = !keep && provEnabled(), name = 'ESP_Engine ' + ver;
+    if(keep && noKeep()) return;
+    if(!keep && board && board.engine && !confirm('This erases the program, settings, Wi-Fi and token on this board.\n\nTo keep the program, press Backup in its web page first.\n\nErase it now?')) return;
+    if(prov){
       const tw = tokenWeakReason($('#provTok').value.trim());
       if(tw){ alert('Cluster token ' + tw + '.\n\nChoose a stronger token in step 2 (or click Generate), then flash.'); return; }
     }
     busy = true;
     $('#flashBtn').disabled = true; $('#connectBtn').disabled = true; $('#disconnectBtn').disabled = true;
-    renderFw();
+    renderFw(); renderMode();
     try{
-      const fileArray = f.parts.map(p => ({ data: atob(p.b64), address: p.addr }));
+      const fileArray = f.map(p => ({ data: atob(p.b64), address: p.addr }));
       const total = fileArray.reduce((a,x)=>a + x.data.length, 0);
-      setFlash('Erasing flash (full chip) — this can take a moment…'); progress(2);
+      setFlash(keep ? 'Updating…' : 'Erasing the whole chip — this can take a moment…'); progress(2);
       await esploader.writeFlash({
         fileArray,
         flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep',
-        eraseAll: true, compress: true,
+        eraseAll: !keep, compress: true,       // without it, only the places that are written are erased
+        calculateMD5Hash: image => f.find(p => atob(p.b64).length === image.length).md5,      // read back and compared
         reportProgress: (i, written, size) => {
           let done = 0; for(let k=0;k<i;k++) done += fileArray[k].data.length; done += written;
           progress(done / total * 100);
-          setFlash(`Writing ${f.label}… ${(done/1048576).toFixed(2)} / ${(total/1048576).toFixed(2)} MB`);
+          setFlash(`Writing ${name}… ${(done/1048576).toFixed(2)} / ${(total/1048576).toFixed(2)} MB`);
         }
       });
       progress(100);
       setFlash('Resetting the board…');
-      try{ await esploader.hardReset(); }catch(e){}
-      setFlash(`Done — ${f.label} flashed. The board is rebooting. <span class="ok">&#10003;</span>`, 'ok');
+      await restartBoard();
+      setFlash(`Done — ${name} is on the board${keep ? ', and it keeps its program and settings' : ''}. It is restarting. <span class="ok">&#10003;</span>`, 'ok');
       log('\n✓ Flash complete.');
-      if(provEnabled()){
+      if(!prov) await cleanup();
+      else {
         setFlash('Flashed OK — provisioning over the serial console…');
         try{
           await transport.disconnect();          // hand the port to the text console
           const r = await provision();
-          setFlash(`Done — ${f.label} flashed &amp; provisioned as <b>${r.target}</b>. Unplug this board and connect the next. <span class="ok">&#10003;</span>`, 'ok');
+          setFlash(`Done — ${name} flashed &amp; provisioned as <b>${r.target}</b>. Unplug this board and connect the next. <span class="ok">&#10003;</span>`, 'ok');
           log('✓ Provisioned as ' + r.target);
         }catch(e){
           setFlash('Flashed OK, but provisioning failed: ' + (e && e.message ? e.message : e) + ' — set Wi-Fi/token on the serial console manually (host / wifi_set / auth set).', 'warnc');
@@ -271,7 +317,7 @@
       busy = false;
       $('#connectBtn').disabled = false; $('#disconnectBtn').disabled = false;
       $('#flashBtn').disabled = !(esploader && detected);
-      renderFw();
+      renderFw(); renderMode();
     }
   };
 
@@ -367,6 +413,7 @@
 
   renderVersions();
   renderFw();
+  renderMode();
 })();
 </script>
 </body>

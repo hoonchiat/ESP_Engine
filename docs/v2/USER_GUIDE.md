@@ -49,18 +49,22 @@ A single web page holds the firmware and writes it over USB. It works offline.
 1. Download **`ESP_Engine-flasher.html`** from the
    [2.1.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0) and open it in **desktop
    Chrome or Edge** (Firefox, Safari and phones cannot reach the serial port).
-2. **Choose firmware** — 2.1.0 for the ESP32-S3 is already selected. Under
-   **Provisioning** you can enter the Wi-Fi details and a
+2. **Provisioning** — for a new board, enter the Wi-Fi details and a
    [device token](DEVICE_TOKEN_GUIDE.md), or untick it and set them later (§3).
-3. **Connect & verify chip** — plug the board in over USB, click connect, pick the
-   serial port. The flasher reads the chip and warns if it doesn't match your
-   choice.
-4. **Erase & flash** — wipes the chip and writes the firmware. Don't unplug until
-   it says *done*.
+3. **Connect** — plug the board in over USB, click connect, pick the serial port. The flasher
+   checks that it is an ESP32-S3 and shows which version it has.
+4. **Flash** — choose one, then don't unplug until it says *done*:
 
-> **Erase & flash wipes everything**, including any saved Wi-Fi credentials and
-> control program. **Upgrading a unit from 1.x?** Press **Backup** in its web page first,
-> flash, set Wi-Fi again, then **Restore** the file.
+   | | For | What stays |
+   | --- | --- | --- |
+   | **Update and keep** | A board that already runs 2.x | Program, settings, Wi-Fi and token |
+   | **Erase everything** | A new board, a board with 1.x, or to start again | Nothing |
+
+   *Update and keep* is chosen for you when the board allows it. The flasher reads back
+   what it wrote and compares it.
+
+> **Press Backup first** in the web page of a unit that is in use, also for an update.
+> **Upgrading from 1.x?** Backup, *Erase everything*, set Wi-Fi again, then **Restore** the file.
 
 ### Option B — Build from source (ESP-IDF v5.4.x)
 
@@ -607,7 +611,7 @@ partition table at **0x8000**; app at
 | The AI says a model is busy or at its limit | Common with a free Gemini key. Your request and choices are kept: press **Try again** later. See the [AI User Guide](AI_GUIDE.md#9-problems-and-answers). |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | An edit or restore is rejected | The status line (and the `POST /api/edit` / `POST /api/program` error) names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). The device is left unchanged. Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
-| Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |
+| Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use **Update and keep** in the web flasher or `app-flash` to keep it, and **Backup** your logic first. |
 
 ---
 

@@ -1,13 +1,11 @@
 # Rebuilds ESP_Engine-flasher.html from flash-template.html + esptool.mjs + the
-# staged firmware under fw\<version>\<chip>\ (chip = c6 | esp32 | s3). The page lets
-# you pick a firmware VERSION, reads the connected chip, and flashes the matching
-# build (Web Serial, offline, self-contained).
+# staged ESP32-S3 firmware under fw\<version>\s3\. The page is self-contained and
+# works offline (Web Serial). Only 2.x and later: for 1.x use the page of release v1.8.3.
 #
 # Stage firmware after building (from the project root), e.g. for v2.1.0:
 #   idf.py set-target esp32s3 ; idf.py build
 #     copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
 #          build\ESP_Engine.bin   ->  tools\flasher\fw\2.1.0\s3\
-# The c6 and esp32 folders are only for 1.x firmware (last release: 1.8.3).
 # Then:  powershell -ExecutionPolicy Bypass -File .\build.ps1
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -26,41 +24,26 @@ $esptool = [regex]::Replace($esptool, 'export\{([^}]*)\}', {
 
 function B64($p){ [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) }
 
-# Per-chip metadata. blOffset = 0 (C6/C3/S3: bootloader @0x0) or 4096 (ESP32: @0x1000).
-# partition-table @0x8000 (32768), factory app @0x30000 (196608) per partitions.csv.
-$CHIPS = [ordered]@{
-  c6    = @{ chip = 'ESP32-C6'; label = 'ESP_Engine - ESP32-C6';    desc = 'Control engine + wiresheet + BACnet/IP';                           blOffset = 0 }
-  esp32 = @{ chip = 'ESP32';    label = 'ESP_Engine - ESP32-WROOM'; desc = 'Control engine + wiresheet + BACnet/IP + DAC AnalogOutput';         blOffset = 4096 }
-  s3    = @{ chip = 'ESP32-S3'; label = 'ESP_Engine - ESP32-S3';    desc = 'Control engine + wiresheet + BACnet/IP (onboard WS2812 on GPIO48)'; blOffset = 0 }
-}
+# bootloader @0x0, partition-table @0x8000, factory app @0x30000: see partitions.csv
+$PARTS = [ordered]@{ 'bootloader.bin' = 0; 'partition-table.bin' = 32768; 'ESP_Engine.bin' = 196608 }
 
 $fwroot = Join-Path $here 'fw'
-$verDirs = Get-ChildItem -Path $fwroot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d' }
-if (-not $verDirs) { throw "No version folders in $fwroot (expected fw\<version>\<chip>\). Stage a build first." }
-# newest version first
-$versions = $verDirs.Name | Sort-Object { [version]$_ } -Descending
+$versions = Get-ChildItem -Path $fwroot -Directory -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' -and ([version]$_.Name).Major -ge 2 -and (Test-Path (Join-Path $_.FullName 's3/ESP_Engine.bin')) } |
+  ForEach-Object { $_.Name } | Sort-Object { [version]$_ } -Descending      # newest first
+if (-not $versions) { throw "No 2.x firmware in $fwroot (expected fw\<version>\s3\ESP_Engine.bin). Stage a build first." }
 
 $verList = @()
 $buildEntries = @()
 foreach ($v in $versions) {
-  $chipEntries = @()
-  foreach ($k in $CHIPS.Keys) {
-    $dir = Join-Path (Join-Path $fwroot $v) $k
-    $ap  = Join-Path $dir 'ESP_Engine.bin'
-    if (-not (Test-Path $ap)) { continue }
-    $meta = $CHIPS[$k]
-    $bl = Join-Path $dir 'bootloader.bin'
-    $pt = Join-Path $dir 'partition-table.bin'
-    $parts = "[{addr:$($meta.blOffset),b64:`"$(B64 $bl)`"},{addr:32768,b64:`"$(B64 $pt)`"},{addr:196608,b64:`"$(B64 $ap)`"}]"
-    $chipEntries += "$k`:{chip:`"$($meta.chip)`",label:`"$($meta.label)`",desc:`"$($meta.desc)`",parts:$parts}"
-    Write-Output ("  + {0} / {1,-5}  ({2:N2} MB app)" -f $v, $k, ((Get-Item $ap).Length / 1MB))
+  $parts = foreach ($f in $PARTS.Keys) {
+    $p = Join-Path (Join-Path (Join-Path $fwroot $v) 's3') $f
+    "{addr:$($PARTS[$f]),md5:`"$((Get-FileHash -Algorithm MD5 $p).Hash.ToLower())`",b64:`"$(B64 $p)`"}"
   }
-  if ($chipEntries.Count -gt 0) {
-    $verList      += "`"$v`""
-    $buildEntries += "`"$v`":{" + ($chipEntries -join ',') + "}"
-  }
+  $verList      += "`"$v`""
+  $buildEntries += "`"$v`":[" + ($parts -join ',') + "]"
+  Write-Output ("  + {0}  ({1:N2} MB app)" -f $v, ((Get-Item $p).Length / 1MB))
 }
-if ($verList.Count -eq 0) { throw "No firmware staged under any fw\<version>\<chip>\ (need ESP_Engine.bin)." }
 
 $fw = 'window.FW={versions:[' + ($verList -join ',') + '],builds:{' + ($buildEntries -join ',') + '}};'
 

@@ -40,7 +40,8 @@ You have two ways. Use **2A** if you're flashing the units anyway (easiest). Use
 
 ### 2A. The easy way — during flashing (web flasher)
 
-The web flasher can apply Wi-Fi **and** a shared token to every board as you flash it.
+The web flasher can apply Wi-Fi **and** a shared token to every new or erased board as you flash it. A board that
+you update with **Update and keep** keeps the Wi-Fi and token it has.
 
 1. Download the flasher, `ESP_Engine-flasher.html`, from the
    [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0) and open it in **Chrome** or

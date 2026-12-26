@@ -14,7 +14,7 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   and eight more HVAC functions, timers, arrays, functions
   and `retain` variables that survive a power cut. A script that makes a mistake
   is stopped; it cannot stall the scan. See the [Script Guide](docs/v2/SCRIPT_GUIDE.md),
-  25 [examples](docs/v2/SCRIPT_EXAMPLES.md) all [functions](docs/v2/SCRIPT_FUNCTIONS.md) and the [language reference](docs/v2/SCRIPT_LANGUAGE.md).
+  25 [examples](docs/v2/SCRIPT_EXAMPLES.md), all [functions](docs/v2/SCRIPT_FUNCTIONS.md) and the [language reference](docs/v2/SCRIPT_LANGUAGE.md).
 - **Script editor in the wiresheet**: colours, suggestions, mistakes marked while you type,
   live values beside the text, a `print()` log, and a test in the browser before you save.
 - **One script, many objects**, each with its own wires and settings. Backups and My Library groups
@@ -23,8 +23,18 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - API: `GET /api/scripts`, `GET` and `POST /api/script`.
 - [AI User Guide](docs/v2/AI_GUIDE.md): setup, a first application step by step, and examples.
 
+- **Web flasher: Update and keep.** It reads which version a board has and can update 2.x without
+  erasing the program, settings, Wi-Fi and token. What it writes is read back and compared.
+
 ### Changed
+- The web flasher is for 2.x on the ESP32-S3 only, and refuses other chips. For the ESP32-C6 and
+  ESP32-WROOM, use the one of release 1.8.3.
+- The firmware image carries its version number.
+- GitHub flashes a simulated ESP32-S3 with the web flasher before it is offered for a release.
 - GitHub runs the script, engine and AI tests for every change.
+
+### Fixed
+- The web flasher said that the board was restarting, but did not restart it.
 
 ## [2.0.0] — 2026-12-26
 
