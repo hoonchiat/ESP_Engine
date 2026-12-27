@@ -686,7 +686,7 @@ function deleteSelected() {
   const ids = [...sel];
   nodes = nodes.filter(n => !sel.has(n.id));
   links = links.filter(l => !sel.has(l.src) && !sel.has(l.dst));   // device drops these too
-  sel.clear(); renderProps(); redraw();
+  sel.clear(); renderProps(); redraw(); ideFollows();
   (async () => {
     for (const id of ids) {
       const r = await apiEdit({ op: "delObj", id });
@@ -709,7 +709,9 @@ function addLink(src, srcSlot, dst, dstSlot) {
 }
 
 // ---------- selection ----------
-function selectOnly(id) { sel = new Set(id != null ? [id] : []); renderProps(); redraw(); }
+function selectOnly(id) { sel = new Set(id != null ? [id] : []); renderProps(); redraw(); ideFollows(); }
+// The script editor goes with what a person selects; during a drag it waits for the end.
+function ideFollows() { setTimeout(() => { if (window.IDE && !drag) window.IDE.follow([...sel]); }); }
 function setStatus(msg, cls, autoMs) {
   statusEl.textContent = msg || "";
   statusEl.className = "status " + (cls || "");
@@ -1235,6 +1237,7 @@ canvas.addEventListener("pointerup", (e) => {
     if (raf) cancelAnimationFrame(raf);
     raf = 0; draw();                         // one full repaint (also refreshes the minimap node rects)
   }
+  if (drag.mode !== "link") ideFollows();
   drag = null;
 });
 
@@ -2055,6 +2058,7 @@ window.ENG = {
   scanMs:      () => Number($("scanMs").value) || 50,
   saveScript:  (name, src, rename) => saveScript(name, src, rename),
   undoAiChange:(r) => undoAiChange(r),
+  status:      (text, kind, ms) => setStatus(text, kind, ms),
   refreshUndo: () => refreshUndoBtns(),   // dashboard tells us to re-evaluate the undo-redo buttons
   login:       () => promptForToken(),    // open the token box (toolbar lock button)
   hasToken:    () => !!authToken,

@@ -50,6 +50,7 @@ grip.onpointerdown = e => {
 // ---------- text ----------
 const users = () => eng.nodes().filter(n => n.type === "Script:" + name);
 const dirty = () => ta.value !== base;
+const saved = n => eng.scripts().get(n)?.replace(/\r\n?/g, "\n");     // as a text box gives it back
 function setText(s) { ta.value = s; ta.setSelectionRange(0, 0); ta.scrollTop = 0; hidePop(); }
 // Typing through the browser keeps its own undo (Ctrl+Z) working.
 function type(text, from = ta.selectionStart, to = ta.selectionEnd) {
@@ -104,9 +105,9 @@ function header() {
   pick.replaceChildren(...[...eng.scripts().keys()].map(n => el("option", { value: n, textContent: n + (drafts[n] !== undefined ? " *" : "") })));
   pick.value = name;
   const n = users().length, d = dirty();
-  state.textContent = d ? "not saved" : n + (n === 1 ? " object uses it" : " objects use it"); state.className = "ide-note" + (d ? " mod" : "");
+  state.textContent = d ? "not saved" : "saved, " + n + (n === 1 ? " object uses it" : " objects use it"); state.className = "ide-note" + (d ? " mod" : "");
   bAgain.hidden = tab !== "live" || !n; bAgain.disabled = busy || d;
-  bSave.disabled = busy || !d || !!mistake; bBack.hidden = !d; bName.disabled = busy || d; bName.title = d ? "Save or discard your changes first" : "Give this script another name";
+  bSave.disabled = busy || !d || !!mistake; bSave.textContent = busy ? "Wait…" : d ? "Save" : "Saved ✓"; bBack.hidden = !d; bName.disabled = busy || d; bName.title = d ? "Save or discard your changes first" : "Give this script another name";
   const say = (cls, text) => { msg.className = "ide-msg " + cls; msg.textContent = text; };
   if (mistake) say("bad", `Line ${mistake.line}: ${mistake.error}`);
   else if (note) say(note[0], note[1]);
@@ -120,11 +121,17 @@ msg.onclick = () => { const m = mistake || (fault && !dirty() && !note ? fault :
 async function save() {
   if (busy || !dirty()) return;
   if (!check()?.ok) return;
-  if (eng.scripts().get(name) !== base && !confirm("This script was changed on the controller since you opened it. Replace that text with yours?")) return;
-  const src = ta.value, n = users().length;
+  if (saved(name) !== base && !confirm("This script was changed on the controller since you opened it. Replace that text with yours?")) return;
+  const src = ta.value, n = users().length, at = name;
   busy = true; note = ["", "Saving…"]; header();
   const r = await eng.saveScript(name, src);
   busy = false;
+  if (name !== at) {                                        // closed, or another script opened, meanwhile
+    if (r.ok && drafts[at] === src) { delete drafts[at]; keepDrafts(); }
+    if (!root.hidden) header();
+    if (!r.ok) eng.status(at + " was not saved: " + r.error, "err", 8000);
+    return;
+  }
   if (!r.ok) { if (r.line) mistake = r; else note = ["bad", "Not saved: " + r.error]; paint(); header(); return; }
   base = src; asked++; fault = null; vars.clear();
   if (dirty()) drafts[name] = ta.value; else delete drafts[name];
@@ -146,11 +153,12 @@ async function rename() {
   const was = name; name = to;                              // before the page tells us about it
   const r = await eng.saveScript(was, base, to);
   busy = false;
+  if (name !== to) { if (!root.hidden) header(); return; }
   if (!r.ok) { name = was; note = ["bad", "Not renamed: " + r.error]; } else note = ["ok", "Renamed."];
   header(); lowerPart();
 }
-function open(n, objId) {
-  const src = eng.scripts().get(n); if (src === undefined) return;
+function open(n, objId, focus = true) {
+  const src = saved(n); if (src === undefined) return;
   root.hidden = false;
   const u = eng.nodes().filter(x => x.type === "Script:" + n);
   id = u.some(x => x.id === objId) ? objId : n === name && u.some(x => x.id === id) ? id : u[0]?.id || 0;
@@ -158,10 +166,24 @@ function open(n, objId) {
   fault = null; vars = new Map();
   paint(); header(); lowerPart();
   engineReady.then(() => { const m = note; check(); note = m; header(); lowerPart(); }, e => { note = ["bad", e.message]; header(); });
-  ta.focus();
+  if (focus) ta.focus();
   window.dispatchEvent(new Event("resize"));
 }
-function close() { root.contains(document.activeElement) && document.activeElement.blur(); root.hidden = true; name = ""; hidePop(); window.dispatchEvent(new Event("resize")); }
+function close() {
+  if (root.hidden) return;
+  if (name && dirty() && saved(name) !== undefined) eng.status(name + " has changes that are not saved; they are kept in this browser", "err", 6000);
+  root.contains(document.activeElement) && document.activeElement.blur();
+  root.hidden = true; name = ""; clearTimeout(timer); hidePop(); window.dispatchEvent(new Event("resize"));
+}
+// The person selected these objects on the sheet: stay with a script among them, else close.
+function follow(ids) {
+  if (root.hidden) return;
+  if (root.contains(document.activeElement)) document.activeElement.blur();   // Delete now means the object
+  const of = ids.map(i => eng.nodeById(i)).filter(n => n?.type.startsWith("Script:")), same = of.filter(n => n.type === "Script:" + name);
+  if (same.length) { if (!same.some(n => n.id === id)) { id = same[0].id; vars = new Map(); typed = null; lowerPart(); } }
+  else if (of.length) open(of[0].type.slice(7), of[0].id, false);
+  else close();
+}
 pick.onchange = () => open(pick.value);
 
 // ---------- live values ----------
@@ -363,11 +385,11 @@ ta.addEventListener("keyup", e => { if (/^(Arrow|Home|End|Page)/.test(e.key) && 
 const suggestSig = () => { const s = sug; suggest(false); if (!s && sug) hidePop(); };
 
 window.IDE = {
-  open, close,
+  open, close, follow,
   // the controller's scripts were read again: another text, a new name, or gone
   changed() {
     if (root.hidden || !name || busy) return;
-    const src = eng.scripts().get(name);
+    const src = saved(name);
     if (src === undefined) { close(); return; }
     if (src !== base) { const mine = dirty(); base = src; if (!mine) { setText(src); note = ["warn", "The text was changed on the controller."]; const m = note; check(); note = m; } }
     header(); setTimeout(lowerPart);
