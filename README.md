@@ -10,7 +10,7 @@ change-of-value (COV)** updates, and a unit can share live values with **other
 ESP_Engine units** on the same network.
 
 New in 2.1: **[scripts](docs/v2/SCRIPT_GUIDE.md)**. Write your own object in a small C-like language,
-with its own inputs, outputs and saved settings, in an editor beside the wiresheet.
+with its own inputs, outputs and saved settings, in an editor beside the wiresheet, or let the [AI in that editor](docs/v2/SCRIPT_GUIDE.md#10-let-the-ai-write-it) write it.
 
 Describe an HVAC application or a change in plain words, and the
 **[AI builds it on the wiresheet](agent/README.md)**. You read the changes and the tests,
@@ -104,8 +104,10 @@ All analog values are 32-bit float. The object library and pin dropdowns are
   changing the scan rate apply to the running engine **immediately** (there is no
   Program step). **Undo / Redo** (Ctrl+Z / Ctrl+Y, 2-level) reverses recent
   changes; **Clear** blanks the sheet and the device.
-- **Backup / Restore** — download the sheet as JSON, or load one back (checked
-  against this chip's types and pins before it loads).
+- **Backup / Restore** — download the sheet, all scripts and the dashboard as JSON, or load one back
+  (checked against this chip's types and pins before it loads).
+- **My Library** — keep groups of objects, with their scripts, and
+  [share them](docs/v2/SCRIPT_GUIDE.md#share-a-script) as a file.
 - **Live monitor** — slot values stream over a WebSocket (~4 Hz) and overlay on
   the ports; a scan-time readout shows the real cycle time. Auto-reconnects.
 - **Light or dark style** and **text size** (85% to 150%), remembered by each browser.

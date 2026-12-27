@@ -133,7 +133,8 @@ until Ctrl+C.
 2. Press **AI**, open **Settings**, choose the AI service and enter your key.
 3. Ask for an application, such as "fan coil unit", choose the options and press **Build it**.
 4. Read the changes and the tests, then press **Put it live**.
-5. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
+5. For a script, click **+ New script** and use the **AI** tab in the editor.
+6. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
 
 The [AI User Guide](../../docs/v2/AI_GUIDE.md) explains each step and has many examples.
 

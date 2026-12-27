@@ -1693,8 +1693,8 @@ $("libImportFile").addEventListener("change", (e) => {
 });
 
 // ---------- user library (reusable object/link groups) ----------
-// A cross-controller, design-time asset owned by the browser (localStorage), not
-// by any one device. Export/Import moves it between machines. No firmware state.
+// A design-time asset owned by the browser (localStorage, so one for each address), not
+// by the device. Export/Import moves it between machines. No firmware state.
 function loadUserLib() {
   try {
     const raw = localStorage.getItem("eng_userlib");

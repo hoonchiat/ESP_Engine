@@ -31,7 +31,7 @@ anything that would take more than about ten blocks.
 
 ## 1. Your first script
 
-![The script editor beside the wiresheet](img/script-editor.png)
+![The script editor beside the wiresheet, with the tabs Live, Test, AI and Help](img/script-editor.png)
 
 1. In the library on the left, under **Scripts**, click **+ New script**. A new object appears on
    the sheet and the editor opens with a small working example.
@@ -81,7 +81,7 @@ else on the sheet, closes the editor. The wiresheet stays usable beside it. Drag
 Keys: **Ctrl+S** save, **Ctrl+/** comment lines in or out, **Tab** and **Shift+Tab** move lines in
 or out, **Ctrl+Z** undo in the text.
 
-Text that you have not saved is kept in this browser, also when you close the editor or the page.
+Text that you have not saved is kept in this browser for this address, also when you close the editor or the page.
 
 ---
 
@@ -265,8 +265,31 @@ as often as you like, or copy and paste its object.
 - When you save a change, all of them get it.
 - To make a different version, create a new script and copy the text.
 - Delete a script with the **✕** beside its name, once no object uses it.
-- **Backup** and **My Library** groups include the scripts that their objects use. If a group brings a
-  different script with a name that exists already, that script gets a new name.
+
+### Share a script
+
+**With My Library**, to take the script object with its settings to another unit or browser:
+
+1. Press **Save** in the script editor if you changed the text.
+2. Click the script object on the sheet. If there is none, drag the script from the **Scripts** list onto the
+   sheet first. To take more along, drag a box around the objects: wires between selected objects come too.
+3. Press the **Save** icon beside **My Library** (or **Ctrl+G**) and type a name.
+4. Press the **down arrow** beside **My Library**. You get a file `user_library_….json` with all your groups.
+5. On the other unit, press the **up arrow** beside **My Library** and choose the file.
+6. Drag the group from **My Library** onto the sheet. That adds the script to the unit.
+
+Nothing on the other unit is replaced. If it has the same script with the same text, the new object uses it. If the
+text differs, yours is added under a new name, such as `RunHours_2`. The other unit must run 2.1.0 or later.
+
+**By copying the text**, for one script without its settings: click in the text, press **Ctrl+A** and **Ctrl+C**, and send
+it. On the other unit click **+ New script**, click in the text, press **Ctrl+A** and **Ctrl+V**, then **Save**.
+
+### Back up your scripts
+
+**Backup** on the toolbar saves all scripts in the **Scripts** list, used or not, with the wiresheet and the
+dashboard. It has the saved text, and not the totals in `retain` variables. **Restore** replaces everything on the unit,
+also its scripts, so do not use it to share a single script. My Library groups are not in the backup:
+[what is in which file](USER_GUIDE.md#backup--restore).
 
 ---
 
@@ -305,6 +328,8 @@ of the script that is open**. It never adds, wires or changes objects on the wir
    first: choose the answers and press **Write it**.
 4. Read the new text. Added and removed lines are marked, and you see the tests that it passed. To correct
    something, type it in the same box.
+<img src="img/script-ai.png" alt="The AI tab with the new lines marked and the buttons Use this text and Discard" width="560">
+
 5. Press **Use this text**. The text is now in the editor, **not yet on the controller**.
 6. Try it in the **Test** tab, change what you like, and press **Save** to run it.
 
@@ -347,7 +372,9 @@ To wire the script afterwards, do it by hand or ask the [AI panel of the wireshe
 | Can a script use the time of day? | Not by itself. [Count from a midnight signal](SCRIPT_EXAMPLES.md#daily-times-from-a-midnight-signal) |
 | Can two scripts share a variable? | No. Wire an output of one to an input of the other |
 | Which object runs first? | The one that feeds the other, as for all objects. A value goes through a chain in one scan |
-| How do I move a script to another unit? | **Backup** and **Restore**, or save its object as a group in **My Library** and export it |
+| How do I share a script, or move it to another unit? | With **My Library**, or copy the text. See [Share a script](#share-a-script) |
+| My groups are missing on another unit | My Library is kept for each address. **Export** it on the first and **Import** it on the other |
+| My Library has an old version of my script | A group keeps the text from when you saved it. Save the object again under the same name |
 
 ---
 

@@ -77,10 +77,10 @@ These stop a **web site that you happen to open** from acting on a unit in your 
 
 ## AI_wiresheet
 
-- **What leaves your network:** the request and the whole wiresheet, sent by the browser to
-  the AI service you chose. The device itself contacts no AI service.
+- **What leaves your network:** the request and the whole wiresheet, or from the script editor the open script and the
+  names of what it is wired to, sent by the browser to the AI service you chose. The device itself contacts no AI service.
 - **Nothing goes live by itself:** a change is checked, simulated and shown first, and is sent
-  to the device only when a person presses **Put it live**. If a device token is set, the
+  to the device only when a person presses **Put it live**, or **Save** for the text of a script. If a device token is set, the
   change needs it like any other write.
 - **AI_wiresheet key:** the AI service's API key lives in the browser and is never sent to
   the device. Because the page is plain HTTP, an attacker who can alter traffic on the LAN

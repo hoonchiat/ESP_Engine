@@ -241,6 +241,8 @@ You can use one script in many objects, each with its own settings. See the
 5. **Put it live** sends it to the controller. The engine does not restart. **Undo**
    reverses it, **Discard** drops it.
 
+This AI works with objects. The text of a script has [its own AI](SCRIPT_GUIDE.md#10-let-the-ai-write-it), in the script editor.
+
 The request and the whole wiresheet go to the AI service. Setup, limits and
 many examples: [AI User Guide](AI_GUIDE.md).
 
@@ -276,8 +278,8 @@ the ports, so you watch the logic run live. The view **auto-reconnects** if the
 link drops (a 4 s watchdog bounds any stall), so you can leave it open.
 
 ### Backup / Restore
-- **Backup** downloads the current sheet as `esp_engine_logic_<timestamp>.json`,
-  tagged in its `meta` with the **chip** and **firmware version** it came from.
+- **Backup** downloads one file, `esp_engine_logic_<timestamp>.json`, tagged in its `meta` with
+  the **chip** and **firmware version** it came from.
 - **Restore** loads a `.json` file back into the editor. It's **checked against
   this board** first: every object type must exist on this chip and every pin
   must be valid for it; any mismatches are listed, and the confirm prompt shows
@@ -288,6 +290,19 @@ This makes logic portable between units, with a clear "will this run here?"
 report before you commit it. Older backups without a version tag still restore
 normally.
 
+**What is in which file**
+
+| | **Backup** (toolbar) | **Export** in My Library |
+| --- | --- | --- |
+| Wiresheet and dashboard | Yes | No |
+| Scripts | All in the **Scripts** list, used or not | Those of the objects in your groups |
+| My Library groups | No | All of them |
+| Loading it | **Replaces** the whole wiresheet and all scripts | **Adds** the groups to My Library |
+| Use it to | Keep a full copy of one unit | Share parts with other units and people |
+
+To keep everything, save both files. Neither has script text that you have not saved, the totals counted in
+[`retain` variables](SCRIPT_GUIDE.md#7-what-is-kept-and-when), Wi-Fi settings, the device token, or the AI key and conversation.
+
 ### User Library — reusable object groups
 
 Below the type groups, the library has a **My Library** section for saving chunks
@@ -295,19 +310,22 @@ of a sheet you want to reuse — a PID loop and its scaling, a BACnet point clus
 a cooling stage.
 
 - **Save a group** — select the objects (and the links between them), then
-  **＋ Save selection** (or **Ctrl+G**) and name it. The group — objects, their
-  values, positions and the internal links — is stored in the **browser's**
-  `localStorage`, so it's available on every controller you open from that
-  browser (it's a design-time asset, not stored on any device).
+  the **Save** icon beside **My Library** (or **Ctrl+G**) and name it. The group holds the objects,
+  their values, positions and internal links, and the text of their scripts, as they are at that moment. To
+  update a group, save it again under the same name.
+- **Where it is kept** — in this browser, separately for each address that you open. It is not on
+  the device. A unit at another address starts with an empty library: use Export and Import.
 - **Stamp a group** — drag its chip from My Library onto the canvas. It's placed
   **all-or-nothing**: the whole group is pre-checked against this chip's object
   limits and types first (if it won't fit, or uses a type this build lacks,
   nothing is placed), it keeps the objects' relative layout, gives them unique
   names, and recreates the internal links. A group saved on a **newer** firmware,
   or carrying a pin invalid on this chip, prompts a warning before it stamps.
-- **Export / Import** the whole library as a `.json` file to move it between
-  machines or share it with a colleague (**double-click** a group to rename, **✕**
-  to delete).
+- **Export / Import** (the down and up arrows) — the whole library as a `user_library_<timestamp>.json` file, to
+  take it to another unit or browser or to share it with a colleague. Import adds to the groups that are there.
+- **Double-click** a group to rename it, **✕** to delete it.
+
+To share a script, see [Share a script](SCRIPT_GUIDE.md#share-a-script).
 
 The library panel's sections collapse, and the type-list / My-Library split is
 drag-resizable; a floating **mini-map** (toggle in the toolbar) helps you navigate
@@ -414,7 +432,7 @@ sizes — no separate mobile layout to maintain.
 
 ### Backup / Restore
 
-**Backup** now saves the dashboard alongside the wiresheet in the same `.json`
+**Backup** saves the dashboard alongside the wiresheet in the same `.json`
 file, and **Restore** brings both back — the wiresheet applies to the device
 immediately, and **Save** persists the dashboard. Older backups with no dashboard
 section restore normally and leave the current dashboard untouched.
