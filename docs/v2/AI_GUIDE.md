@@ -357,19 +357,23 @@ fit a fan coil unit, rooftop unit or air handling unit. Use terminals that are f
 
 ### Scripts
 
-A [script](SCRIPT_GUIDE.md) is an object written in a small C-like language. The AI writes one when
-you ask for it, or when blocks do the job badly. These requests have not been
-scored with a real model yet.
+There are two AIs, each with its own work:
+
+| | Works on | Where |
+| --- | --- | --- |
+| **Wiresheet AI** | Objects, wires and settings | The **AI** button on top of the page |
+| **Script AI** | The text of one [script](SCRIPT_GUIDE.md) | The **AI** tab in the script editor. See the [Script Guide](SCRIPT_GUIDE.md#10-let-the-ai-write-it) |
+
+The wiresheet AI can add, wire and set script objects, like any other object. It cannot see or change their text:
 
 | Request |
 | --- |
-| Write a script that counts the run hours of a fan. Fan status contact on UI1, closed = running. Show the hours on BACnet AV0. It has to survive a power cut. A true/false service reminder on BV0 when the hours reach a limit that I can set, 2000 to start with. No other equipment. |
-| Use a script for two pumps in lead/lag. Run request contact on UI1 (closed = run). Pump 1 on DO1, pump 2 on DO2. Only one pump runs at a time. After every 2 hours of running, change over to the other pump. Nothing runs without a request. The change-over time is a setting. |
-| Change the LeadLag script so that it changes over after 168 run hours. |
-| Use blocks, not a script. |
+| Add an object of my script RunHours for the return fan. Its status contact is on UI5. |
+| Show the Hours output of FanHours on BACnet AV0. |
+| Set the change-over time of LeadLag to 168 hours. |
 
-The review shows the text of the script, with added and removed lines marked. **Put it live**
-restarts that script in every object that uses it; everything else keeps running.
+If you ask it for code, it changes nothing. Press **New script** or **Open ...** in its answer: that opens the script
+editor and takes your request along.
 
 ### Correct a plan or a result
 

@@ -55,6 +55,7 @@ function showPlan(r) {
 }
 
 function report(r, out) {
+  if (r.script) return console.log(`\n${r.reply.summary || ""}\nScripts are written in the script editor of the wiresheet. Ask its AI:\n  ${r.script.request}`);
   if (r.reply?.summary) console.log("\n" + r.reply.summary);
   if (r.reply?.assumptions?.length) console.log("\nAssumed:\n" + r.reply.assumptions.map(a => "  - " + a).join("\n"));
   if (r.changes) for (const k of ["added", "changed", "removed"]) if (r.changes[k].length) console.log(`\n${k[0].toUpperCase() + k.slice(1)} (${r.changes[k].length}):\n` + r.changes[k].map(x => "  - " + x).join("\n"));

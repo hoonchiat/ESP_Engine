@@ -6,21 +6,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Engine } from "../src/engine.js";
 import { compileScript } from "../src/catalog.js";
-import { emptyDraft } from "../src/draft.js";
-import { evaluateReply } from "../src/agent.js";
+import { evaluateScript } from "../src/scriptagent.js";
 import { FUNCTIONS } from "../src/scriptlang.js";
 
 const doc = name => readFileSync(new URL("../../docs/v2/" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const examples = doc("SCRIPT_EXAMPLES.md"), language = doc("SCRIPT_LANGUAGE.md"), functions = doc("SCRIPT_FUNCTIONS.md");
 const titles = [...examples.matchAll(/^### (.*)/gm)].map(m => m[1]), tried = new Set();
 const example = title => { const at = examples.indexOf(`### ${title}\n`); assert.ok(at > 0, title); return examples.slice(at).match(/```c\n([^]*?)```/)[1]; };
-const X = o => Object.fromEntries(Object.entries(o).map(([k, v]) => ["X." + k, v]));
 // set: [time, inputs]; is: [time, outputs]
 const check = (title, set, is) => {
   tried.add(title);
   test(title, () => {
-    const r = evaluateReply(emptyDraft(), JSON.stringify({ summary: "s", edits: [{ op: "script", name: "Ex", src: example(title) }, { op: "add", name: "X", type: "Script:Ex" }],
-      tests: [{ name: "t", steps: set.map(([t, s]) => ({ t, set: X(s) })), expect: is.map(([t, s]) => ({ t, is: X(s) })) }] }));
+    const r = evaluateScript({}, JSON.stringify({ summary: "s", src: example(title), tests: [{ name: "t", steps: set.map(([t, s]) => ({ t, set: s })), expect: is.map(([t, s]) => ({ t, is: s })) }] }));
     assert.deepEqual(r.problems, []);
   });
 };

@@ -5,21 +5,23 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { Session } from "../src/agent.js";
 import { gemini, DEFAULT_MODEL } from "../src/providers/gemini.js";
-import { cases, planCases, baseOf, judge, judgePlan } from "./judge.js";
+import { scriptLocal } from "../src/scriptagent.js";
+import { scriptFix } from "../src/prompt.js";
+import { cases, planCases, scriptCases, baseOf, judge, judgePlan, judgeScript } from "./judge.js";
 
 const { values: o } = parseArgs({ options: { model: { type: "string", default: DEFAULT_MODEL }, only: { type: "string", default: "" }, delay: { type: "string", default: "5" } } });
 const results = [];
-const all = [...cases, ...planCases];
+const all = [...cases, ...planCases, ...scriptCases];
 let stopped = "";
 try {
   const provider = gemini({ key: process.env.GEMINI_API_KEY, model: o.model });
   for (const c of all.filter(c => c.id.includes(o.only))) {
-    const s = new Session({ provider, base: baseOf(c) });
+    const s = new Session({ provider, base: baseOf(c), ...(c.script ? { tools: scriptLocal, fix: scriptFix } : {}) });
     const t0 = Date.now();
     let r = await s.ask(c.request);
     const planned = r.plan;
     if (planned && !c.plan) r = await s.ask("Use your recommendations, keep the terminals and values I gave, and build it now.");
-    const why = c.plan ? judgePlan(c, r) : r.plan ? ["asked twice: " + r.plan.questions.map(q => q.ask).join(" / ")] : r.problems.length ? ["not ready: " + r.problems.join(" | ")] : judge(c, r.draft);
+    const why = c.plan ? judgePlan(c, r) : r.plan ? ["asked twice: " + r.plan.questions.map(q => q.ask).join(" / ")] : r.problems.length ? ["not ready: " + r.problems.join(" | ")] : c.script ? judgeScript(c, r.src) : r.draft ? judge(c, r.draft) : ["passed on to the script editor"];
     results.push({ id: c.id, pass: !why.length, planned: !!planned, requests: s.requests, tokens: s.usage, seconds: Math.round((Date.now() - t0) / 1000), why, reply: s.messages.at(-1).text });
     console.log(`${why.length ? "FAIL" : "PASS"}  ${c.id}  (${s.requests} request(s), ${results.at(-1).seconds} s)${why.map(w => "\n      " + w).join("")}`);
     await new Promise(r => setTimeout(r, +o.delay * 1000));

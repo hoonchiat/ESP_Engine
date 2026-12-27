@@ -244,14 +244,19 @@ loop() {
   }
 }
 `;
-async function newScript(x, y) {
+async function newScript(x, y, ask) {
   if (nodes.length >= maxObjs()) { setStatus("object limit reached (" + maxObjs() + ")", "err", 4000); return; }
   const name = freeScriptName("Script1".replace(/1$/, String(scripts.size + 1)));
   const r = await saveScript(name, NEW_SCRIPT);
   if (!r.ok) { setStatus("new script: " + r.error, "err", 5000); return; }
   const n = addNode("Script:" + name, x, y);
-  if (n) openScript(name, n.id);
+  if (n) openScript(name, n.id, ask);
 }
+const newScriptHere = (ask) => {
+  const s = canvas.parentElement, k = zoom(), x = s.scrollLeft / k + 60; let y = s.scrollTop / k + 60, o;
+  while ((o = nodes.find(n => Math.abs(n.x - x) < NODE_W && n.y < y + 100 && y < n.y + nodeHeight(n) + 10))) y = o.y + nodeHeight(o) + 20;   // below what is there
+  return newScript(x, y, ask);
+};
 async function deleteScript(name) {
   const used = nodes.filter(n => n.type === "Script:" + name).length;
   if (used) { setStatus(used + (used === 1 ? " object uses " : " objects use ") + name + "; delete " + (used === 1 ? "it" : "them") + " first", "err", 5000); return; }
@@ -278,12 +283,14 @@ async function bringScripts(texts) {
   return map;
 }
 let ideLoad = null;
-function openScript(name, id) {
-  if (window.IDE) { window.IDE.open(name, id); return; }
+// ask: a request for the AI tab of the script editor
+function openScript(name, id, ask) {
+  const go = () => { window.IDE.open(name, id, !ask); if (ask) window.IDE.ask(ask); };
+  if (window.IDE) { go(); return; }
   if (ideLoad) return;
   ideLoad = document.createElement("script");
   ideLoad.src = "/ide.js";
-  ideLoad.onload = () => { if (window.IDE) window.IDE.open(name, id); };
+  ideLoad.onload = () => { if (window.IDE) go(); };
   ideLoad.onerror = () => { ideLoad.remove(); ideLoad = null; setStatus("could not load the script editor; try again", "err", 4000); };
   document.body.appendChild(ideLoad);
 }
@@ -615,7 +622,7 @@ function renderScriptItems(body, types) {
     body.appendChild(d); return d;
   };
   const add = item("+ New script", "new-script", "Drag onto the sheet or click: an object you write yourself");
-  add.addEventListener("click", () => { const s = canvas.parentElement, k = zoom(); newScript(s.scrollLeft / k + 60, s.scrollTop / k + 60); });
+  add.addEventListener("click", () => newScriptHere());
   for (const t of types) {
     const name = typeLabel(t.name), d = item(name, t.name, "Drag onto the sheet to use it again; double-click to edit");
     const x = Object.assign(document.createElement("span"), { className: "gdel", textContent: "✕", title: "Delete this script" });
@@ -1534,13 +1541,15 @@ async function undoAiChange(r) {
 }
 
 // ---------- AI panel (ai.js, loaded when first opened) ----------
-let aiLoad = null;
-function openAi() {
-  if (window.AI) { window.AI.toggle(); return; }
+let aiLoad = null, aiWaiting = [];
+const openAi = () => loadAi(() => window.AI.toggle());
+function loadAi(then) {
+  if (window.AI) { then(); return; }
+  aiWaiting = [then];                                       // only the latest wish
   if (aiLoad) return;
   aiLoad = document.createElement("script");
   aiLoad.src = "/ai.js";
-  aiLoad.onload = () => { if (window.AI) window.AI.toggle(); };
+  aiLoad.onload = () => { if (window.AI) for (const f of aiWaiting.splice(0)) f(); };
   aiLoad.onerror = () => { aiLoad.remove(); aiLoad = null; setStatus("could not load the AI panel; try again", "err", 4000); };
   document.body.appendChild(aiLoad);
 }
@@ -2054,6 +2063,9 @@ window.ENG = {
   mergeProgram,
   // the script editor (ide.js)
   scripts:     () => scripts,
+  links:       () => links,
+  loadAi,
+  askScript:   (name, ask) => (name ? openScript(name, 0, ask) : newScriptHere(ask)),
   links:       () => links,
   scanMs:      () => Number($("scanMs").value) || 50,
   saveScript:  (name, src, rename) => saveScript(name, src, rename),

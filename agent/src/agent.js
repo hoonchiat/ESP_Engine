@@ -1,6 +1,6 @@
 // request -> AI reply -> strict checks and simulation -> fix round if needed -> draft.
 // The caller decides what happens to a draft; only one without problems may go live.
-import { applyEdits, diff, orphans, scriptChanges, toProgram } from "./draft.js";
+import { applyEdits, diff, orphans, toProgram } from "./draft.js";
 import { checkDraft } from "./check.js";
 import { runScenarios } from "./simulate.js";
 import { layout } from "./layout.js";
@@ -50,10 +50,17 @@ function where(text) {
 export function evaluateReply(base, text, request) {
   const reply = parseReply(text);
   if (!reply) return { reply: null, problems: ["the reply is not a valid JSON object" + where(text)] };
+  // Text of scripts is the script editor's job: say what to ask there.
+  if (reply.script && typeof reply.script === "object" && !reply.edits?.length) {
+    const name = String(reply.script.name ?? "").replace(/^Script:/, "").replace(/\W/g, "").slice(0, 23), ask = String(reply.script.request ?? "").trim().slice(0, 4000);
+    return ask ? { reply, script: { name: /^[A-Za-z]/.test(name) ? name : "", request: ask }, problems: [] } : { reply, problems: ['"script" needs "name" and "request"'] };
+  }
   const p = readPlan(base, reply);
   if (p) return p.problems.length ? { reply, problems: p.problems } : { reply, plan: p.plan, problems: [] };
   if (request && needsPlan(base, request)) return { reply, problems: ["the user named no terminals and has not seen the I/O yet: reply with a plan (io and questions, no edits) first"] };
   if (!Array.isArray(reply.edits) || !reply.edits.length) return { reply, problems: ['"edits" is empty'] };
+
+  if (reply.edits.some(e => e?.op === "script" || e?.op === "removeScript")) return { reply, problems: ['the text of a script cannot be written here; reply with "script" (name and request) and no edits, or do it with the listed object types'] };
 
   const { draft, errors } = applyEdits(base, reply.edits);
   if (errors.length) return { reply, problems: errors };
@@ -70,7 +77,7 @@ export function evaluateReply(base, text, request) {
   // What the AI needs to repair a failed test; too much detail for the user.
   const hints = tests.filter(t => t.trace.length).slice(0, 3).map(t => `test "${t.name}". ${t.trace.join("\n  ")}`);
   layout(draft);
-  return { reply, draft, program: toProgram(draft), check, tests, changes: diff(base, draft), scripts: scriptChanges(base, draft), io: ioList(draft), problems, hints };
+  return { reply, draft, program: toProgram(draft), check, tests, changes: diff(base, draft), io: ioList(draft), problems, hints };
 }
 
 // What a session needs to do locally. In the page these run in a worker (web/worker.js).
@@ -81,8 +88,8 @@ export const local = {
 
 export class Session {
   // provider.send({system, messages:[{role:"user"|"assistant", text}]}) -> {text, usage?}
-  constructor({ provider, base, maxRequests = 5, log = () => {}, tools = local }) {
-    Object.assign(this, { provider, base, maxRequests, log, tools, messages: [], requests: 0, usage: { input: 0, output: 0 } });
+  constructor({ provider, base, maxRequests = 5, log = () => {}, tools = local, fix = fixText }) {
+    Object.assign(this, { provider, base, maxRequests, log, tools, fix, messages: [], requests: 0, usage: { input: 0, output: 0 } });
   }
   async ask(request) {
     if (!this.messages.length) {
@@ -104,7 +111,7 @@ export class Session {
     while (this.round < this.maxRequests) {
       if (this.messages.at(-1).role === "assistant") {
         const n = this.result.problems.length;
-        this.messages.push({ role: "user", text: fixText(this.result.problems, this.result.hints) });
+        this.messages.push({ role: "user", text: this.fix(this.result.problems, this.result.hints) });
         this.log(`Asking the AI to fix ${n} problem${n > 1 ? "s" : ""}...`);
       } else this.log("Asking the AI...");
       const r = await this.provider.send({ system: this.system, messages: this.messages, log: this.log, hard: this.round >= 2 });

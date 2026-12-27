@@ -19,7 +19,9 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   live values beside the text, a `print()` log, and a test in the browser before you save.
 - **One script, many objects**, each with its own wires and settings. Backups and My Library groups
   carry the scripts that they use.
-- **AI_wiresheet writes and changes scripts**, with the same checks, tests and approval.
+- **An AI for scripts**, in the script editor. It writes or changes only the text of the open script, which is
+  compiled and tested before you see it, and runs when you press Save. The AI of the wiresheet
+  works with objects only; it can place and wire a script object.
 - API: `GET /api/scripts`, `GET` and `POST /api/script`.
 - [AI User Guide](docs/v2/AI_GUIDE.md): setup, a first application step by step, and examples.
 

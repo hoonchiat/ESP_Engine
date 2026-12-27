@@ -72,6 +72,7 @@ else on the sheet, closes the editor. The wiresheet stays usable beside it. Drag
 | **Save** | Puts the text on the controller. It says **Saved ✓** for 3 seconds, then turns grey until you change the text again. Beside the script's name you always see **saved** or **not saved** |
 | **Live** | Values on the controller: beside the lines that declare them, and in a list. The `print()` log and the steps used are here too. With several copies, choose which one to watch |
 | **Test** | Runs the text in your browser, saved or not. See [section 5](#5-test-it-before-it-runs) |
+| **AI** | Writes or changes this script for you. See [section 10](#10-let-the-ai-write-it) |
 | **Help** | Every word and function. Click one to insert it |
 | **Discard changes** | Back to the text that runs on the controller |
 | **Rename** | Changes the script's name. Nothing restarts |
@@ -294,18 +295,42 @@ So choose start values that are safe: usually `false` and `0`. For a script that
 
 ## 10. Let the AI write it
 
-[AI_wiresheet](AI_GUIDE.md) writes and changes scripts too, and wires them. Say that you want a script:
+The script editor has its own AI, in the **AI** tab under the text. It writes or changes **only the text
+of the script that is open**. It never adds, wires or changes objects on the wiresheet.
 
-```text
-Write a script that counts the run hours of the supply fan and raises a service reminder at 2000 hours. Show the hours on BACnet AV5.
-```
+1. Open the script, or click **+ New script** in the library.
+2. Press the **AI** tab. The first time, press **Settings** there and [set up an AI service](AI_GUIDE.md#2-set-up-an-ai-service).
+   The AI panel of the wiresheet uses the same service and key.
+3. Say what the script should do, and press **Send**. If something important is missing, the AI asks
+   first: choose the answers and press **Write it**.
+4. Read the new text. Added and removed lines are marked, and you see the tests that it passed. To correct
+   something, type it in the same box.
+5. Press **Use this text**. The text is now in the editor, **not yet on the controller**.
+6. Try it in the **Test** tab, change what you like, and press **Save** to run it.
 
-```text
-Change the LeadLag script so that it changes over after 168 run hours instead of 24.
-```
+Changed your mind? Before you save, **Ctrl+Z** in the text or **Discard changes** takes it back. After you
+save, use **Undo** on top of the page.
 
-The change is compiled and simulated first. You see the script text, with added and removed lines
-marked, and it goes live when you press **Put it live**. Read it before you do.
+Examples to copy:
+
+| Request |
+| --- |
+| Keep the fan running after the cooling request ends. Input Request, output Fan. The run-on time is a setting in minutes, 5 to start with. |
+| Count the run hours of a fan. Input Run, output Hours. It has to survive a power cut. A Service output turns on at a limit that I can set, 2000 to start with. |
+| Two pumps in lead/lag: input Request, outputs Pump1 and Pump2. Change over after every 2 hours of running. The time is a setting. |
+| Add a fault input for each pump. A pump with a fault stops and the other one takes over at once. |
+| Turn on an output Alarm when Status is missing for 10 seconds while Fan is on. |
+| Add comments that explain each part. Change nothing else. |
+
+- Name the inputs, outputs and settings. The AI works with these names, not with terminals such as UI1.
+- The AI reads the text in the editor, saved or not, and which slots are wired. It does not see the rest of the
+  wiresheet or the live values.
+- If the new text renames or removes a wired slot, **Please check** says which wire you will lose.
+- Every script has its own conversation, until you reload the page.
+
+These requests have not been scored with a real model yet, so read the text before you save it.
+
+To wire the script afterwards, do it by hand or ask the [AI panel of the wiresheet](AI_GUIDE.md#scripts).
 
 ---
 
@@ -315,7 +340,7 @@ marked, and it goes live when you press **Put it live**. Read it before you do.
 | --- | --- |
 | I see no **Scripts** in the library | The unit runs a version before 2.1.0. The version is at the top of the page |
 | **Save** is grey | There is nothing to save, or a mistake is marked. See [Mistakes and what they mean](SCRIPT_LANGUAGE.md#12-mistakes-and-what-they-mean) |
-| It says that the script was changed on the controller | Somebody else, or the AI, saved it after you opened it. Cancel to keep theirs, or replace it with yours |
+| It says that the script was changed on the controller | Somebody else saved it after you opened it. Cancel to keep theirs, or replace it with yours |
 | A wire disappeared | Its slot was renamed, removed or given another type |
 | The output does not reach the terminal | Is `en16` on in the output object? Does a higher priority hold it? See the [Priority Guide](PRIORITY_GUIDE.md) |
 | An input does not follow what I type | It has a wire, and the wire wins |

@@ -4,12 +4,16 @@ import "../src/node.js";
 import { readFileSync } from "node:fs";
 import { applyEdits, emptyDraft } from "../src/draft.js";
 import { runScenario } from "../src/simulate.js";
+import { evaluateScript } from "../src/scriptagent.js";
 import { example } from "../src/prompt.js";
 
 export const cases = JSON.parse(readFileSync(new URL("cases.json", import.meta.url)));
 // Vague requests, which must come back as a plan: the I/O list and choices.
 export const planCases = JSON.parse(readFileSync(new URL("plan-cases.json", import.meta.url))).map(c => ({ ...c, plan: true }));
-export const baseOf = c => c.base ? applyEdits(emptyDraft(), example(c.base).edits).draft : emptyDraft();
+// Requests for the AI of the script editor.
+export const scriptCases = JSON.parse(readFileSync(new URL("script-cases.json", import.meta.url))).map(c => ({ ...c, script: true, src: c.src ? c.src.join("\n") + "\n" : "loop() {\n}\n" }));
+export const judgeScript = (c, src) => evaluateScript({}, JSON.stringify({ src, tests: c.tests })).problems;
+export const baseOf = c => c.script ? { name: "Script1", src: c.src } : c.base ? applyEdits(emptyDraft(), example(c.base).edits).draft : emptyDraft();
 
 export function judge(c, draft) {
   const keep = !c.base ? [] : example(c.base).tests.filter(t => c.keep === "all" || c.keep.includes(t.name));

@@ -31,8 +31,10 @@ const bName = el("button", { textContent: "Rename", onclick: rename });
 const bAgain = el("button", { textContent: "Restart", title: "Start this script again in every object that uses it", onclick: restart });
 const tabs = {}, low = el("div", { className: "ide-low" }), who = el("select", { title: "Whose live values to show", ariaLabel: "Object" });
 const tabBar = el("div", { className: "ide-tabs" });
-for (const [k, label] of [["live", "Live"], ["test", "Test"], ["help", "Help"]]) tabBar.append(tabs[k] = el("button", { textContent: label, onclick: () => { tab = k; lowerPart(); } }));
-tabBar.append(el("span", { className: "sp" }), who, bAgain);
+for (const [k, label] of [["live", "Live"], ["test", "Test"], ["ai", "AI"], ["help", "Help"]]) tabBar.append(tabs[k] = el("button", { textContent: label, onclick: () => { tab = k; lowerPart(); } }));
+const bAi = el("button", { textContent: "Settings", title: "AI service and key", onclick: () => chats.get(name)?.settings() });
+tabs.ai.hidden = !eng.meta().ai; tabs.ai.title = "Let the AI write or change this script";
+tabBar.append(el("span", { className: "sp" }), who, bAgain, bAi);
 const grip = el("div", { className: "ide-grip", title: "Drag to resize" }), codeBox = el("div", { className: "ide-code" }, pre, ta, ruler, pop, sig);
 const root = el("section", { id: "ide", ariaLabel: "Script editor" }, grip,
   el("div", { className: "ide-head" }, pick, state, el("span", { className: "sp" }), bName, bBack, bSave, el("button", { textContent: "✕", title: "Close", ariaLabel: "Close", onclick: close })),
@@ -154,6 +156,7 @@ async function rename() {
   const was = name; name = to;                              // before the page tells us about it
   const r = await eng.saveScript(was, base, to);
   busy = false;
+  if (r.ok && chats.has(was)) { chats.set(to, chats.get(was)); chats.delete(was); }
   if (name !== to) { if (!root.hidden) header(); return; }
   if (!r.ok) { name = was; note = ["bad", "Not renamed: " + r.error]; } else note = ["ok", "Renamed."];
   header(); lowerPart();
@@ -286,13 +289,37 @@ function helpTab() {
     el("h4", { textContent: "Functions" }), el("table", {}, ...Object.entries(FUNCTIONS).map(([f, [a, d]]) => line(`${f}(${a})`, d, f + "()"))),
     el("h4", { textContent: "Keys" }), el("table", {}, row("Ctrl+Space", "suggestions"), row("Ctrl+S", "save"), row("Ctrl+/", "comment lines in or out"), row("Tab, Shift+Tab", "move lines in or out; press Esc first to leave the text with Tab"))));
 }
+// ---------- AI: writes the text of this script, nothing else ----------
+const chats = new Map();                                    // script name -> its conversation
+function aiTab(ask) {
+  if (!window.AI) {
+    low.replaceChildren(el("p", { className: "ide-note", textContent: "Loading…" }));
+    eng.loadAi(() => { if (tab === "ai" && !root.hidden) aiTab(ask); });
+    return;
+  }
+  if (!chats.has(name)) {
+    const mine = {};                                        // found again after a rename
+    chats.set(name, Object.assign(mine, window.AI.script({ script: () => aboutScript(mine), use: src => { if (chats.get(name) !== mine) return; type(src, 0, ta.value.length); ta.setSelectionRange(0, 0); ta.scrollTop = 0; hidePop(); paint(); } })));
+  }
+  const c = chats.get(name);
+  if (low.firstChild !== c.node) low.replaceChildren(c.node);
+  if (ask) c.write(ask);
+}
+function aboutScript(mine) {
+  const n = [...chats].find(([, c]) => c === mine)[0], u = eng.nodes().filter(x => x.type === "Script:" + n), wired = new Map();
+  const slot = s => eng.slotDef("Script:" + n, s), at = (i, s) => (eng.nodeById(i)?.name || "?") + "." + s;
+  for (const l of eng.links()) for (const [i, s, w] of [[l.src, l.srcSlot, at(l.dst, l.dstSlot)], [l.dst, l.dstSlot, at(l.src, l.srcSlot)]])
+    if (u.some(x => x.id === i) && slot(s) && s !== "fault") { const k = wired.get(s); k ? k.with += ", " + w : wired.set(s, { slot: s, dir: slot(s).dir, type: slot(s).type, with: w }); }
+  return { name: n, src: n === name ? ta.value : drafts[n] ?? saved(n) ?? "", users: u.length, wired: [...wired.values()] };
+}
 function lowerPart() {
   for (const k in tabs) tabs[k].className = k === tab ? "on" : "";
   const u = users();
   if (!u.some(n => n.id === id)) id = u[0]?.id || 0;
   who.hidden = tab !== "live" || u.length < 2; who.replaceChildren(...u.map(n => el("option", { value: n.id, textContent: n.name }))); who.value = id;
   if (tab !== "live" || !id) vars = new Map();
-  if (tab === "live") { liveTab(null); poll(); } else if (tab === "test") testTab(); else helpTab();
+  bAi.hidden = tab !== "ai"; low.classList.toggle("ai", tab === "ai");
+  if (tab === "live") { liveTab(null); poll(); } else if (tab === "test") testTab(); else if (tab === "ai") aiTab(); else helpTab();
   paint(); header();
 }
 who.onchange = () => { id = +who.value; vars = new Map(); typed = null; lowerPart(); };
@@ -387,6 +414,7 @@ const suggestSig = () => { const s = sug; suggest(false); if (!s && sug) hidePop
 
 window.IDE = {
   open, close, follow,
+  ask(text) { if (root.hidden) return; tab = "ai"; lowerPart(); aiTab(text); },
   // the controller's scripts were read again: another text, a new name, or gone
   changed() {
     if (root.hidden || !name || busy) return;
@@ -395,5 +423,5 @@ window.IDE = {
     if (src !== base) { const mine = dirty(); base = src; if (!mine) { setText(src); note = ["warn", "The text was changed on the controller."]; const m = note; check(); note = m; } }
     header(); setTimeout(lowerPart);
   },
-  gone(n) { delete drafts[n]; keepDrafts(); if (n === name) close(); },
+  gone(n) { chats.delete(n); delete drafts[n]; keepDrafts(); if (n === name) close(); },
 };

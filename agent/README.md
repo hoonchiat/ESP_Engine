@@ -20,7 +20,7 @@ Models that run on your own PC are not supported.
 
 **Not sure of the details? Say what you know**, such as "air handling unit for an office floor", or ask "what I/O do I need for two duty/standby pumps?". The AI answers with a plan: the I/O list with terminals and signal types, what it will assume, and the choices to make, with a recommendation for each. Pick the options, type a correction if something is wrong, and press **Build it**. Nothing goes on the wiresheet before that. **Copy I/O list** gives a table you can paste into a spreadsheet.
 
-**Scripts.** Ask for a script, or for a change to one, and the AI writes an object in the [script language](../docs/v2/SCRIPT_LANGUAGE.md). It is compiled and simulated like the rest, and the review shows its text line by line.
+**Scripts have their own AI**, in the **AI** tab of the script editor. It writes only the text of the open script, in the [script language](../docs/v2/SCRIPT_LANGUAGE.md). The text is compiled and simulated, you see it line by line, and it goes into the editor; **Save** puts it on the controller. The AI panel of the wiresheet works with objects: it can place and wire a script object, but not write its text.
 
 A request that is already clear, such as one that names its terminals, is built straight away. So is one that says "you choose".
 
@@ -30,7 +30,7 @@ The browser needs internet access; the controller does not. A change that fails 
 
 ## Know before you use it
 
-- The request and the whole wiresheet go to the AI service. Its terms decide how free accounts' data may be used.
+- The request and the whole wiresheet go to the AI service; from the script editor, only the open script and what it is wired to. Its terms decide how free accounts' data may be used.
 - The key is kept in the browser and sent only to the AI service. The controller's page is plain HTTP, so somebody who can tamper with your network could alter the page and take the key. Use a key with a spending limit, and untick "Remember" on a shared computer.
 - If the controller has a device token, changes need it, as for any other edit.
 - The simulation proves logic, interlocks and timing, not PID tuning: simulated sensors do not react to the outputs. Values are checked once a second.
@@ -57,14 +57,15 @@ npm run dev 8080 knowledge/examples/fcu.json
 
 | Part | Job |
 | --- | --- |
-| `web/` | The panel, the worker that runs checks and simulation, and the script editor (`ide.js`) |
+| `web/` | The chat for both AIs (`panel.js`), the worker that runs checks and simulation, and the script editor (`ide.js`) |
 | `src/scriptlang.js` | Words, colours and suggestions for the script editor. The compiler is `main/script.c` |
 | `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to four fix rounds |
 | `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
+| `src/scriptagent.js` | Compiles and tests what the script AI writes |
 | `src/plan.js` | Checks the AI's plan and lists the terminals a program uses |
 | `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
-| `knowledge/` | The rules the AI gets, and the FCU, RTU and AHU recipes |
-| `eval/` | 22 clear requests, two of them for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
+| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and the FCU, RTU and AHU recipes |
+| `eval/` | 20 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
 
 In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` puts a change on whatever the controller runs at that moment, and `engine_update_json` in `engine.c` makes it without a restart (`POST /api/program?keep=1&rev=N`).
 

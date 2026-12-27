@@ -37,6 +37,7 @@
 #ide .ide-tabs button{border-radius:7px 7px 0 0;border-bottom:0;background:none;color:var(--mut)} #ide .ide-tabs button.on{background:var(--panel2);color:var(--ink)}
 #ide .ide-tabs .sp{flex:1}
 #ide .ide-low{flex:0 1 36%;min-height:calc(130px*var(--fs));overflow:auto;padding:10px;background:var(--panel2);font-size:calc(12px*var(--fs))}
+#ide .ide-low.ai{flex:1 1 60%;padding:0;overflow:hidden;background:var(--panel)}
 #ide .ide-cols{display:flex;gap:18px;flex-wrap:wrap} #ide .ide-cols>div{flex:1 1 calc(170px*var(--fs));min-width:0}
 #ide h4{margin:0 0 4px;font-size:calc(11px*var(--fs));text-transform:uppercase;letter-spacing:.5px;color:var(--mut)}
 #ide table{border-collapse:collapse;width:100%} #ide td{padding:2px 6px 2px 0;border-top:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere} #ide td:last-child{text-align:right;font-variant-numeric:tabular-nums}
