@@ -83,7 +83,7 @@ function goTo(line, col = 1) {
   const h = parseFloat(getComputedStyle(ta).lineHeight); ta.scrollTop = Math.max(0, line * h - ta.clientHeight / 2);
   paint();
 }
-let timer = 0;
+let timer = 0, justSaved = 0;                               // the button says "Saved" until then
 function changed() {
   if (dirty()) drafts[name] = ta.value; else delete drafts[name];
   keepDrafts(); note = null;
@@ -107,7 +107,7 @@ function header() {
   const n = users().length, d = dirty();
   state.textContent = d ? "not saved" : "saved, " + n + (n === 1 ? " object uses it" : " objects use it"); state.className = "ide-note" + (d ? " mod" : "");
   bAgain.hidden = tab !== "live" || !n; bAgain.disabled = busy || d;
-  bSave.disabled = busy || !d || !!mistake; bSave.textContent = busy ? "Wait…" : d ? "Save" : "Saved ✓"; bBack.hidden = !d; bName.disabled = busy || d; bName.title = d ? "Save or discard your changes first" : "Give this script another name";
+  bSave.disabled = busy || !d || !!mistake; bSave.textContent = busy ? "Wait…" : !d && Date.now() < justSaved ? "Saved ✓" : "Save"; bBack.hidden = !d; bName.disabled = busy || d; bName.title = d ? "Save or discard your changes first" : "Give this script another name";
   const say = (cls, text) => { msg.className = "ide-msg " + cls; msg.textContent = text; };
   if (mistake) say("bad", `Line ${mistake.line}: ${mistake.error}`);
   else if (note) say(note[0], note[1]);
@@ -134,6 +134,7 @@ async function save() {
   }
   if (!r.ok) { if (r.line) mistake = r; else note = ["bad", "Not saved: " + r.error]; paint(); header(); return; }
   base = src; asked++; fault = null; vars.clear();
+  justSaved = Date.now() + 3000; setTimeout(header, 3050);
   if (dirty()) drafts[name] = ta.value; else delete drafts[name];
   keepDrafts();
   note = r.dropped ? ["warn", `Saved. ${r.dropped} wire${r.dropped > 1 ? "s were" : " was"} removed because the slot is gone or has another type.`] : ["ok", "Saved." + (n ? " " + (n === 1 ? "The object runs" : n + " objects run") + " the new text." : "")];
@@ -162,7 +163,7 @@ function open(n, objId, focus = true) {
   root.hidden = false;
   const u = eng.nodes().filter(x => x.type === "Script:" + n);
   id = u.some(x => x.id === objId) ? objId : n === name && u.some(x => x.id === id) ? id : u[0]?.id || 0;
-  if (n !== name) { name = n; base = src; mistake = null; shape = null; trial = null; typed = null; setText(drafts[n] ?? src); note = drafts[n] !== undefined && drafts[n] !== src ? ["warn", "These are your changes from before; they are not saved."] : null; }
+  if (n !== name) { justSaved = 0; name = n; base = src; mistake = null; shape = null; trial = null; typed = null; setText(drafts[n] ?? src); note = drafts[n] !== undefined && drafts[n] !== src ? ["warn", "These are your changes from before; they are not saved."] : null; }
   fault = null; vars = new Map();
   paint(); header(); lowerPart();
   engineReady.then(() => { const m = note; check(); note = m; header(); lowerPart(); }, e => { note = ["bad", e.message]; header(); });

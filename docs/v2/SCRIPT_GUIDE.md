@@ -69,7 +69,7 @@ else on the sheet, closes the editor. The wiresheet stays usable beside it. Drag
 | Colours | Words of the language, types, functions, names, numbers and comments each have their own |
 | Suggestions | Appear while you type, including your own names. **Enter** or **Tab** accepts, **Esc** closes, **Ctrl+Space** opens them |
 | Mistakes | The place is underlined, the line number turns red and the line below the text says what is wrong. **Save** works again when it is corrected |
-| **Save** | Puts the text on the controller. It says **Saved ✓** when the controller has the text you see |
+| **Save** | Puts the text on the controller. It says **Saved ✓** for 3 seconds, then turns grey until you change the text again. Beside the script's name you always see **saved** or **not saved** |
 | **Live** | Values on the controller: beside the lines that declare them, and in a list. The `print()` log and the steps used are here too. With several copies, choose which one to watch |
 | **Test** | Runs the text in your browser, saved or not. See [section 5](#5-test-it-before-it-runs) |
 | **Help** | Every word and function. Click one to insert it |
@@ -314,7 +314,7 @@ marked, and it goes live when you press **Put it live**. Read it before you do.
 | | |
 | --- | --- |
 | I see no **Scripts** in the library | The unit runs a version before 2.1.0. The version is at the top of the page |
-| **Save** is grey | It says **Saved ✓**: the text is on the controller. Otherwise a mistake is marked. See [Mistakes and what they mean](SCRIPT_LANGUAGE.md#12-mistakes-and-what-they-mean) |
+| **Save** is grey | There is nothing to save, or a mistake is marked. See [Mistakes and what they mean](SCRIPT_LANGUAGE.md#12-mistakes-and-what-they-mean) |
 | It says that the script was changed on the controller | Somebody else, or the AI, saved it after you opened it. Cancel to keep theirs, or replace it with yours |
 | A wire disappeared | Its slot was renamed, removed or given another type |
 | The output does not reach the terminal | Is `en16` on in the output object? Does a higher priority hold it? See the [Priority Guide](PRIORITY_GUIDE.md) |
