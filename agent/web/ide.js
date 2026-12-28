@@ -166,7 +166,7 @@ function open(n, objId, focus = true) {
   root.hidden = false;
   const u = eng.nodes().filter(x => x.type === "Script:" + n);
   id = u.some(x => x.id === objId) ? objId : n === name && u.some(x => x.id === id) ? id : u[0]?.id || 0;
-  if (n !== name) { justSaved = 0; name = n; base = src; mistake = null; shape = null; trial = null; typed = null; setText(drafts[n] ?? src); note = drafts[n] !== undefined && drafts[n] !== src ? ["warn", "These are your changes from before; they are not saved."] : null; }
+  if (n !== name) { runEvery(0); justSaved = 0; name = n; base = src; mistake = null; shape = null; trial = null; typed = null; setText(drafts[n] ?? src); note = drafts[n] !== undefined && drafts[n] !== src ? ["warn", "These are your changes from before; they are not saved."] : null; }
   fault = null; vars = new Map();
   paint(); header(); lowerPart();
   engineReady.then(() => { const m = note; check(); note = m; header(); lowerPart(); }, e => { note = ["bad", e.message]; header(); });
@@ -177,7 +177,7 @@ function close() {
   if (root.hidden) return;
   if (name && dirty() && saved(name) !== undefined) eng.status(name + " has changes that are not saved; they are kept in this browser", "err", 6000);
   root.contains(document.activeElement) && document.activeElement.blur();
-  root.hidden = true; name = ""; clearTimeout(timer); hidePop(); window.dispatchEvent(new Event("resize"));
+  runEvery(0); root.hidden = true; name = ""; clearTimeout(timer); hidePop(); window.dispatchEvent(new Event("resize"));
 }
 // The person selected these objects on the sheet: stay with a script among them, else close.
 function follow(ids) {
@@ -227,24 +227,41 @@ function liveTab(r) {
 
 // ---------- test: runs the text in the editor, in this browser only ----------
 let trial = null, typed = null;                             // typed: name -> value the person gave
+let every = 0, ticking = 0;                                 // seconds between two loops that run by themselves; 0 = off
+const setScan = ms => { if (trial.scan !== ms) { trial.e.call("edit", { body: { op: "scan", ms } }); trial.scan = ms; } };
+function runEvery(s) {
+  every = s; clearInterval(ticking); ticking = 0;
+  if (s) { ticking = setInterval(tick, s * 1000); tick(); }
+  testTab();
+}
+// One loop, for which `every` seconds pass, so timers in the script keep real time.
+function tick() {
+  if (mistake || !shape || trial?.running) return;          // goes on when the text is right again
+  try {
+    trial ||= startTrial();
+    setScan(every * 1000); trial.e.call("step", { seconds: every }); trial.seconds += every;
+    if (trial.e.call("scriptlive", { id: 1 }).fault) { clearInterval(ticking); every = ticking = 0; testTab(); return; }
+  } catch (e) { clearInterval(ticking); every = ticking = 0; trial = null; note = ["bad", "Test: " + e.message]; header(); testTab(); return; }
+  testValues();
+}
 function startTrial() {
   const e = new Engine(), slots = {};
   e.call("init");
   for (const s of shape.slots) if (s.dir !== "out" && typed.has(s.name)) slots[s.name] = typed.get(s.name);
   const r = e.call("apply", { program: { scan_ms: eng.scanMs(), scripts: [{ name: "Test", src: ta.value }], objects: [{ id: 1, type: "Script:Test", name: "Test", slots }], links: [] } });
   if (!r.ok) throw new Error(r.error);
-  return { e, seconds: 0, running: false };
+  return { e, seconds: 0, running: false, scan: eng.scanMs() };
 }
 async function runTrial(seconds) {
   if (trial?.running) return;
   try {
     trial ||= startTrial();
     const t = trial, scan = eng.scanMs() / 1000; let left = Math.max(1, Math.round(seconds / scan));
-    t.running = true; testTab();
+    setScan(eng.scanMs()); t.running = true; testTab();
     while (left > 0 && trial === t && t.running) {          // in short pieces, so the page stays usable
       const until = performance.now() + 40;
       while (left > 0 && performance.now() < until) { const k = Math.min(left, 20); t.e.call("step", { seconds: k * scan }); left -= k; t.seconds += k * scan; }
-      if (left > 0) { testTab(); await new Promise(r => setTimeout(r)); }
+      if (left > 0) { testValues(); await new Promise(r => setTimeout(r)); }
     }
     t.running = false;
   } catch (e) { trial = null; note = ["bad", "Test: " + e.message]; header(); }
@@ -255,28 +272,45 @@ function testTab() {
   if (tab !== "test") return;
   if (mistake || !shape) { low.replaceChildren(el("p", { className: "ide-note", textContent: mistake ? "Correct the mistake first." : "Loading…" })); return; }
   if (!typed) { typed = new Map(); const n = eng.nodeById(id); if (n) for (const s of shape.slots) if (s.dir !== "out" && n.vals[s.name] !== undefined) typed.set(s.name, n.vals[s.name]); }
-  const live = trial ? trial.e.call("live") : [], r = trial ? trial.e.call("scriptlive", { id: 1 }) : null;
-  const out = s => { const x = live.find(l => l.id === 1 && l.slot === s.name); return x ? (s.type === "bool" ? !!x.v : x.v) : undefined; };
   const field = s => {
     const v = typed.has(s.name) ? typed.get(s.name) : s.type === "bool" ? !!s.def : s.def;
     const i = s.type === "bool" ? el("input", { type: "checkbox", checked: !!v }) : el("input", { type: "number", step: s.int ? "1" : "any", value: v });
     i.dataset.slot = s.name;
-    i.onchange = () => { const x = s.type === "bool" ? i.checked : Number(i.value) || 0; typed.set(s.name, x); if (trial) trial.e.call("event", { slot: [1, s.name, x] }); };
+    let wait = 0;
+    const put = () => { clearTimeout(wait); const x = s.type === "bool" ? i.checked : Number(i.value) || 0; if (typed.get(s.name) === x) return; typed.set(s.name, x); if (trial) trial.e.call("event", { slot: [1, s.name, x] }); };
+    i.onchange = put;
+    if (s.type !== "bool") i.oninput = () => { clearTimeout(wait); if (i.value !== "") wait = setTimeout(put, 500); };       // without Enter; not after every digit
     return row(s.name + (s.dir === "config" ? " (setting)" : ""), i);
   };
-  const act = low.contains(document.activeElement) && document.activeElement.dataset, focus = act && (act.slot || act.run), go = (label, s) => { const b = el("button", { textContent: label, onclick: () => runTrial(s), disabled: !!trial?.running }); b.dataset.run = label; return b; };
+  const act = low.contains(document.activeElement) && document.activeElement.dataset, focus = act && (act.slot || act.run), busy = !!trial?.running;
+  const go = (label, title, f, on) => { const b = el("button", { textContent: label, title, onclick: f, disabled: busy, className: on ? "go" : "" }); b.dataset.run = label; if (on !== undefined) b.ariaPressed = String(on); return b; };
+  const jump = (label, s) => go(label, "Let this much time pass at once", () => runTrial(s));
   const scroll = low.scrollTop;
   low.replaceChildren(
-    el("div", { className: "ide-row" }, "Run", go("1 loop", 0), go("1 s", 1), go("10 s", 10), go("1 min", 60), go("10 min", 600), go("1 h", 3600),
-      trial?.running ? el("button", { textContent: "Stop", onclick: () => { trial.running = false; } }) : el("button", { textContent: "Start over", disabled: !trial, onclick: () => { trial = null; testTab(); } }),
-      el("span", { className: "ide-note", textContent: "time in the test: " + clock(trial?.seconds || 0) })),
-    el("div", { className: "ide-cols" }, list("Type in the inputs", shape.slots.filter(s => s.dir !== "out").map(field)),
-      list("Outputs", shape.slots.filter(s => s.dir === "out" && s.name !== "fault").map(s => row(s.name, S(out(s))))), list("Variables", (r?.vars || shape.vars).filter(v => !shape.slots.some(s => s.name === v.name)).map(v => row(v.name, S(v.v))))),
-    ...(r?.fault ? [el("p", { className: "ide-msg bad", textContent: `Stopped at line ${r.line}: ${r.fault}`, onclick: () => goTo(r.line) })] : []),
-    ...(r ? [logBox(r.log), el("p", { className: "ide-note", textContent: `Last loop used ${r.steps} of ${r.maxSteps} steps.` })] : []),
+    el("div", { className: "ide-row" }, "Run", go("1 loop", "Run loop() once", () => { runEvery(0); runTrial(0); }), "or a loop every",
+      ...[0.5, 1, 2, 5, 10].map(s => go(s + " s", `Keep running: one loop every ${s} s`, () => runEvery(s), every === s)),
+      el("button", { textContent: "Stop", disabled: !every && !busy, onclick: () => { if (trial) trial.running = false; runEvery(0); } })),
+    el("div", { className: "ide-row" }, "Jump ahead", jump("+1 s", 1), jump("+10 s", 10), jump("+1 min", 60), jump("+10 min", 600), jump("+1 h", 3600),
+      el("button", { textContent: "Start over", disabled: !trial, onclick: () => { trial = null; testTab(); } })),
+    el("p", { className: "ide-note ide-clock" }),
+    el("div", { className: "ide-cols" }, list("Type in the inputs", shape.slots.filter(s => s.dir !== "out").map(field)), el("div", { className: "ide-out" }), el("div", { className: "ide-var" })),
+    el("div", { className: "ide-foot" }),
     el("p", { className: "ide-note", textContent: "This runs the text above in your browser, saved or not. The controller and the equipment are not touched." }));
+  testValues();
   low.scrollTop = scroll;
   if (focus) [...low.querySelectorAll("input,button")].find(x => x.dataset.slot === focus || x.dataset.run === focus)?.focus();
+}
+// What changes while it runs. The inputs and buttons stay, so that nobody is interrupted while typing.
+function testValues() {
+  const box = c => low.querySelector(".ide-" + c);
+  if (tab !== "test" || !shape || !box("out")) return;
+  const live = trial ? trial.e.call("live") : [], r = trial ? trial.e.call("scriptlive", { id: 1 }) : null;
+  const out = s => { const x = live.find(l => l.id === 1 && l.slot === s.name); return x ? (s.type === "bool" ? !!x.v : x.v) : undefined; };
+  box("clock").textContent = "Time in the test: " + clock(trial?.seconds || 0) + (every ? `. Running, one loop every ${every} s.` : "");
+  box("out").replaceChildren(list("Outputs", shape.slots.filter(s => s.dir === "out" && s.name !== "fault").map(s => row(s.name, S(out(s))))));
+  box("var").replaceChildren(list("Variables", (r?.vars || shape.vars).filter(v => !shape.slots.some(s => s.name === v.name)).map(v => row(v.name, S(v.v)))));
+  box("foot").replaceChildren(...(r?.fault ? [el("p", { className: "ide-msg bad", textContent: `Stopped at line ${r.line}: ${r.fault}`, onclick: () => goTo(r.line) })] : []),
+    ...(r ? [logBox(r.log), el("p", { className: "ide-note", textContent: `Last loop used ${r.steps} of ${r.maxSteps} steps.` })] : []));
   vars = new Map((r?.vars || []).map(v => [v.name, v.v])); if (trial) for (const s of shape.slots) if (s.name !== "fault") vars.set(s.name, s.dir === "out" ? out(s) : typed.get(s.name) ?? s.def);
   if (!mouse) paint();
 }
@@ -313,6 +347,7 @@ function aboutScript(mine) {
   return { name: n, src: n === name ? ta.value : drafts[n] ?? saved(n) ?? "", users: u.length, wired: [...wired.values()] };
 }
 function lowerPart() {
+  if (tab !== "test" && every) runEvery(0);
   for (const k in tabs) tabs[k].className = k === tab ? "on" : "";
   const u = users();
   if (!u.some(n => n.id === id)) id = u[0]?.id || 0;

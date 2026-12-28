@@ -47,8 +47,8 @@ anything that would take more than about ten blocks.
      Fan = Request && RoomTemp > Limit;
    }
    ```
-3. Open the **Test** tab under the text. Tick `Request`, type `30` for `RoomTemp`, and press
-   **1 s**. `Fan` turns true. Nothing has gone to the controller yet.
+3. Open the **Test** tab under the text. Press **1 s**: the script now runs a loop every second. Tick
+   `Request` and type `30` for `RoomTemp`. `Fan` turns true. Press **Stop**. Nothing has gone to the controller yet.
 4. Press **Save** (Ctrl+S). The script now runs on the controller, and the object on the sheet has
    the ports `Request`, `RoomTemp` and `Fan`. Wire them like those of any other object.
 5. Click the object to set `Limit` in the property panel.
@@ -191,17 +191,22 @@ port. Use `input` if another object may have to change it, and `config` if only 
 The **Test** tab runs the text in your browser with the same engine code, but not on the controller
 and without touching the equipment.
 
-1. Type the inputs and settings under **Type in the inputs**.
-2. Press a time: **1 loop**, **1 s**, **10 s**, **1 min**, **10 min** or **1 h**. That much time passes at once.
-3. Look at the outputs and variables. Change an input and let more time pass.
-4. **Start over** begins again from `start()`.
+| Press | What it does |
+| --- | --- |
+| **1 loop** | Runs `loop()` once for each click, to follow the logic step by step |
+| **0.5 s**, **1 s**, **2 s**, **5 s** or **10 s** | Keeps running, one loop every time that long, until you press **Stop**. Change the inputs while it runs and watch the outputs |
+| **+1 s**, **+10 s**, **+1 min**, **+10 min** or **+1 h** | Jumps ahead: that much time passes at once. For long delays and run hours |
+| **Start over** | Begins again from `start()`, with the inputs that you typed |
 
-**1 loop** runs `loop()` a single time, to follow the logic step by step. The other buttons run as many loops as fit
-in that time: 20 for one second, at a scan of 50 ms. See
-[Every loop, or by time](SCRIPT_LANGUAGE.md#every-loop-or-by-time) for the difference it makes in a script.
+Type the inputs and settings under **Type in the inputs**. The outputs and variables are beside them. When you change
+the text of the script, a running test starts again with the new text.
 
-For the alarm of step 2 above: `RoomTemp` 30, press **1 s**: `Fan` is true and `Alarm` is false. Press
-**10 s**: `Alarm` is true. Tick `Status`, press **1 s**: the alarm is gone.
+**Timers keep real time while it runs.** With **2 s**, each loop counts for 2 seconds, so a delay of 10 seconds ends after 5
+loops. The controller runs `loop()` much more often, 20 times a second at a scan of 50 ms. **1 loop** and **Jump ahead** use
+that scan. See [Every loop, or by time](SCRIPT_LANGUAGE.md#every-loop-or-by-time) for the difference it makes in a script.
+
+For the alarm of step 2 above: type 30 for `RoomTemp` and press **1 s**. `Fan` is true, and about 10 seconds later
+`Alarm` is true. Tick `Status`: the alarm is gone with the next loop.
 
 Test what should *not* happen too: a sensor that fails, a request that ends early, a status that never
 comes.

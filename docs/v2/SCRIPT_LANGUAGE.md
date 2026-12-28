@@ -480,7 +480,8 @@ The left two change when somebody changes the scan period in the toolbar. The ri
 - **Nothing can happen more often than once in a scan.** With a scan of 2 seconds, `every(t, 1)` is
   true once every 2 seconds.
 - **To see it yourself,** paste the script into the editor and open the **Test** tab. **1 loop** runs `loop()` once,
-  so `Loops` goes up by 1. **1 s** lets one second pass, which is 20 loops at 50 ms.
+  so `Loops` goes up by 1. **+1 s** under **Jump ahead** lets one second pass, which is 20 loops at 50 ms. **1 s** keeps
+  running with one loop a second, like a controller with a scan of 1000 ms.
 
 There is no clock and no date. For times of the day, use a signal from the BMS, or
 [count from midnight](SCRIPT_EXAMPLES.md#daily-times-from-a-midnight-signal).

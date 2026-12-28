@@ -16,7 +16,8 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   is stopped; it cannot stall the scan. See the [Script Guide](docs/v2/SCRIPT_GUIDE.md),
   25 [examples](docs/v2/SCRIPT_EXAMPLES.md), all [functions](docs/v2/SCRIPT_FUNCTIONS.md) and the [language reference](docs/v2/SCRIPT_LANGUAGE.md).
 - **Script editor in the wiresheet**: colours, suggestions, mistakes marked while you type,
-  live values beside the text, a `print()` log, and a test in the browser before you save.
+  live values beside the text, a `print()` log, and a test in the browser before you save: one loop for each
+  click, or running by itself every 0.5 to 10 seconds while you change the inputs.
 - **One script, many objects**, each with its own wires and settings. Backups and My Library groups
   carry the scripts that they use.
 - **An AI for scripts**, in the script editor. It writes or changes only the text of the open script, which is

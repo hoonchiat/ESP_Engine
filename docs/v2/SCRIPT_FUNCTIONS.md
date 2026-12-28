@@ -4,7 +4,8 @@ Every built-in function of the [Script Language](SCRIPT_LANGUAGE.md), with a ful
 2.1.0 and later.
 
 Each example is a complete script. To try one, click **+ New script** in the library, paste it, and open the **Test**
-tab. The table under it says which inputs to set, how long to run, and what you get then. The rows follow
+tab. The table under it says which inputs to set, how long to run, and what you get then: press **1 loop**, or the times under **Jump ahead**, such as
+**+10 s**, until they add up. The rows follow
 each other: do not start over in between. ESP_Engine's own tests run all of them at a scan period of 50 ms.
 
 | | |
