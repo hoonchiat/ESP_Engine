@@ -1,6 +1,6 @@
 // Draws a draft as SVG in the wiresheet's own style, for viewing without a controller.
 import { ROUTE } from "./route.js";
-import { slotsOf, slotOf, typeOf, BOARD } from "./catalog.js";
+import { slotsOf, slotOf, typeOf, BOARD, useScripts } from "./catalog.js";
 import { NODE_W, HEAD_H, ROW_H, nodeHeight } from "./layout.js";
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -22,6 +22,7 @@ export function sheetRoutes(d) {                              // Map(link index 
 
 // highlight: names of new objects (green outline) and changed objects (amber outline).
 export function toSvg(d, highlight = {}) {
+  useScripts(d);
   const w = Math.max(400, ...d.objects.map(o => o.x + NODE_W)) + 40, h = Math.max(200, ...d.objects.map(o => o.y + nodeHeight(o))) + 40;
   const by = new Map(d.objects.map(o => [o.name, o])), p = [];
   p.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="system-ui,Segoe UI,Arial,sans-serif">`,

@@ -48,6 +48,7 @@ typedef struct {
     esp_http_client_method_t method;
     int         timeout_ms;
     bool        keep_alive_enable;
+    bool        disable_auto_redirect;   // the shim never follows a redirect
     http_event_handle_cb event_handler;
     void       *user_data;
 } esp_http_client_config_t;

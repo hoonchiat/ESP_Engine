@@ -503,6 +503,7 @@ Reach for a purpose-built block when you need memory, timing, or more I/O:
 | Fixed-width pulse on an edge | **OneShot** |
 | Latch / hold a state (SR) | latch / flip-flop blocks |
 | Count events / totalize | counter blocks |
+| Memory, timers, loops, or up to 16 inputs | a [Script](SCRIPT_GUIDE.md) |
 | More than 4 inputs, or a long pipeline | **chain Formulas** (`out` → next `X`) |
 
 ---

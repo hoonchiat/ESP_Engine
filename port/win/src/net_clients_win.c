@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdint.h>
 
+#include "esp_system.h"
 #include "esp_http_client.h"
 #include "esp_websocket_client.h"
 #include "esp_netif.h"
@@ -193,20 +194,18 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t c) {
     if (s == INVALID_SOCKET) return ESP_FAIL;
 
     // Build request.
-    char req[1024]; int rl = 0;
-    const char *mstr = (c->method == HTTP_METHOD_POST) ? "POST" :
-                       (c->method == HTTP_METHOD_PUT)  ? "PUT"  :
-                       (c->method == HTTP_METHOD_DELETE)? "DELETE" : "GET";
-    rl += snprintf(req + rl, sizeof req - rl, "%s %s HTTP/1.1\r\n", mstr, path);
-    rl += snprintf(req + rl, sizeof req - rl, "Host: %s\r\n", host);
-    for (int i = 0; i < c->nhdr; i++)
-        rl += snprintf(req + rl, sizeof req - rl, "%s: %s\r\n", c->hdr[i].key, c->hdr[i].val);
+    char req[2048]; size_t rl = 0;
+    #define ADD(...) do { int k = snprintf(req + rl, sizeof req - rl, __VA_ARGS__); \
+                          if (k < 0 || (size_t)k >= sizeof req - rl) { closesocket(s); return ESP_FAIL; } rl += (size_t)k; } while (0)
     int blen = (c->post && c->post_len > 0) ? c->post_len : 0;
-    if (c->method == HTTP_METHOD_POST || blen > 0)
-        rl += snprintf(req + rl, sizeof req - rl, "Content-Length: %d\r\n", blen);
-    rl += snprintf(req + rl, sizeof req - rl, "Connection: close\r\n\r\n");
+    ADD("%s %s HTTP/1.1\r\nHost: %s\r\n", c->method == HTTP_METHOD_POST ? "POST" : c->method == HTTP_METHOD_PUT ? "PUT" :
+                                          c->method == HTTP_METHOD_DELETE ? "DELETE" : "GET", path, host);
+    for (int i = 0; i < c->nhdr; i++) ADD("%s: %s\r\n", c->hdr[i].key, c->hdr[i].val);
+    if (c->method == HTTP_METHOD_POST || blen > 0) ADD("Content-Length: %d\r\n", blen);
+    ADD("Connection: close\r\n\r\n");
+    #undef ADD
 
-    bool sent = send_all(s, req, rl) && (blen == 0 || send_all(s, c->post, blen));
+    bool sent = send_all(s, req, (int)rl) && (blen == 0 || send_all(s, c->post, blen));
     if (!sent) { closesocket(s); return ESP_FAIL; }
 
     // Read the whole response (Connection: close) into a growable buffer, capped so a
@@ -214,10 +213,11 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t c) {
     // well above any legitimate peer response (a full 128-object /api/program is < ~300 KB).
     #define HTTP_RESP_MAX (2 * 1024 * 1024)
     char *resp = NULL; int cap = 0, len = 0;
+    ULONGLONG until = GetTickCount64() + (ULONGLONG)c->timeout_ms * 2;   // a peer may not trickle for ever
     char tmp[2048];
     for (;;) {
         int n = recv(s, tmp, sizeof tmp, 0);
-        if (n <= 0) break;   // closed, or timeout -> stop
+        if (n <= 0 || GetTickCount64() > until) break;   // closed, or timeout -> stop
         if ((size_t)len + (size_t)n > HTTP_RESP_MAX) { free(resp); resp = NULL; break; }  // runaway peer
         if (len + n + 1 > cap) {
             int ncap = (cap ? cap * 2 : 4096);
@@ -253,6 +253,7 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t c) {
         c->cb(&ev);
     }
     free(resp);
+    c->post = NULL; c->post_len = 0;      // the caller's buffer: not kept beyond this request
     return (code > 0) ? ESP_OK : ESP_FAIL;
 }
 
@@ -301,7 +302,7 @@ static bool ws_send_frame(struct esp_websocket_client *w, uint8_t opcode, const 
     if (len < 126) h[i++] = 0x80 | (uint8_t)len;
     else { h[i++] = 0x80 | 126; h[i++] = (uint8_t)(len >> 8); h[i++] = (uint8_t)(len & 0xff); }
     uint8_t mask[4];
-    for (int k = 0; k < 4; k++) { mask[k] = (uint8_t)(rand() & 0xff); h[i + k] = mask[k]; }
+    esp_fill_random(mask, 4); memcpy(h + i, mask, 4);
     i += 4;
     if (!send_all(w->sock, (char *)h, i)) return false;
     if (len > 0) {
@@ -326,13 +327,13 @@ static void ws_serve_once(struct esp_websocket_client *w) {
     w->sock = s;
 
     // Client handshake (no Origin -> the peer treats us as a non-browser client).
-    uint8_t rnd[16]; for (int i = 0; i < 16; i++) rnd[i] = (uint8_t)(rand() & 0xff);
+    uint8_t rnd[16]; esp_fill_random(rnd, sizeof rnd);
     char key[32]; base64(rnd, 16, key);
     char hs[320];
     int hl = snprintf(hs, sizeof hs,
         "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
         "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", path, host, port, key);
-    if (!send_all(s, hs, hl)) { closesocket(s); w->sock = INVALID_SOCKET; return; }
+    if (hl < 0 || hl >= (int)sizeof hs || !send_all(s, hs, hl)) { closesocket(s); w->sock = INVALID_SOCKET; return; }
 
     // Read the handshake response headers (up to the blank line).
     char rb[1024]; int rl = 0;

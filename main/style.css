@@ -90,7 +90,9 @@ body{
 .lib-item:hover{border-color:var(--accent)}
 .lib-item .dot{width:8px;height:8px;border-radius:2px}
 .cat-input .dot{background:var(--in)} .cat-control .dot{background:var(--float)} .cat-output .dot{background:var(--out)}
-.cat-bacnet .dot{background:var(--bacnet)}
+.cat-bacnet .dot{background:var(--bacnet)} .cat-script .dot{background:var(--bool)}
+.lib-item .gdel{margin-left:auto;color:var(--mut);cursor:pointer} .lib-item .gdel:hover{color:var(--bad)}
+.lib-item .glabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* user library */
 .ulbar{display:flex;gap:4px;align-items:center}
@@ -111,6 +113,7 @@ body{
 .node.ai-new rect.body{stroke:var(--good);stroke-width:2.5}
 .node.ai-chg rect.body{stroke:var(--out);stroke-width:2.5}
 .node rect.head{fill:var(--head);rx:8}
+.node.fault rect.body{stroke:var(--bad);stroke-width:2.5}
 .node.cat-input rect.head{fill:var(--head-in)}
 .node.cat-output rect.head{fill:var(--head-out)}
 .node text.title{fill:var(--ink);font-weight:700;font-size:12px}
@@ -160,6 +163,7 @@ body{
 #mmsvg{display:block;width:212px;height:142px;background:var(--bg);cursor:pointer;touch-action:none}
 .mm-node{vector-effect:non-scaling-stroke;stroke:var(--bg);stroke-width:1}
 .mm-node.cat-input{fill:var(--in)} .mm-node.cat-control{fill:var(--float)}
+.mm-node.cat-script{fill:var(--bool)}
 .mm-node.cat-output{fill:var(--out)} .mm-node.cat-bacnet{fill:var(--bacnet)}
 .mm-link{vector-effect:non-scaling-stroke;stroke:var(--link);stroke-width:1.2}
 .mm-view{vector-effect:non-scaling-stroke;fill:rgba(47,129,247,.10);stroke:var(--accent);stroke-width:1.4}
@@ -178,6 +182,7 @@ body{
 #props .del:hover{border-color:var(--bad)}
 .hint{color:var(--mut);font-size:calc(11px*var(--fs));margin-top:14px;line-height:1.6}
 .hint code{background:var(--panel2);padding:1px 4px;border-radius:4px}
+#props .edscript{width:100%;margin-top:8px;background:var(--accent2);color:#fff;border:0;border-radius:7px;padding:7px;cursor:pointer;font-weight:600}
 /* Formula object: expression input + validity badge */
 #props input.formula{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:calc(13px*var(--fs))}
 #props .fbadge{font-size:calc(11px*var(--fs));margin-top:4px;min-height:14px}

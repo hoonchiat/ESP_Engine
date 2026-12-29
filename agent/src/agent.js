@@ -7,14 +7,14 @@ import { layout } from "./layout.js";
 import { ioList, needsPlan, readPlan } from "./plan.js";
 import { systemText, requestText, fixText } from "./prompt.js";
 
-// Small models drop a comma or a bracket now and then. Puts back only those; what comes out
+// Small models drop a comma or a bracket now and then, or break a line inside a text. Puts back only those; what comes out
 // still has to pass every check. A reply that was cut off is left alone.
 function mend(t) {
   let out = "", inText = false, last = "";
   const open = [];
   for (let i = 0; i < t.length; i++) {
     const c = t[i];
-    if (inText) { out += c; if (c === "\\") out += t[++i] ?? ""; else if (c === '"') { inText = false; last = c; } continue; }
+    if (inText) { out += c === "\n" ? "\\n" : c === "\t" ? "\\t" : c === "\r" ? "" : c; if (c === "\\") out += t[++i] ?? ""; else if (c === '"') { inText = false; last = c; } continue; }
     if (/\s/.test(c)) { out += c; continue; }
     if (c === "{" || c === "[") { if (last === "}" || last === "]") out += ","; open.push(c === "{" ? "}" : "]"); }
     else if (c === "}" || c === "]") {
@@ -50,10 +50,17 @@ function where(text) {
 export function evaluateReply(base, text, request) {
   const reply = parseReply(text);
   if (!reply) return { reply: null, problems: ["the reply is not a valid JSON object" + where(text)] };
+  // Text of scripts is the script editor's job: say what to ask there.
+  if (reply.script && typeof reply.script === "object" && !reply.edits?.length) {
+    const name = String(reply.script.name ?? "").replace(/^Script:/, "").replace(/\W/g, "").slice(0, 23), ask = String(reply.script.request ?? "").trim().slice(0, 4000);
+    return ask ? { reply, script: { name: /^[A-Za-z]/.test(name) ? name : "", request: ask }, problems: [] } : { reply, problems: ['"script" needs "name" and "request"'] };
+  }
   const p = readPlan(base, reply);
   if (p) return p.problems.length ? { reply, problems: p.problems } : { reply, plan: p.plan, problems: [] };
   if (request && needsPlan(base, request)) return { reply, problems: ["the user named no terminals and has not seen the I/O yet: reply with a plan (io and questions, no edits) first"] };
   if (!Array.isArray(reply.edits) || !reply.edits.length) return { reply, problems: ['"edits" is empty'] };
+
+  if (reply.edits.some(e => e?.op === "script" || e?.op === "removeScript")) return { reply, problems: ['the text of a script cannot be written here; reply with "script" (name and request) and no edits, or do it with the listed object types'] };
 
   const { draft, errors } = applyEdits(base, reply.edits);
   if (errors.length) return { reply, problems: errors };
@@ -81,8 +88,8 @@ export const local = {
 
 export class Session {
   // provider.send({system, messages:[{role:"user"|"assistant", text}]}) -> {text, usage?}
-  constructor({ provider, base, maxRequests = 5, log = () => {}, tools = local }) {
-    Object.assign(this, { provider, base, maxRequests, log, tools, messages: [], requests: 0, usage: { input: 0, output: 0 } });
+  constructor({ provider, base, maxRequests = 5, log = () => {}, tools = local, fix = fixText }) {
+    Object.assign(this, { provider, base, maxRequests, log, tools, fix, messages: [], requests: 0, usage: { input: 0, output: 0 } });
   }
   async ask(request) {
     if (!this.messages.length) {
@@ -104,7 +111,7 @@ export class Session {
     while (this.round < this.maxRequests) {
       if (this.messages.at(-1).role === "assistant") {
         const n = this.result.problems.length;
-        this.messages.push({ role: "user", text: fixText(this.result.problems, this.result.hints) });
+        this.messages.push({ role: "user", text: this.fix(this.result.problems, this.result.hints) });
         this.log(`Asking the AI to fix ${n} problem${n > 1 ? "s" : ""}...`);
       } else this.log("Asking the AI...");
       const r = await this.provider.send({ system: this.system, messages: this.messages, log: this.log, hard: this.round >= 2 });

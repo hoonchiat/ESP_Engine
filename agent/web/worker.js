@@ -2,11 +2,11 @@
 // simulation therefore never freezes the wiresheet.
 import { loadEngine } from "../src/engine.js";
 import { setKnowledge } from "../src/prompt.js";
-import { fixText } from "../src/prompt.js";
 import { local } from "../src/agent.js";
+import { scriptLocal } from "../src/scriptagent.js";
 import { knowledge } from "./knowledge.js";
 
-const ops = { ...local, fixText };
+const ops = { ...local, openScript: scriptLocal.open, evaluateScript: scriptLocal.evaluate };
 export function startWorker(scope) {
   let ready;
   scope.onmessage = async ({ data: { id, op, args } }) => {
@@ -18,6 +18,7 @@ export function startWorker(scope) {
         setKnowledge(knowledge);
       })().catch(e => { ready = null; throw e; });
       await ready;
+      // nosemgrep: unsafe-dynamic-method -- Only our own page can post to this worker.
       scope.postMessage({ id, result: ops[op](...args) });
     } catch (e) { scope.postMessage({ id, error: e.message }); }
   };
@@ -39,5 +40,6 @@ export function workerTools(url, limit = 90000) {
     waiting.set(id, { resolve: v => { clearTimeout(timer); resolve(v); }, reject: e => { clearTimeout(timer); reject(e); } });
     w.postMessage({ id, op, args });
   });
-  return { open: (...a) => call("open", ...a), evaluate: (...a) => call("evaluate", ...a), fixText: (...a) => call("fixText", ...a) };
+  return { sheet: { open: (...a) => call("open", ...a), evaluate: (...a) => call("evaluate", ...a) },
+    script: { open: (...a) => call("openScript", ...a), evaluate: (...a) => call("evaluateScript", ...a) } };
 }

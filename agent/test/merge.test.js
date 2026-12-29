@@ -58,3 +58,14 @@ test("undo reverses the change and keeps a later edit", () => {
   const r = merge(cur, after, before), want = base(); obj(want, 1).slots.in16 = 9;
   assert.deepEqual(r, want);
 });
+
+test("scripts are merged by name", () => {
+  const from = base(), to = base(), cur = base();
+  from.scripts = [{ name: "A", src: "1" }, { name: "B", src: "1" }, { name: "C", src: "1" }];
+  to.scripts = [{ name: "A", src: "2" }, { name: "B", src: "1" }, { name: "New", src: "n" }];
+  to.objects.push({ id: 4, type: "Script:New", name: "N", x: 0, y: 0, order: 4, slots: {} });
+  cur.scripts = [{ name: "A", src: "1" }, { name: "B", src: "mine" }, { name: "C", src: "1" }, { name: "New", src: "other" }];
+  const r = merge(cur, from, to);
+  assert.deepEqual(r.scripts, [{ name: "A", src: "2" }, { name: "B", src: "mine" }, { name: "New", src: "other" }, { name: "New_2", src: "n" }]);
+  assert.equal(obj(r, 4).type, "Script:New_2");
+});

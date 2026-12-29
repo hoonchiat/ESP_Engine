@@ -47,20 +47,24 @@ flash, 8 MB octal PSRAM). The last release for the **ESP32-C6** and **ESP32-WROO
 A single web page holds the firmware and writes it over USB. It works offline.
 
 1. Download **`ESP_Engine-flasher.html`** from the
-   [2.0.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in **desktop
+   [2.1.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0) and open it in **desktop
    Chrome or Edge** (Firefox, Safari and phones cannot reach the serial port).
-2. **Choose firmware** — 2.0.0 for the ESP32-S3 is already selected. Under
-   **Provisioning** you can enter the Wi-Fi details and a
+2. **Provisioning** — for a new board, enter the Wi-Fi details and a
    [device token](DEVICE_TOKEN_GUIDE.md), or untick it and set them later (§3).
-3. **Connect & verify chip** — plug the board in over USB, click connect, pick the
-   serial port. The flasher reads the chip and warns if it doesn't match your
-   choice.
-4. **Erase & flash** — wipes the chip and writes the firmware. Don't unplug until
-   it says *done*.
+3. **Connect** — plug the board in over USB, click connect, pick the serial port. The flasher
+   checks that it is an ESP32-S3 and shows which version it has.
+4. **Flash** — choose one, then don't unplug until it says *done*:
 
-> **Erase & flash wipes everything**, including any saved Wi-Fi credentials and
-> control program. **Upgrading a unit from 1.x?** Press **Backup** in its web page first,
-> flash, set Wi-Fi again, then **Restore** the file.
+   | | For | What stays |
+   | --- | --- | --- |
+   | **Update and keep** | A board that already runs 2.x | Program, settings, Wi-Fi and token |
+   | **Erase everything** | A new board, a board with 1.x, or to start again | Nothing |
+
+   *Update and keep* is chosen for you when the board allows it. The flasher reads back
+   what it wrote and compares it.
+
+> **Press Backup first** in the web page of a unit that is in use, also for an update.
+> **Upgrading from 1.x?** Backup, *Erase everything*, set Wi-Fi again, then **Restore** the file.
 
 ### Option B — Build from source (ESP-IDF v5.4.x)
 
@@ -80,7 +84,7 @@ idf.py -p COM7 flash monitor     # use your board's COM port
 ### No board? Run it on Windows
 
 The same engine and web page run on a Windows 11 PC: download
-**`ESP_Engine-win64-2.0.0.zip`** from the same release, unzip it and start `ESP_Engine.exe`.
+**`ESP_Engine-win64-2.1.0.zip`** from the same release, unzip it and start `ESP_Engine.exe`.
 See the [Windows guide](../../port/win/README.md).
 
 ---
@@ -201,6 +205,28 @@ edge cases are guarded so a formula can never fault the scan. See the
 **[Formula Guide](FORMULA_GUIDE.md)** (and the [Object Guide](OBJECT_GUIDE.md) → *Formula*)
 for the full syntax, the params `a`–`d`, and the limit-guard table.
 
+### Script object — write your own block
+
+1. In the library, under **Scripts**, click **+ New script**. The editor opens beside the sheet.
+2. Declare the slots at the top (`input`, `output`, `config`) and write what happens in
+   `loop()`, which runs in every scan:
+
+   ```c
+   input  float RoomTemp = 22;
+   output bool  Fan;
+   config float Limit = 25;
+
+   loop() {
+     Fan = RoomTemp > Limit;
+   }
+   ```
+3. Try it in the **Test** tab. Then press **Save** to run it on the controller, and wire its ports.
+
+The **AI** tab writes or changes the text for you. The editor colours the text, suggests words and names, marks mistakes and shows live values.
+You can use one script in many objects, each with its own settings. See the
+**[Script Guide](SCRIPT_GUIDE.md)**, 25 [examples to copy](SCRIPT_EXAMPLES.md) and the
+[language reference](SCRIPT_LANGUAGE.md) with all [functions](SCRIPT_FUNCTIONS.md).
+
 ### Describe it to the AI
 
 1. Press **AI** and choose an AI service in **Settings**. The first time, it needs a key,
@@ -214,6 +240,8 @@ for the full syntax, the params `a`–`d`, and the limit-guard table.
    something you asked for. Type a correction if it did.
 5. **Put it live** sends it to the controller. The engine does not restart. **Undo**
    reverses it, **Discard** drops it.
+
+This AI works with objects. The text of a script has [its own AI](SCRIPT_GUIDE.md#10-let-the-ai-write-it), in the script editor.
 
 The request and the whole wiresheet go to the AI service. Setup, limits and
 many examples: [AI User Guide](AI_GUIDE.md).
@@ -250,8 +278,8 @@ the ports, so you watch the logic run live. The view **auto-reconnects** if the
 link drops (a 4 s watchdog bounds any stall), so you can leave it open.
 
 ### Backup / Restore
-- **Backup** downloads the current sheet as `esp_engine_logic_<timestamp>.json`,
-  tagged in its `meta` with the **chip** and **firmware version** it came from.
+- **Backup** downloads one file, `esp_engine_logic_<timestamp>.json`, tagged in its `meta` with
+  the **chip** and **firmware version** it came from.
 - **Restore** loads a `.json` file back into the editor. It's **checked against
   this board** first: every object type must exist on this chip and every pin
   must be valid for it; any mismatches are listed, and the confirm prompt shows
@@ -262,6 +290,19 @@ This makes logic portable between units, with a clear "will this run here?"
 report before you commit it. Older backups without a version tag still restore
 normally.
 
+**What is in which file**
+
+| | **Backup** (toolbar) | **Export** in My Library |
+| --- | --- | --- |
+| Wiresheet and dashboard | Yes | No |
+| Scripts | All in the **Scripts** list, used or not | Those of the objects in your groups |
+| My Library groups | No | All of them |
+| Loading it | **Replaces** the whole wiresheet and all scripts | **Adds** the groups to My Library |
+| Use it to | Keep a full copy of one unit | Share parts with other units and people |
+
+To keep everything, save both files. Neither has script text that you have not saved, the totals counted in
+[`retain` variables](SCRIPT_GUIDE.md#7-what-is-kept-and-when), Wi-Fi settings, the device token, or the AI key and conversation.
+
 ### User Library — reusable object groups
 
 Below the type groups, the library has a **My Library** section for saving chunks
@@ -269,19 +310,22 @@ of a sheet you want to reuse — a PID loop and its scaling, a BACnet point clus
 a cooling stage.
 
 - **Save a group** — select the objects (and the links between them), then
-  **＋ Save selection** (or **Ctrl+G**) and name it. The group — objects, their
-  values, positions and the internal links — is stored in the **browser's**
-  `localStorage`, so it's available on every controller you open from that
-  browser (it's a design-time asset, not stored on any device).
+  the **Save** icon beside **My Library** (or **Ctrl+G**) and name it. The group holds the objects,
+  their values, positions and internal links, and the text of their scripts, as they are at that moment. To
+  update a group, save it again under the same name.
+- **Where it is kept** — in this browser, separately for each address that you open. It is not on
+  the device. A unit at another address starts with an empty library: use Export and Import.
 - **Stamp a group** — drag its chip from My Library onto the canvas. It's placed
   **all-or-nothing**: the whole group is pre-checked against this chip's object
   limits and types first (if it won't fit, or uses a type this build lacks,
   nothing is placed), it keeps the objects' relative layout, gives them unique
   names, and recreates the internal links. A group saved on a **newer** firmware,
   or carrying a pin invalid on this chip, prompts a warning before it stamps.
-- **Export / Import** the whole library as a `.json` file to move it between
-  machines or share it with a colleague (**double-click** a group to rename, **✕**
-  to delete).
+- **Export / Import** (the down and up arrows) — the whole library as a `user_library_<timestamp>.json` file, to
+  take it to another unit or browser or to share it with a colleague. Import adds to the groups that are there.
+- **Double-click** a group to rename it, **✕** to delete it.
+
+To share a script, see [Share a script](SCRIPT_GUIDE.md#share-a-script).
 
 The library panel's sections collapse, and the type-list / My-Library split is
 drag-resizable; a floating **mini-map** (toggle in the toolbar) helps you navigate
@@ -388,7 +432,7 @@ sizes — no separate mobile layout to maintain.
 
 ### Backup / Restore
 
-**Backup** now saves the dashboard alongside the wiresheet in the same `.json`
+**Backup** saves the dashboard alongside the wiresheet in the same `.json`
 file, and **Restore** brings both back — the wiresheet applies to the device
 immediately, and **Save** persists the dashboard. Older backups with no dashboard
 section restore normally and leave the current dashboard untouched.
@@ -497,8 +541,10 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 ## 10. HTTP / WebSocket API
 
 The wiresheet is built entirely on these endpoints; you can drive the device from
-your own tools the same way. Pages from another address can only read `/api/meta`,
-`/api/program` and `/api/slotval`; see [Security](SECURITY.md).
+your own tools the same way. Pages from another local address can only read `/api/meta`,
+`/api/program` and `/api/slotval`. Changes can get `401` (device token missing or wrong), `403` (from
+another page, or the unit was opened by an outside name), `413` (too large) or `429` (too many);
+see [Security](SECURITY.md).
 
 | Method & path | Purpose |
 | --- | --- |
@@ -510,6 +556,9 @@ your own tools the same way. Pages from another address can only read `/api/meta
 | `POST /api/edit` | Apply one incremental edit: add/del object, add/del link, move, rename, scan |
 | `POST /api/slot` | Live-edit one slot `{id, slot\|idx, value}` without reprogramming |
 | `POST /api/expr` | Change a Formula object's expression `{id, expr}` |
+| `GET /api/scripts` | Every script with its slots |
+| `GET /api/script?id=N` | Live variables, print log and fault of a script object |
+| `POST /api/script` | Add, change, rename or delete a script; see the [Script Guide](SCRIPT_GUIDE.md#12-api) |
 | `POST /api/board` | What a board input reads, until the board exists: `{"ui":[ch, value]}` (`null` = sensor fault) or `{"contact":[ch, true]}` |
 | `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
 | `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |
@@ -582,7 +631,7 @@ partition table at **0x8000**; app at
 | The AI says a model is busy or at its limit | Common with a free Gemini key. Your request and choices are kept: press **Try again** later. See the [AI User Guide](AI_GUIDE.md#9-problems-and-answers). |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | An edit or restore is rejected | The status line (and the `POST /api/edit` / `POST /api/program` error) names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). The device is left unchanged. Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
-| Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use `app-flash` to keep it, and **Backup** your logic first. |
+| Saved program gone after flashing | A full erase or a partition-table change wipes NVS. Use **Update and keep** in the web flasher or `app-flash` to keep it, and **Backup** your logic first. |
 
 ---
 

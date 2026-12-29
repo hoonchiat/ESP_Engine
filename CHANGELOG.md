@@ -5,10 +5,55 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
-## [Unreleased]
+## [2.1.0] — 2026-12-29
 
 ### Added
+- **Script objects.** Write your own object in a small C-like language: declare `input`,
+  `output` and saved `config` slots, then `start()` and `loop()`, and `change()` with
+  `changed()` to react once when an input changes and tell which one. With PID, dew point, enthalpy, run hours
+  and eight more HVAC functions, timers, arrays, functions
+  and `retain` variables that survive a power cut. A script that makes a mistake
+  is stopped; it cannot stall the scan. See the [Script Guide](docs/v2/SCRIPT_GUIDE.md),
+  25 [examples](docs/v2/SCRIPT_EXAMPLES.md), all [functions](docs/v2/SCRIPT_FUNCTIONS.md) and the [language reference](docs/v2/SCRIPT_LANGUAGE.md).
+- **Script editor in the wiresheet**: colours, suggestions, mistakes marked while you type,
+  live values beside the text, a `print()` log, and a test in the browser before you save: one loop for each
+  click, or running by itself every 0.5 to 10 seconds while you change the inputs.
+- **One script, many objects**, each with its own wires and settings. A backup holds all
+  scripts; a My Library group carries the scripts that its objects use.
+- **An AI for scripts**, in the script editor. It writes or changes only the text of the open script, which is
+  compiled and tested before you see it, and runs when you press Save. The AI of the wiresheet
+  works with objects only; it can place and wire a script object.
+- API: `GET /api/scripts`, `GET` and `POST /api/script`.
 - [AI User Guide](docs/v2/AI_GUIDE.md): setup, a first application step by step, and examples.
+- **Web flasher: Update and keep.** It reads which version a board has and can update 2.x without
+  erasing the program, settings, Wi-Fi and token. What it writes is read back and compared.
+
+### Changed
+- The web flasher is for 2.x on the ESP32-S3 only, and refuses other chips. For the ESP32-C6 and
+  ESP32-WROOM, use the one of release 1.8.3.
+- The firmware image carries its version number.
+- GitHub flashes a simulated ESP32-S3 with the web flasher before it is offered for a release.
+- GitHub runs the script, engine and AI tests for every change.
+
+### Security
+A review of the whole code, with [the results and limits](docs/v2/SECURITY.md).
+- **A small damaged request could restart a board.** Earlier versions have this fault,
+  so update boards that others can reach.
+- **BACnet restart and silence need a password.** `ReinitializeDevice` and `DeviceCommunicationControl`
+  are refused until one is set, with `config` on the serial console or `bacpw` on Windows.
+- **Without a device token, open the unit by its IP address or local name.** This stops a web site
+  from reaching it through a DNS trick. With a token, any name works.
+- Ten wrong device tokens in a row block an address for 30 seconds. Slow and oversized requests are cut off.
+- The page runs only its own scripts, and only local pages can read the program from another address.
+- The Windows console can set the device token (`auth set`) and warns when it is missing on a LAN.
+- The BACnet task has more stack; long replies came close to its end.
+- On Windows, the connection to a peer unit uses secure random numbers and checks one more length.
+- CodeQL, Semgrep and fuzzing run on GitHub for every change, and the workflows use pinned actions.
+
+### Fixed
+- Replacing a scripted object in a running program lost a little memory each time.
+- On Windows, a crash while saving could leave a damaged settings file.
+- The web flasher said that the board was restarting, but did not restart it.
 
 ## [2.0.0] — 2026-12-26
 

@@ -9,8 +9,8 @@ The device sources under `main/` and `components/` are **unchanged**. Everything
 Windows-specific lives here, in a *shim layer* that maps the ESP-IDF / FreeRTOS APIs
 onto Win32 / Winsock.
 
-**Just want to run it?** Download **`ESP_Engine-win64-2.0.0.zip`** from the
-[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0), unzip it and start
+**Just want to run it?** Download **`ESP_Engine-win64-2.1.0.zip`** from the
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0), unzip it and start
 `ESP_Engine.exe`. Then follow [Try AI_wiresheet](#try-ai_wiresheet). The program is not signed,
 so Windows may warn you before the first start.
 
@@ -20,7 +20,7 @@ so Windows may warn you before the first start.
 
 | Subsystem            | On Windows |
 |----------------------|------------|
-| Control engine, Formula VM, link scan, NVS persistence | **Real** (`main/engine.c`, `objects.c`, `expr.c`), identical float results |
+| Control engine, Formula and Script VMs, link scan, NVS persistence | **Real** (`main/engine.c`, `objects.c`, `expr.c`, `script.c`), identical float results |
 | Web UI (wiresheet + dashboard) | **Real** assets over a hand-written Winsock HTTP/1.1 + WebSocket server |
 | AI_wiresheet panel and simulator | **Real**, the same files the ESP32-S3 serves |
 | Board points (16 UI, 8 AO, 8 DO) | **Typed-in readings**, as on the ESP32-S3 until the board exists; outputs drive nothing |
@@ -98,7 +98,7 @@ A copy you built yourself is `build-win\web_engine.exe`.
 |--------|---------|
 | `--port N` | HTTP / WebSocket listen port (default **8080**). |
 | `--bind loopback` | Listen on **127.0.0.1 only** (default). Windows Firewall never prompts. |
-| `--bind any` (or `lan`, `0.0.0.0`) | Listen on **all interfaces** — LAN browser access and cross-device peer sharing. Windows Firewall may prompt to allow inbound connections the first time. |
+| `--bind any` (or `lan`, `0.0.0.0`) | Listen on **all interfaces** — LAN browser access and cross-device peer sharing. Windows Firewall may prompt to allow inbound connections the first time. Set a device token first: `auth set <token>` in the console. |
 | `--bind <ipv4>` | Listen on one specific local interface address. |
 | `--help`, `-h` | Usage. |
 
@@ -116,6 +116,9 @@ live            live slot values (one snapshot)
 exec            scan execution order
 peers           discovered + manual peer units
 scan [ms]       show, or set, the scan period
+auth            is a device token set?
+auth set TOKEN  set the device token; auth clear removes it
+bacpw PASSWORD  let BACnet restart or silence this unit with this password; bacpw - removes it
 quit, exit      stop the soft-controller
 ```
 
@@ -130,7 +133,8 @@ until Ctrl+C.
 2. Press **AI**, open **Settings**, choose the AI service and enter your key.
 3. Ask for an application, such as "fan coil unit", choose the options and press **Build it**.
 4. Read the changes and the tests, then press **Put it live**.
-5. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
+5. For a script, click **+ New script** and use the **AI** tab in the editor.
+6. Type terminal readings into the input blocks on the sheet and watch the outputs respond.
 
 The [AI User Guide](../../docs/v2/AI_GUIDE.md) explains each step and has many examples.
 

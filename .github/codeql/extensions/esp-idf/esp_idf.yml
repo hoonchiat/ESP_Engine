@@ -1,0 +1,27 @@
+extensions:
+  - addsTo:
+      pack: codeql/cpp-all
+      extensible: sourceModel
+    data:
+      # namespace, type, subtypes, name, signature, ext, output, kind, provenance
+      - ["", "", False, "httpd_req_recv", "", "", "Argument[*1]", "remote", "manual"]
+      - ["", "", False, "httpd_req_get_hdr_value_str", "", "", "Argument[*2]", "remote", "manual"]
+      - ["", "", False, "httpd_req_get_url_query_str", "", "", "Argument[*1]", "remote", "manual"]
+      - ["", "", False, "httpd_query_key_value", "", "", "Argument[*2]", "remote", "manual"]
+      # web_api.c hands the body to these through a table
+      - ["", "", False, "program_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "dashboard_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "slot_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "expr_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "edit_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "script_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "peers_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "peersubs_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "peerwrite_post", "", "", "Parameter[*1]", "remote", "manual"]
+      - ["", "", False, "board_post", "", "", "Parameter[*1]", "remote", "manual"]
+      # JSON arrives in requests and from peers; what is read out of it is untrusted
+      - ["", "", False, "cJSON_GetObjectItem", "", "", "ReturnValue[*].Field[valueint]", "remote", "manual"]
+      - ["", "", False, "cJSON_GetObjectItem", "", "", "ReturnValue[*].Field[valuedouble]", "remote", "manual"]
+      - ["", "", False, "cJSON_GetArrayItem", "", "", "ReturnValue[*].Field[valueint]", "remote", "manual"]
+      - ["", "", False, "cJSON_GetArrayItem", "", "", "ReturnValue[*].Field[valuedouble]", "remote", "manual"]
+      - ["", "", False, "cJSON_GetStringValue", "", "", "ReturnValue[*]", "remote", "manual"]

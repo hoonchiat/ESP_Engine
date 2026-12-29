@@ -10,6 +10,7 @@
 # (engine + web UI + BACnet/IP via the shim layer) is added in later phases.
 cmake_minimum_required(VERSION 3.20)
 project(esp_engine_win C)
+add_compile_definitions(CJSON_NESTING_LIMIT=16)   # as on the device
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -57,6 +58,7 @@ add_executable(headless_engine
     "${MAIN_DIR}/engine.c"
     "${MAIN_DIR}/objects.c"
     "${MAIN_DIR}/expr.c"
+    "${MAIN_DIR}/script.c"
     "${CJSON_DIR}/cJSON.c"
 )
 target_include_directories(headless_engine PRIVATE "${SHIM_DIR}" "${MAIN_DIR}" "${CJSON_DIR}")
@@ -97,6 +99,7 @@ endif()
 add_executable(net_client_smoke
     src/net_client_smoke.c
     src/net_clients_win.c
+    src/sys_win.c
 )
 target_include_directories(net_client_smoke PRIVATE "${SHIM_DIR}")
 target_link_libraries(net_client_smoke PRIVATE ws2_32)
@@ -129,6 +132,7 @@ add_executable(web_engine
     "${MAIN_DIR}/engine.c"
     "${MAIN_DIR}/objects.c"
     "${MAIN_DIR}/expr.c"
+    "${MAIN_DIR}/script.c"
     "${MAIN_DIR}/web_server.c"
     "${MAIN_DIR}/web_api.c"
     "${MAIN_DIR}/auth_store.c"

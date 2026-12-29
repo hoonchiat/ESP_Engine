@@ -26,9 +26,10 @@ ASSET(app_js_gz);
 ASSET(route_js_gz);
 ASSET(dashboard_js_gz);
 ASSET(style_css_gz);
+ASSET(ide_js_gz);
+ASSET(ai_sim_wasm_gz);        // the engine for the script editor and the AI
 #ifdef ESP_ENGINE_BOARD_IO
 ASSET(ai_js_gz);
-ASSET(ai_sim_wasm_gz);
 #endif
 
 // Escape a string into a JSON-safe buffer (handles " and \ and control chars).
@@ -67,13 +68,14 @@ static esp_err_t send_asset(httpd_req_t *req, const char *type, const char *data
 static esp_err_t root_handler(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");   // legacy clickjacking defence
-    // No default-src/connect-src: the design-time peer picker fetches peers
-    // cross-origin and would break under those. These directives add real value
-    // (framing / plugin / <base> injection) with no risk to the app. A stricter
-    // script-src/style-src CSP is future work (needs inline-style refactor + a
-    // peer connect-src allowlist).
+    // Only this unit's own files run as scripts, so text from a sheet, a peer or the AI can
+    // never become code next to the token and the AI key. The hash is that of the one script
+    // inside index.html (`npm test` tells when it changed); wasm is the engine simulator.
+    // No connect-src: the page talks to peers and to the AI service the user chose.
     httpd_resp_set_hdr(req, "Content-Security-Policy",
-        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+        "script-src 'self' 'wasm-unsafe-eval' 'sha256-hC3yOt//dC/0Th/9BusU0OH8Nk68FwdUg+xWMKoa6Tk='; "
+        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
     return send_asset(req, "text/html", index_html_gz_start, index_html_gz_length);
 }
 
@@ -84,9 +86,10 @@ ASSET_HANDLER(app_js_handler,       app_js_gz,       "application/javascript")
 ASSET_HANDLER(route_js_handler,     route_js_gz,     "application/javascript")
 ASSET_HANDLER(dashboard_js_handler, dashboard_js_gz, "application/javascript")
 ASSET_HANDLER(style_css_handler,    style_css_gz,    "text/css")
+ASSET_HANDLER(ide_js_handler,       ide_js_gz,       "application/javascript")
+ASSET_HANDLER(wasm_handler,         ai_sim_wasm_gz,  "application/wasm")
 #ifdef ESP_ENGINE_BOARD_IO
 ASSET_HANDLER(ai_js_handler,   ai_js_gz,       "application/javascript")
-ASSET_HANDLER(ai_wasm_handler, ai_sim_wasm_gz, "application/wasm")
 #endif
 
 // GET /api/status -> JSON device/Wi-Fi status
@@ -140,8 +143,8 @@ esp_err_t web_server_start(void)
     // reset -- which left the dashboard blank. Give the server real headroom
     // (needs CONFIG_LWIP_MAX_SOCKETS >= this + 3; raised to 16 in sdkconfig).
     config.max_open_sockets = 12;
-    config.max_uri_handlers = 28;      // root + assets + status + api + ws + peers/slotval + peersubs/peerwrite + edit
-    config.stack_size = 8192;          // handlers build JSON with cJSON
+    config.max_uri_handlers = 32;      // root + assets + status + api + ws + peers/slotval + peersubs/peerwrite + edit
+    config.stack_size = 10240;         // handlers build JSON with cJSON and compile scripts
     // Bound a stuck send (slow/half-dead WS client) so it cannot block the
     // single httpd task for the default 10 s and freeze the whole server.
     config.send_wait_timeout = 4;      // seconds
@@ -181,13 +184,16 @@ esp_err_t web_server_start(void)
     httpd_register_uri_handler(s_server, &routejs);
     httpd_register_uri_handler(s_server, &dashjs);
     httpd_register_uri_handler(s_server, &css);
+    static const httpd_uri_t ide = {
+        .uri = "/ide.js", .method = HTTP_GET, .handler = ide_js_handler };
+    static const httpd_uri_t wasm = {
+        .uri = "/ai_sim.wasm", .method = HTTP_GET, .handler = wasm_handler };
+    httpd_register_uri_handler(s_server, &ide);
+    httpd_register_uri_handler(s_server, &wasm);
 #ifdef ESP_ENGINE_BOARD_IO
     static const httpd_uri_t aijs = {
         .uri = "/ai.js", .method = HTTP_GET, .handler = ai_js_handler };
-    static const httpd_uri_t aiwasm = {
-        .uri = "/ai_sim.wasm", .method = HTTP_GET, .handler = ai_wasm_handler };
     httpd_register_uri_handler(s_server, &aijs);
-    httpd_register_uri_handler(s_server, &aiwasm);
 #endif
     web_api_register(s_server);
 

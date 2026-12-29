@@ -10,10 +10,11 @@ PAGE = [
     ("main/route.js",      "route_js"),
     ("main/dashboard.js",  "dashboard_js"),
     ("main/style.css",     "style_css"),
+    ("main/ide.js",        "ide_js"),
+    ("main/ai_sim.wasm",   "ai_sim_wasm"),
 ]
 AI = [
     ("main/ai.js",         "ai_js"),
-    ("main/ai_sim.wasm",   "ai_sim_wasm"),
 ]
 
 def write(name, files):

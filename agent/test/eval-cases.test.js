@@ -4,9 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyEdits } from "../src/draft.js";
 import { checkDraft } from "../src/check.js";
-import { cases, baseOf, judge } from "../eval/judge.js";
+import { cases, scriptCases, baseOf, judge, judgeScript } from "../eval/judge.js";
 
-test("there are 20 cases, half create and half modify", () => {
+test("there are 20 cases: 10 create, 10 modify", () => {
   assert.equal(cases.length, 20);
   assert.equal(cases.filter(c => c.base).length, 10);
 });
@@ -16,4 +16,8 @@ for (const c of cases) test(c.id, () => {
   assert.deepEqual(checkDraft(draft).errors, []);
   assert.deepEqual(judge(c, draft), []);
   assert.notDeepEqual(judge(c, base), []);
+});
+for (const c of scriptCases) test(c.id, () => {
+  assert.deepEqual(judgeScript(c, c.reference), []);
+  assert.notDeepEqual(judgeScript(c, c.src), []);
 });

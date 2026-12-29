@@ -40,10 +40,11 @@ You have two ways. Use **2A** if you're flashing the units anyway (easiest). Use
 
 ### 2A. The easy way — during flashing (web flasher)
 
-The web flasher can apply Wi-Fi **and** a shared token to every board as you flash it.
+The web flasher can apply Wi-Fi **and** a shared token to every new or erased board as you flash it. A board that
+you update with **Update and keep** keeps the Wi-Fi and token it has.
 
 1. Download the flasher, `ESP_Engine-flasher.html`, from the
-   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.0.0) and open it in **Chrome** or
+   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0) and open it in **Chrome** or
    **Edge**.
 2. In **step 2 · Provisioning**, leave **"Provision over the serial console after
    flashing"** ticked.
@@ -143,6 +144,10 @@ lock icon → paste the new one → Save) and on any peer units in the same grou
   different tokens.
 - **Save the token somewhere safe.** It is shown only when you create it. If you lose
   it, set a new one with `auth set` (job ①).
+- **Ten wrong tokens in a row** make the unit refuse that computer's changes for 30 seconds. Wait, then
+  enter the right one.
+- **The Windows program** takes the same commands, `auth`, `auth set <token>` and `auth clear`, in its
+  console window.
 - **Reads are always open.** Viewing the dashboard, watching live values, and BACnet
   reads work with or without a token. The token only gates **changes**.
 - **This protects your local network, not the internet.** The token stops casual

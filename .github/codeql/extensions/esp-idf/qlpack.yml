@@ -1,0 +1,8 @@
+# Tells CodeQL which ESP-IDF functions hand over data that came from the network.
+name: esp-engine/esp-idf-models
+version: 1.0.0
+library: true
+extensionTargets:
+  codeql/cpp-all: "*"
+dataExtensions:
+  - esp_idf.yml

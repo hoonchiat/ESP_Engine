@@ -20,6 +20,7 @@
 #include "app_cores.h"   // CORE_NET
 
 #include <string.h>
+#include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -255,11 +256,12 @@ static void ws_parse_frame(peer_t *p, const char *json) {
         cJSON *ji  = cJSON_GetObjectItem(it, "i");
         cJSON *jv  = cJSON_GetObjectItem(it, "v");
         if (!cJSON_IsNumber(jid) || !cJSON_IsNumber(ji)) continue;
-        int id = (int)jid->valuedouble, idx = (int)ji->valuedouble;
+        int id = jid->valueint, idx = ji->valueint;
         float v;
         if (cJSON_IsBool(jv))        v = cJSON_IsTrue(jv) ? 1.0f : 0.0f;
         else if (cJSON_IsNumber(jv)) v = (float)jv->valuedouble;
         else continue;
+        if (!isfinite(v)) continue;
         for (int k = 0; k < s_rt_n; k++) {
             rtarget_t *t = &s_rt[k];
             if (t->remId == id && t->remIdx == idx && memcmp(t->ip, p->ip, 4) == 0) {
@@ -344,6 +346,7 @@ static esp_http_client_handle_t peer_http(peer_t *p) {
     p->hb.buf = p->hbbuf; p->hb.cap = sizeof p->hbbuf; p->hb.len = 0;
     esp_http_client_config_t cfg = {
         .url = url, .timeout_ms = HTTP_TMO, .keep_alive_enable = true,
+        .disable_auto_redirect = true,       // a peer must not send us, and the token, elsewhere
         .event_handler = http_evt, .user_data = &p->hb,
     };
     p->http = esp_http_client_init(&cfg);
@@ -409,7 +412,7 @@ static bool http_read(peer_t *p, int remId, int remIdx, float *v) {
         if (j && cJSON_IsTrue(cJSON_GetObjectItem(j, "ok"))) {
             cJSON *jv = cJSON_GetObjectItem(j, "v");
             cJSON *jb = cJSON_GetObjectItem(j, "b");
-            if (cJSON_IsNumber(jv))    { *v = (float)jv->valuedouble; ok = true; }
+            if (cJSON_IsNumber(jv))    { *v = (float)jv->valuedouble; ok = isfinite(*v); }
             else if (cJSON_IsBool(jb)) { *v = cJSON_IsTrue(jb) ? 1.0f : 0.0f; ok = true; }
         }
         cJSON_Delete(j);
@@ -624,10 +627,9 @@ void net_remote_apply_from_program(program_t *p) {
             memset(t, 0, sizeof *t);
             t->id = o->id;
             for (int b = 0; b < 4; b++) t->ip[b] = (uint8_t)o->slots[SL_IP0 + b].v.f;
-            t->remId  = (int)o->slots[SL_REMID].v.f;
-            t->remIdx = (int)o->slots[SL_REMIDX].v.f;
-            t->periodMs = (uint32_t)o->slots[SL_PERIOD].v.f;
-            if (t->periodMs < 200) t->periodMs = 200;
+            t->remId  = whole(o->slots[SL_REMID].v.f);
+            t->remIdx = whole(o->slots[SL_REMIDX].v.f);
+            t->periodMs = whole(o->slots[SL_PERIOD].v.f) < 200 ? 200 : (uint32_t)whole(o->slots[SL_PERIOD].v.f);
             // carry over the last live value + freshness so a re-apply doesn't blip offline
             for (int j = 0; j < old_rn; j++) if (old_rt[j].id == t->id) {
                 t->value = old_rt[j].value; t->last_seen_us = old_rt[j].last_seen_us; break;
@@ -637,10 +639,9 @@ void net_remote_apply_from_program(program_t *p) {
             memset(t, 0, sizeof *t);
             t->id = o->id;
             for (int b = 0; b < 4; b++) t->ip[b] = (uint8_t)o->slots[SL_IP0 + b].v.f;
-            t->remId  = (int)o->slots[SL_REMID].v.f;
-            t->remIdx = (int)o->slots[SL_REMIDX].v.f;
-            t->periodMs = (uint32_t)o->slots[SL_PERIOD].v.f;
-            if (t->periodMs < 200) t->periodMs = 200;
+            t->remId  = whole(o->slots[SL_REMID].v.f);
+            t->remIdx = whole(o->slots[SL_REMIDX].v.f);
+            t->periodMs = whole(o->slots[SL_PERIOD].v.f) < 200 ? 200 : (uint32_t)whole(o->slots[SL_PERIOD].v.f);
             for (int j = 0; j < old_wn; j++) if (old_wt[j].id == t->id) {
                 t->desired = old_wt[j].desired; t->enable = old_wt[j].enable;
                 t->last_sent = old_wt[j].last_sent; t->have_last = old_wt[j].have_last;
@@ -759,7 +760,7 @@ void net_remote_set_subs(const char *json) {
             sub_t *su = &s_sub[s_sub_n++];
             memset(su, 0, sizeof *su);
             memcpy(su->ip, ipb, 4);
-            su->id = (int)jid->valuedouble; su->idx = (int)jidx->valuedouble;
+            su->id = jid->valueint; su->idx = jidx->valueint;
             for (int j = 0; j < oldn; j++)
                 if (old[j].id == su->id && old[j].idx == su->idx && memcmp(old[j].ip, su->ip, 4) == 0) {
                     su->value = old[j].value; su->have = old[j].have; su->last_seen_us = old[j].last_seen_us; break;
@@ -807,7 +808,8 @@ bool net_remote_relay_write(const uint8_t ip[4], int id, int idx, float v) {
     char url[48], body[64];
     snprintf(url, sizeof url, "http://%u.%u.%u.%u/api/slot", ip[0], ip[1], ip[2], ip[3]);
     int n = snprintf(body, sizeof body, "{\"id\":%d,\"idx\":%d,\"value\":%g}", id, idx, (double)v);
-    esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = HTTP_TMO };
+    esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = HTTP_TMO,
+                                     .disable_auto_redirect = true };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return false;
     esp_http_client_set_header(c, "Content-Type", "application/json");

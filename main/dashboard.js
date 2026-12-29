@@ -173,6 +173,7 @@
       if (!w._buf) w._buf = [];
       const svg = sv("svg", { class: "dw-chart", viewBox: "0 0 300 150", width: "100%", preserveAspectRatio: "none", style: "min-height:120px" }, body);
       const leg = mk("div", "dw-legend", body);
+      // nosemgrep: insecure-innerhtml -- A colour from our own list.
       (w.series || []).forEach((s, i) => { const sp = mk("span", "", leg); sp.innerHTML = `<i style="background:${CH_COLORS[i]}"></i>`; sp.appendChild(document.createTextNode(seriesLabel(s))); });
       const redraw = () => {
         svg.textContent = "";
@@ -286,7 +287,7 @@
     label: "Dropdown", accept: ["bool", "float"],
     defaults: () => ({ title: "Select", span: 3, bind: null, cfg: { mode: "auto", choices: [{ v: 0, label: "Off" }, { v: 1, label: "On" }] } }),
     make(body, w) {
-      const c = w.cfg, wr = canWrite(w.bind) && !!w.bind;
+      const wr = canWrite(w.bind) && !!w.bind;
       const sel = mk("select", "dw-select", body); sel.disabled = !wr;
       const opts = choiceList(w);
       opts.forEach(o => { const op = mk("option", "", sel); op.value = o.v; op.textContent = o.label; });
@@ -510,7 +511,7 @@
       if (w.type === "chart") { w._tick && w._tick(); }
       else if (w.bind && w._update) { const v = liveVal(w.bind); if (v !== undefined) w._update(v); }
     }
-    if (typeof syncSubs === "function") syncSubs();   // re-register peer subs if binds changed
+    syncSubs();   // re-register peer subs if binds changed
   }
 
   const needsBind = (w) => TYPES[w.type].accept != null && !TYPES[w.type].multi;

@@ -1,0 +1,29 @@
+name: semgrep
+
+# Semgrep Community Edition with its public security rules, in a fixed version of both. It fails
+# on any finding; tests/semgrep.sh says which rules are left out and why. No account, nothing sent.
+on:
+  push:
+    branches: [ main, control-engine, "v2.*" ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          path: src
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          repository: semgrep/semgrep-rules
+          ref: bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3
+          path: rules
+      - run: pipx install semgrep==1.190.0
+      - run: src/tests/semgrep.sh rules

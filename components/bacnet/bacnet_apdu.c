@@ -130,8 +130,6 @@
 /* ---- object-class helpers ------------------------------------------------ */
 static bool is_analog(uint16_t t)
 { return t == BACNET_OBJ_ANALOG_INPUT || t == BACNET_OBJ_ANALOG_OUTPUT || t == BACNET_OBJ_ANALOG_VALUE; }
-static bool is_binary(uint16_t t)
-{ return t == BACNET_OBJ_BINARY_INPUT || t == BACNET_OBJ_BINARY_OUTPUT || t == BACNET_OBJ_BINARY_VALUE; }
 static bool is_multistate(uint16_t t)
 { return t == BACNET_OBJ_MULTISTATE_INPUT || t == BACNET_OBJ_MULTISTATE_OUTPUT || t == BACNET_OBJ_MULTISTATE_VALUE; }
 static bool is_commandable(uint16_t t)
@@ -145,8 +143,9 @@ static bool has_polarity(uint16_t t)
 static int encode_pv(uint8_t *v, uint16_t t, float val)
 {
     if (is_analog(t))     return bacnet_encode_real(v, val);
-    if (is_multistate(t)) return bacnet_encode_unsigned(v, (uint32_t)(val + 0.5f));
-    return bacnet_encode_enumerated(v, (uint32_t)(val + 0.5f));   /* binary */
+    uint32_t whole = val > 0.0f && val < 1e9f ? (uint32_t)(val + 0.5f) : 0;   /* NaN gives 0 */
+    if (is_multistate(t)) return bacnet_encode_unsigned(v, whole);
+    return bacnet_encode_enumerated(v, whole);                    /* binary */
 }
 
 /* ---- small PDU helpers --------------------------------------------------- */
@@ -784,17 +783,19 @@ static int handle_write_property(const uint8_t *p, int rem, uint8_t invoke,
 
 /* ---- Phase 3: device management ------------------------------------------ */
 
-/* Device-management password check (DCC/ReinitializeDevice). When no password is
- * configured, requests are accepted unchanged (fail-open: conformance-preserving).
- * When one IS configured, the request must carry the matching char-string.
- * `pw`/`pwlen` are the password char-string body (without the leading character-
- * set octet), or NULL if the request omitted it. */
-static bool dm_password_ok(const char *configured, const uint8_t *pw, uint32_t pwlen)
+/* DeviceCommunicationControl and ReinitializeDevice silence or restart the unit, and
+ * BACnet has no login: without a password on the unit both are refused. A request must
+ * carry the matching char-string; `pw`/`pwlen` are its body (without the leading
+ * character-set octet), or NULL if the request omitted it. A wrong one costs the sender
+ * two seconds (the transport counts pw_wait_s down), so that guessing is slow. */
+static bool dm_password_ok(bacnet_runtime_t *rt, const uint8_t *pw, uint32_t pwlen)
 {
-    if (!configured || configured[0] == '\0') return true;   /* not configured */
-    if (!pw) return false;
-    size_t cl = strlen(configured);
-    return (uint32_t)cl == pwlen && memcmp(configured, pw, cl) == 0;
+    if (!rt || !rt->dm_password || rt->dm_password[0] == '\0' || !pw || rt->pw_wait_s) return false;
+    size_t cl = strlen(rt->dm_password);
+    uint8_t diff = pwlen != cl;
+    for (uint32_t i = 0; i < pwlen && i < cl; i++) diff |= pw[i] ^ (uint8_t)rt->dm_password[i];
+    if (diff) rt->pw_wait_s = 2;
+    return !diff;
 }
 
 static int handle_dcc(const uint8_t *p, int rem, uint8_t invoke,
@@ -816,18 +817,10 @@ static int handle_dcc(const uint8_t *p, int rem, uint8_t invoke,
     }
     if (endis < 0 || endis > 2)
         return error_pdu(out, SVC_DCC, invoke, ECLASS_SERVICES, ECODE_OTHER);
-    if (!dm_password_ok(rt ? rt->dm_password : NULL, pw, pwlen))
+    if (!dm_password_ok(rt, pw, pwlen))
         return error_pdu(out, SVC_DCC, invoke, ECLASS_SECURITY, ECODE_PASSWORD_FAILURE);
-    if (rt) {
-        bool authed = (rt->dm_password && rt->dm_password[0]);
-        rt->comms_state = (int)endis;
-        /* Unauthenticated (no password set): never allow an indefinite or long
-         * disable -- force auto-recovery within 24 h so a single packet can't
-         * silence BACnet for good. With a configured+matched password, honour the
-         * request as given (0 = indefinite). */
-        if (!authed && (duration == 0 || duration > 1440)) duration = 1440;
-        rt->comms_timer_s = duration * 60;
-    }
+    rt->comms_state = (int)endis;
+    rt->comms_timer_s = (duration < 60000 ? duration : 60000) * 60;   /* minutes; 0 = until enabled again */
     int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_DCC;
     return n;
 }
@@ -850,9 +843,9 @@ static int handle_rd(const uint8_t *p, int rem, uint8_t invoke,
     }
     if (state != 0 && state != 1)                   /* only coldstart / warmstart */
         return error_pdu(out, SVC_RD, invoke, ECLASS_DEVICE, ECODE_OPT_NOT_SUPPORTED);
-    if (!dm_password_ok(rt ? rt->dm_password : NULL, pw, pwlen))
+    if (!dm_password_ok(rt, pw, pwlen))
         return error_pdu(out, SVC_RD, invoke, ECLASS_SECURITY, ECODE_PASSWORD_FAILURE);
-    if (rt) rt->reinit_request = true;
+    rt->reinit_request = true;
     int n = 0; out[n++] = PDU_SIMPLE_ACK; out[n++] = invoke; out[n++] = SVC_RD;
     return n;
 }

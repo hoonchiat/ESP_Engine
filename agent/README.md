@@ -20,6 +20,8 @@ Models that run on your own PC are not supported.
 
 **Not sure of the details? Say what you know**, such as "air handling unit for an office floor", or ask "what I/O do I need for two duty/standby pumps?". The AI answers with a plan: the I/O list with terminals and signal types, what it will assume, and the choices to make, with a recommendation for each. Pick the options, type a correction if something is wrong, and press **Build it**. Nothing goes on the wiresheet before that. **Copy I/O list** gives a table you can paste into a spreadsheet.
 
+**Scripts have their own AI**, in the **AI** tab of the script editor. It writes only the text of the open script, in the [script language](../docs/v2/SCRIPT_LANGUAGE.md). The text is compiled and simulated, you see it line by line, and it goes into the editor; **Save** puts it on the controller. The AI panel of the wiresheet works with objects: it can place and wire a script object, but not write its text.
+
 A request that is already clear, such as one that names its terminals, is built straight away. So is one that says "you choose".
 
 The browser needs internet access; the controller does not. A change that fails the checks or its own tests is never sent to the controller. One that passes is shown to you first, with every change, the assumptions and what each test checks. **Put it live** sends it to the controller, **Discard** drops it, and typing a correction has the AI redo it. Look for what the tests leave out: the AI wrote them itself. If the wiresheet was edited in the meantime, the change is checked again before it goes live. New objects are outlined in green and changed ones in amber. **Undo** reverses the AI's change and keeps edits made since.
@@ -28,7 +30,7 @@ The browser needs internet access; the controller does not. A change that fails 
 
 ## Know before you use it
 
-- The request and the whole wiresheet go to the AI service. Its terms decide how free accounts' data may be used.
+- The request and the whole wiresheet go to the AI service; from the script editor, only the open script and what it is wired to. Its terms decide how free accounts' data may be used.
 - The key is kept in the browser and sent only to the AI service. The controller's page is plain HTTP, so somebody who can tamper with your network could alter the page and take the key. Use a key with a spending limit, and untick "Remember" on a shared computer.
 - If the controller has a device token, changes need it, as for any other edit.
 - The simulation proves logic, interlocks and timing, not PID tuning: simulated sensors do not react to the outputs. Values are checked once a second.
@@ -51,17 +53,19 @@ npm test
 npm run dev 8080 knowledge/examples/fcu.json
 ```
 
-`npm run dev` serves the real page with the real engine code on your computer, without hardware. After changing `main/engine.c`, `main/objects.c`, `main/expr.c` or anything in `agent/`, run `npm run build`. After changing the page, run `python port/win/tools/gen_assets.py` for the Windows build. `npm test` says when either is out of date.
+`npm run dev` serves the real page with the real engine code on your computer, without hardware. After changing `main/engine.c`, `main/objects.c`, `main/expr.c`, `main/script.c` or anything in `agent/`, run `npm run build`. After changing the page, run `python port/win/tools/gen_assets.py` for the Windows build. `npm test` says when either is out of date.
 
 | Part | Job |
 | --- | --- |
-| `web/` | The panel, and the worker that runs checks and simulation |
+| `web/` | The chat for both AIs (`panel.js`), the worker that runs checks and simulation, and the script editor (`ide.js`) |
+| `src/scriptlang.js` | Words, colours and suggestions for the script editor. The compiler is `main/script.c` |
 | `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to four fix rounds |
 | `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
+| `src/scriptagent.js` | Compiles and tests what the script AI writes |
 | `src/plan.js` | Checks the AI's plan and lists the terminals a program uses |
 | `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
-| `knowledge/` | The rules the AI gets, and the FCU, RTU and AHU recipes |
-| `eval/` | 20 clear requests judged by tests the AI never sees, and 5 vague ones judged on the plan |
+| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and the FCU, RTU and AHU recipes |
+| `eval/` | 20 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
 
 In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` puts a change on whatever the controller runs at that moment, and `engine_update_json` in `engine.c` makes it without a restart (`POST /api/program?keep=1&rev=N`).
 
@@ -77,4 +81,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 90 %. Gemini 3.5 Flash-Lite, a small model, got 15 of 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.
+The target is 90 %. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. The two script requests have not been tried with a real model. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.

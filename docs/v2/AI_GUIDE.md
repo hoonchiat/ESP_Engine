@@ -4,6 +4,8 @@ Describe an HVAC application or a change in plain words, and an AI builds it on 
 wiresheet. You see every change before anything happens, and it goes live only when you
 press **Put it live**.
 
+The code of a script has [its own AI](#scripts) in the script editor.
+
 This guide covers the setup, a first application step by step, and
 [examples to copy](#6-examples-to-copy). It is for ESP_Engine 2.x on the ESP32-S3 and on Windows.
 
@@ -355,6 +357,26 @@ fit a fan coil unit, rooftop unit or air handling unit. Use terminals that are f
 | This unit has no return fan. Remove the return fan start, speed, status and its alarm. Leave the rest. | ✔ |
 | Rename Cool1 to Compressor1 and Cool2 to Compressor2. Change nothing else. | |
 
+### Scripts
+
+There are two AIs, each with its own work:
+
+| | Works on | Where |
+| --- | --- | --- |
+| **Wiresheet AI** | Objects, wires and settings | The **AI** button on top of the page |
+| **Script AI** | The text of one [script](SCRIPT_GUIDE.md) | The **AI** tab in the script editor. See the [Script Guide](SCRIPT_GUIDE.md#10-let-the-ai-write-it) |
+
+The wiresheet AI can add, wire and set script objects, like any other object. It cannot see or change their text:
+
+| Request |
+| --- |
+| Add an object of my script RunHours for the return fan. Its status contact is on UI5. |
+| Show the Hours output of FanHours on BACnet AV0. |
+| Set the change-over time of LeadLag to 168 hours. |
+
+If you ask it for code, it changes nothing. Press **New script** or **Open ...** in its answer: that opens the script
+editor and takes your request along.
+
 ### Correct a plan or a result
 
 Type these before you press **Build it** or **Put it live**:
@@ -421,6 +443,7 @@ If something is missing, type it. The AI corrects the change and you review it a
   closed?". It only makes plans and changes, and it does not see live values.
 - **Tune control loops.** Simulated sensors do not react to the outputs, so tune on the real
   equipment.
+- **Write scripts.** The [AI in the script editor](#scripts) does that.
 - **Build the dashboard**, or use ESP32 pins or points on other controllers. Do those by hand.
 - **Go past the board or the program size**: 16 UI, 8 AO, 8 DO, 128 objects and 300 links.
   Six 4-pipe fan coils with their own fan speed need 18 AO, so they do not fit one controller.
@@ -433,7 +456,7 @@ If something is missing, type it. The AI corrects the change and you review it a
 
 | You see | Do this |
 | --- | --- |
-| No **AI** button | Open the **Wiresheet** view. The unit must run 2.x, not 1.x. |
+| No **AI** button | Open the **Wiresheet** view. The unit must run 2.x, not 1.x. The **AI** tab of the script editor needs 2.1.0. |
 | Settings opens when you press **Send** | The key or the **Model** is missing. |
 | "Google's models are busy or at their limit for this key" | Wait a few minutes and press **Try again**. Your request and choices are kept. If a daily limit is reached, wait until tomorrow or use **Copy and paste**. |
 | "... answered 400", "401" or "403" | The key is wrong, was deleted or may not use this model. Create a new key and press **List models** to test it. |
@@ -443,6 +466,7 @@ If something is missing, type it. The AI corrects the change and you review it a
 | "The wiresheet was edited in the meantime, and this change no longer passes the checks" | Send the request again. It then uses the wiresheet as it is now. |
 | The unit wants a token before it accepts the change | Press the lock at the top and enter the [device token](DEVICE_TOKEN_GUIDE.md). |
 | It asks questions you do not care about | Press **Build it** to accept the usual choices, or add `use the usual choices, don't ask`. |
+| It says that this needs a script | Press the button in its answer. The script editor opens with your request in its **AI** tab. |
 | It is live and wrong | Press **Undo** in the AI panel, or restore a **Backup**. |
 
 ---

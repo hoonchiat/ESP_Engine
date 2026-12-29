@@ -1,0 +1,57 @@
+name: codeql
+
+# CodeQL on everything in this repository. The C code is analysed as it is really built, once
+# for the board and once for Windows. Results: Security > Code scanning.
+on:
+  push:
+    branches: [ main, control-engine, "v2.*" ]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: codeql ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.container }}
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: esp32s3,    language: c-cpp, mode: manual, container: "espressif/idf:v5.4.4" }
+          - { name: windows,    language: c-cpp, mode: manual }
+          - { name: javascript, language: javascript-typescript, mode: none }
+          - { name: python,     language: python, mode: none }
+          - { name: workflows,  language: actions, mode: none }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.mode }}
+          config-file: ./.github/codeql/config.yml
+      - name: Firmware
+        if: matrix.name == 'esp32s3'
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          idf.py build
+      - name: Windows program
+        if: matrix.name == 'windows'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy gcc-mingw-w64-x86-64 ninja-build
+          cmake -S port/win -B build-win -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc
+          cmake --build build-win --target web_engine
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: ${{ matrix.name }}

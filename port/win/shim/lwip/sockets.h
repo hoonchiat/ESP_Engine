@@ -31,11 +31,14 @@
 // Implemented in net_shim.c / httpd_win.c (which include winsock directly, not this
 // header, so the macros below never shadow their own setsockopt()/close() calls).
 int esp_shim_close_fd(int fd);
+int esp_shim_getpeername(int fd, void *addr, int *len);   // fd: an httpd connection id
 int esp_shim_setsockopt(int s, int level, int optname, const void *optval, int optlen);
 
 #ifndef close
 #define close(fd) esp_shim_close_fd((int)(fd))
 #endif
+
+#define getpeername(fd, addr, len) esp_shim_getpeername((int)(fd), (addr), (int *)(len))
 
 #define setsockopt(s, level, optname, optval, optlen) \
     esp_shim_setsockopt((int)(s), (int)(level), (int)(optname), (const void *)(optval), (int)(optlen))

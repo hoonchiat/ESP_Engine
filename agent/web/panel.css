@@ -1,31 +1,34 @@
-#aiPanel [hidden]{display:none!important}
+#aiPanel [hidden],#ide .ai-chat [hidden]{display:none!important}
 #aiPanel{flex:0 0 calc(340px*var(--fs));display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
-#aiPanel .ai-head{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);font-weight:700}
-#aiPanel .ai-head span{flex:1}
-#aiPanel button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;font:600 calc(12px*var(--fs)) system-ui,sans-serif}
-#aiPanel button:hover{border-color:var(--accent)}
-#aiPanel button.go{background:var(--accent2);border-color:var(--accent2);color:#fff}
-#aiPanel button:disabled{opacity:.45;cursor:not-allowed}
-#aiPanel .ai-log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
-#aiPanel .ai-you{align-self:flex-end;max-width:90%;background:var(--you);border-radius:10px 10px 2px 10px;padding:7px 10px;white-space:pre-wrap}
-#aiPanel .ai-it{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
-#aiPanel .ai-it.ok{border-left:3px solid var(--good)} #aiPanel .ai-it.bad{border-left:3px solid var(--bad)}
-#aiPanel .ai-it p{margin:0 0 6px;white-space:pre-wrap} #aiPanel .ai-it p:last-child{margin:0}
-#aiPanel .ai-it h4{margin:9px 0 3px;font-size:calc(12px*var(--fs))} #aiPanel .ai-it ul{margin:0;padding-left:17px}
-#aiPanel .ai-it summary{cursor:pointer;margin-top:8px;color:var(--mut)}
-#aiPanel .ai-it .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
-#aiPanel .ai-wait{color:var(--mut)}
-#aiPanel .ai-ask{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
-#aiPanel textarea,#aiPanel input,#aiPanel select{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:calc(13px*var(--fs))/1.4 system-ui,sans-serif}
-#aiPanel textarea{resize:vertical;min-height:62px}
-#aiPanel .ai-set{padding:12px;overflow:auto;flex:1} #aiPanel .ai-set label{display:block;margin:0 0 11px;color:var(--mut)}
-#aiPanel .ai-set label>input:not([type=checkbox]),#aiPanel .ai-set label>select{margin-top:4px}
-#aiPanel .ai-set input[type=checkbox]{width:auto;margin-right:6px;vertical-align:middle}
-#aiPanel .ai-set p{color:var(--mut);margin:0 0 11px} #aiPanel .ai-set a{color:var(--float)}
-#aiPanel .ai-it.plan{border-left:3px solid var(--accent)} #aiPanel .ai-it.review{border-left:3px solid var(--out)} #aiPanel .ai-it[inert]{opacity:.6}
-#aiPanel .ai-io{width:100%;border-collapse:collapse;font-size:calc(12px*var(--fs))} #aiPanel .ai-io td{padding:3px 6px 3px 0;border-top:1px solid var(--line);vertical-align:top}
-#aiPanel .ai-io td:first-child{font-weight:600;white-space:nowrap} #aiPanel .ai-io td:last-child,#aiPanel i{color:var(--mut)}
-#aiPanel fieldset{border:0;margin:12px 0 0;padding:0;min-width:0} #aiPanel legend{font-weight:600;padding:0;margin-bottom:3px}
-#aiPanel fieldset label{display:block;padding:3px 0 3px 21px;text-indent:-21px;cursor:pointer} #aiPanel fieldset label input{width:auto;margin:0 8px 0 0;vertical-align:-2px}
-#aiPanel fieldset>input{margin-top:4px}
+:is(#aiPanel,#ide .ai-chat) .ai-head{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);font-weight:700}
+:is(#aiPanel,#ide .ai-chat) .ai-head span{flex:1}
+:is(#aiPanel,#ide .ai-chat) button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;font:600 calc(12px*var(--fs)) system-ui,sans-serif}
+:is(#aiPanel,#ide .ai-chat) button:hover{border-color:var(--accent)}
+:is(#aiPanel,#ide .ai-chat) button.go{background:var(--accent2);border-color:var(--accent2);color:#fff}
+:is(#aiPanel,#ide .ai-chat) button:disabled{opacity:.45;cursor:not-allowed}
+:is(#aiPanel,#ide .ai-chat) .ai-log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
+:is(#aiPanel,#ide .ai-chat) .ai-you{align-self:flex-end;max-width:90%;background:var(--you);border-radius:10px 10px 2px 10px;padding:7px 10px;white-space:pre-wrap}
+:is(#aiPanel,#ide .ai-chat) .ai-it{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+:is(#aiPanel,#ide .ai-chat) .ai-it.ok{border-left:3px solid var(--good)} :is(#aiPanel,#ide .ai-chat) .ai-it.bad{border-left:3px solid var(--bad)}
+:is(#aiPanel,#ide .ai-chat) .ai-it p{margin:0 0 6px;white-space:pre-wrap} :is(#aiPanel,#ide .ai-chat) .ai-it p:last-child{margin:0}
+:is(#aiPanel,#ide .ai-chat) .ai-it h4{margin:9px 0 3px;font-size:calc(12px*var(--fs))} :is(#aiPanel,#ide .ai-chat) .ai-it ul{margin:0;padding-left:17px}
+:is(#aiPanel,#ide .ai-chat) .ai-it summary{cursor:pointer;margin-top:8px;color:var(--mut)}
+:is(#aiPanel,#ide .ai-chat) .ai-it .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+:is(#aiPanel,#ide .ai-chat) .ai-wait{color:var(--mut)}
+:is(#aiPanel,#ide .ai-chat) .ai-ask{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+:is(#aiPanel,#ide .ai-chat) textarea,:is(#aiPanel,#ide .ai-chat) input,:is(#aiPanel,#ide .ai-chat) select{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:calc(13px*var(--fs))/1.4 system-ui,sans-serif}
+:is(#aiPanel,#ide .ai-chat) textarea{resize:vertical;min-height:62px}
+:is(#aiPanel,#ide .ai-chat) .ai-set{padding:12px;overflow:auto;flex:1} :is(#aiPanel,#ide .ai-chat) .ai-set label{display:block;margin:0 0 11px;color:var(--mut)}
+:is(#aiPanel,#ide .ai-chat) .ai-set label>input:not([type=checkbox]),:is(#aiPanel,#ide .ai-chat) .ai-set label>select{margin-top:4px}
+:is(#aiPanel,#ide .ai-chat) .ai-set input[type=checkbox]{width:auto;margin-right:6px;vertical-align:middle}
+:is(#aiPanel,#ide .ai-chat) .ai-set p{color:var(--mut);margin:0 0 11px} :is(#aiPanel,#ide .ai-chat) .ai-set a{color:var(--float)}
+:is(#aiPanel,#ide .ai-chat) .ai-it.plan{border-left:3px solid var(--accent)} :is(#aiPanel,#ide .ai-chat) .ai-it.review{border-left:3px solid var(--out)} :is(#aiPanel,#ide .ai-chat) .ai-it[inert]{opacity:.6}
+:is(#aiPanel,#ide .ai-chat) .ai-io{width:100%;border-collapse:collapse;font-size:calc(12px*var(--fs))} :is(#aiPanel,#ide .ai-chat) .ai-io td{padding:3px 6px 3px 0;border-top:1px solid var(--line);vertical-align:top}
+:is(#aiPanel,#ide .ai-chat) .ai-io td:first-child{font-weight:600;white-space:nowrap} :is(#aiPanel,#ide .ai-chat) .ai-io td:last-child,:is(#aiPanel,#ide .ai-chat) i{color:var(--mut)}
+:is(#aiPanel,#ide .ai-chat) .ai-src{margin-top:4px;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:6px 8px;overflow:auto;max-height:calc(300px*var(--fs));font:calc(11.5px*var(--fs))/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:normal}
+:is(#aiPanel,#ide .ai-chat) .ai-src div{white-space:pre;min-width:max-content} :is(#aiPanel,#ide .ai-chat) .ai-src .add{color:var(--good)} :is(#aiPanel,#ide .ai-chat) .ai-src .del{color:var(--bad);text-decoration:line-through}
+:is(#aiPanel,#ide .ai-chat) fieldset{border:0;margin:12px 0 0;padding:0;min-width:0} :is(#aiPanel,#ide .ai-chat) legend{font-weight:600;padding:0;margin-bottom:3px}
+:is(#aiPanel,#ide .ai-chat) fieldset label{display:block;padding:3px 0 3px 21px;text-indent:-21px;cursor:pointer} :is(#aiPanel,#ide .ai-chat) fieldset label input{width:auto;margin:0 8px 0 0;vertical-align:-2px}
+:is(#aiPanel,#ide .ai-chat) fieldset>input{margin-top:4px}
 @media (max-width:900px){#aiPanel{position:fixed;inset:49px 0 0 auto;width:min(calc(340px*var(--fs)),100vw);z-index:50}}
+#ide .ai-chat{display:flex;flex-direction:column;height:100%;min-height:0}
