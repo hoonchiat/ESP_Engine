@@ -20,6 +20,7 @@ Every object has named **slots**. A slot has a **direction** and a **type**:
 **Type**
 - **float** — 32-bit floating point (all analog values).
 - **bool** — true/false (all digital/logic values).
+- An `int` slot of a [script](#script--an-object-you-write-yourself) is a **float** on the sheet and in links.
 
 **Links** copy one object's `out` slot into another's `in` slot, once per scan,
 and are **type-checked** (bool→bool, float→float). The engine runs every object
@@ -345,7 +346,7 @@ loop() {
 Each script is an object type named `Script:<name>`, and you can place it many times. Its `config`
 slots are saved like those of any object. The built-in output `fault` turns true if the script was
 stopped for a mistake such as an endless loop; its outputs then go to their start values. See the
-**[Script Guide](SCRIPT_GUIDE.md)**, the [examples](SCRIPT_EXAMPLES.md) the [language](SCRIPT_LANGUAGE.md) and all [functions](SCRIPT_FUNCTIONS.md).
+**[Script Guide](SCRIPT_GUIDE.md)**, the [examples](SCRIPT_EXAMPLES.md), the [language](SCRIPT_LANGUAGE.md) and all [functions](SCRIPT_FUNCTIONS.md).
 
 ---
 

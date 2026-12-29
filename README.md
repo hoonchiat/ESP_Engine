@@ -104,17 +104,16 @@ All analog values are 32-bit float. The object library and pin dropdowns are
   changing the scan rate apply to the running engine **immediately** (there is no
   Program step). **Undo / Redo** (Ctrl+Z / Ctrl+Y, 2-level) reverses recent
   changes; **Clear** blanks the sheet and the device.
+- **Scripts** — **+ New script** opens an editor beside the sheet, with live values and a test in the browser.
 - **Backup / Restore** — download the sheet, all scripts and the dashboard as JSON, or load one back
   (checked against this chip's types and pins before it loads).
-- **My Library** — keep groups of objects, with their scripts, and
-  [share them](docs/v2/SCRIPT_GUIDE.md#share-a-script) as a file.
+- **My Library** — save a selected group of objects, with their links and scripts, in the browser and drag it
+  onto a sheet again. Export and Import [share it](docs/v2/SCRIPT_GUIDE.md#share-a-script) as a file.
 - **Live monitor** — slot values stream over a WebSocket (~4 Hz) and overlay on
   the ports; a scan-time readout shows the real cycle time. Auto-reconnects.
 - **Light or dark style** and **text size** (85% to 150%), remembered by each browser.
 - **Links go around objects** instead of crossing them.
-- **User Library** — save a selected group of objects (with their links) as a
-  named, reusable block in the browser, then drag it onto any controller's sheet;
-  export/import as JSON to share. A floating **mini-map** aids navigation.
+- A floating **mini-map** helps on a large sheet.
 
 ### Dashboard (operator view)
 
@@ -157,6 +156,9 @@ the browser makes no cross-origin calls at run time.
 | `POST /api/peersubs` | register the dashboard's peer subscriptions (device fetches them) |
 | `POST /api/peerwrite` | relay a dashboard write to a peer's slot |
 | `POST /api/expr` | change a Formula object's expression `{id, expr}` |
+| `GET /api/scripts` | every script with its slots |
+| `GET /api/script?id=N` | live variables, print log and fault of a script object |
+| `POST /api/script` | add, change, rename or delete a script |
 | `POST /api/board` | type in what a board input reads, until the board exists |
 | `GET /api/bacnet` | BACnet/IP server status |
 | `GET /ws` | WebSocket stream of live slot values |
@@ -187,12 +189,16 @@ Prompt `engine>` on UART0 (115200 baud):
 | `wifi_set <ssid> [password]` | store Wi-Fi credentials in NVS |
 | `wifi_connect` / `wifi_disconnect` / `wifi_status` / `wifi_erase` | manage Wi-Fi |
 | `wifi_scan` | scan nearby APs (SSID / ch / RSSI / auth / PHY) |
+| `config` | set Wi-Fi, hostname and the BACnet password step by step |
+| `host [name]` | show or set the hostname |
+| `auth` / `auth set <token>` / `auth clear` | show, set or remove the [device token](docs/v2/DEVICE_TOKEN_GUIDE.md) |
 | `prog_show` / `prog_clear` | dump / clear the current program |
 | `prog_load "<json>"` | load a program from JSON (serial form of `POST /api/program`) |
 | `prog_demo` / `prog_live` | load the LED self-test demo / print live slot values |
 | `obj_count` | number of loaded objects |
 | `scan_period [ms]` | get/set the scan period |
 | `bacnet_status` | BACnet/IP server status |
+| `heap` | free memory |
 | `help` | list all commands |
 
 ## Source layout
@@ -202,6 +208,7 @@ Prompt `engine>` on UART0 (115200 baud):
 | `main/engine.c/.h` | program model, scan task, NVS persistence, JSON, validation |
 | `main/objects.c/.h` | object-type table, eval functions, GPIO/ADC/RMT binding |
 | `main/expr.c/.h` | Formula expression compiler (→ RPN) + evaluator |
+| `main/script.c/.h` | script compiler and the machine that runs its bytecode |
 | `main/web_api.c/.h` | `/api/*` + `/ws` handlers |
 | `main/web_server.c/.h` | HTTP server + embedded asset serving |
 | `main/bacnet_bridge.c/.h` | BACnet/IP server + engine publish/read bridge |
@@ -210,7 +217,10 @@ Prompt `engine>` on UART0 (115200 baud):
 | `main/console_cmds.c/.h` | serial REPL commands |
 | `main/board_io.h`, `board_io_bench.c` | the board points, and the stand-in for the board |
 | `main/index.html`, `app.js`, `route.js`, `dashboard.js`, `style.css` | the wiresheet + dashboard UI (embedded in flash) |
-| `main/ai.js`, `ai_sim.wasm` | the AI panel and its simulator, built from `agent/` |
+| `main/ide.js` | the script editor, built from `agent/` |
+| `main/ai.js`, `ai_sim.wasm` | both AIs, and the simulator for their tests and the script test, built from `agent/` |
+| `main/auth_store.c/.h`, `dash_store.c/.h` | the device token, the stored dashboard |
+| `tests/` | tests of the script language, fuzzing and Semgrep |
 | `port/win/` | the Windows program |
 
 ## Notes

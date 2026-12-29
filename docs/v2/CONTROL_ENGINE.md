@@ -8,7 +8,8 @@ arranged on the wiresheet.
 
 It is a companion to the [User Guide](USER_GUIDE.md) (operation), the
 [Object Guide](OBJECT_GUIDE.md) (every object and slot), and the
-[Formula Guide](FORMULA_GUIDE.md) (the Formula block's expression language). All code references point at
+[Formula Guide](FORMULA_GUIDE.md) (the Formula block's expression language) and the
+[Script Guide](SCRIPT_GUIDE.md) (objects that you write). All code references point at
 [`main/engine.c`](../../main/engine.c) and [`main/engine.h`](../../main/engine.h).
 
 ---
@@ -28,7 +29,7 @@ drag a slider) ends up mutating that struct and re-persisting it.
 ```
  physical pins / BACnet / peers          the program (objects + links)         outputs
    ┌──────────┐                      ┌───────────────────────────────┐    ┌───────────┐
-   │ AnalogIn │──link─▶│ Add │──link─▶│ PID │──link─▶│ AnalogOut / BO │──▶ GPIO / DAC
+   │ AnalogIn │──link─▶│ Add │──link─▶│ PID │──link─▶│ AnalogOut / BO │──▶ GPIO
    └──────────┘        └─────┘        └─────┘        └────────────────┘    │ BACnet PV │
      INPUT              CONTROL        CONTROL          OUTPUT              └───────────┘
 ```
@@ -47,6 +48,7 @@ typedef struct {
     uint16_t   exec_link[MAX_LINKS];           // per-scan input index (see §3)
     uint16_t   exec_link_ofs[MAX_OBJS + 1];
     uint32_t   scan_ms;                        // scan period, 10..60000 ms
+    script_def_t *scripts[MAX_SCRIPTS]; uint8_t script_count;   // MAX_SCRIPTS = 32
 } program_t;
 ```
 
@@ -69,6 +71,8 @@ typedef struct obj_inst {
     void      *hw, *hw2;             // runtime HW handles (GPIO, RMT, …) — not persisted
     int        hw_aux;               // runtime HW aux (e.g. ADC channel)
     uint16_t   in_driven;            // runtime: which IN slots a link fed this scan
+    char      *expr;                 // the expression of a Formula
+    script_def_t *script;            // the script of a Script:… object
 } obj_inst_t;
 ```
 
@@ -408,8 +412,7 @@ All of them persist through the same debounce.
   `heap_caps_calloc(..., MALLOC_CAP_INTERNAL)` so that, on the S3 (which has 8 MB of slower
   external PSRAM enabled), the struct the scan reads/writes every cycle stays on fast on-chip
   SRAM. If internal RAM is momentarily full (e.g. two 45 KB programs exist briefly while an
-  apply double-buffers), it falls back to any RAM so the edit still succeeds. On chips
-  without PSRAM, `MALLOC_CAP_INTERNAL` is simply the normal heap.
+  apply double-buffers), it falls back to any RAM so the edit still succeeds.
 - **`scan_us`.** The measured duration of the last scan is published on the `/ws` live
   stream, so the real cycle cost is observable from the browser.
 

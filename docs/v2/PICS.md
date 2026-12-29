@@ -55,8 +55,8 @@ effective value.
 | DM-DOB-B  | Device Management — Dynamic Object Binding (Who-Has / I-Have) | B |
 | DM-DCC-B  | Device Management — DeviceCommunicationControl | B (executes, once a password is set) |
 | DM-RD-B   | Device Management — ReinitializeDevice  | B (executes, once a password is set) |
-| DM-TS-B   | Device Management — TimeSynchronization | B (receives) |
-| DM-UTC-B  | Device Management — UTCTimeSynchronization | B (receives) |
+| DM-TS-B   | Device Management — TimeSynchronization | B (receives; no effect, there is no clock) |
+| DM-UTC-B  | Device Management — UTCTimeSynchronization | B (receives; no effect, there is no clock) |
 
 ### Application Services detail
 
@@ -138,7 +138,8 @@ type-appropriate `Units` / `Polarity`. Each analog object's `Units` (property 11
 metric + imperial); it remains **readable, not writable** over BACnet. The Device object additionally implements
 `Active_COV_Subscriptions` (the list of current SubscribeCOV subscriptions),
 `Device_Address_Binding` (empty list) and, for DM-TS-B/DM-UTC-B, `Local_Date`,
-`Local_Time`, `UTC_Offset`(0), `Daylight_Savings_Status`(FALSE).
+`Local_Time`, `UTC_Offset`(0), `Daylight_Savings_Status`(FALSE). The unit has no clock yet: it accepts the
+time services without an effect, and `Local_Date` and `Local_Time` read as unspecified.
 
 ## 6. Data Link Layer Options
 
