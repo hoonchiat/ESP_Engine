@@ -5,7 +5,7 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
-## [2.1.0] — 2026-12-26
+## [2.1.0] — 2026-12-29
 
 ### Added
 - **Script objects.** Write your own object in a small C-like language: declare `input`,
@@ -18,14 +18,13 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - **Script editor in the wiresheet**: colours, suggestions, mistakes marked while you type,
   live values beside the text, a `print()` log, and a test in the browser before you save: one loop for each
   click, or running by itself every 0.5 to 10 seconds while you change the inputs.
-- **One script, many objects**, each with its own wires and settings. Backups and My Library groups
-  carry the scripts that they use.
+- **One script, many objects**, each with its own wires and settings. A backup holds all
+  scripts; a My Library group carries the scripts that its objects use.
 - **An AI for scripts**, in the script editor. It writes or changes only the text of the open script, which is
   compiled and tested before you see it, and runs when you press Save. The AI of the wiresheet
   works with objects only; it can place and wire a script object.
 - API: `GET /api/scripts`, `GET` and `POST /api/script`.
 - [AI User Guide](docs/v2/AI_GUIDE.md): setup, a first application step by step, and examples.
-
 - **Web flasher: Update and keep.** It reads which version a board has and can update 2.x without
   erasing the program, settings, Wi-Fi and token. What it writes is read back and compared.
 
