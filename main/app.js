@@ -2066,7 +2066,6 @@ window.ENG = {
   links:       () => links,
   loadAi,
   askScript:   (name, ask) => (name ? openScript(name, 0, ask) : newScriptHere(ask)),
-  links:       () => links,
   scanMs:      () => Number($("scanMs").value) || 50,
   saveScript:  (name, src, rename) => saveScript(name, src, rename),
   undoAiChange:(r) => undoAiChange(r),
