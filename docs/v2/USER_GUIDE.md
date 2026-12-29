@@ -1,6 +1,6 @@
 # ESP_Engine — User Guide
 
-ESP_Engine is a small **Niagara-style control engine** for the ESP32, configured
+ESP_Engine is a small **Niagara-style control engine** for the ESP32-S3 and Windows, configured
 from a browser **wiresheet**. You drag function-block *objects* onto a sheet and
 wire their slots together — each change applies to the running engine immediately —
 and the device keeps running that logic on a fixed scan, standalone and straight
@@ -122,7 +122,7 @@ http://esp32.local/            # mDNS (default hostname)
 
 The controller advertises itself over mDNS as **`esp32.local`** (an `_http._tcp`
 service), so on most networks you can reach it by name without knowing the IP.
-Change the hostname with the console `config` command; it persists in NVS.
+Change the hostname with the console command `host <name>` or `config`; it persists in NVS.
 mDNS needs multicast to work — some corporate/guest Wi-Fi blocks it, and a few
 Windows setups resolve `.local` only intermittently; fall back to the IP there.
 
@@ -147,7 +147,7 @@ browser remembers its own choice.
 - **Drag** a type from the library onto the canvas, **or**
 - **Right-click** the canvas to add one at the cursor.
 
-The library is grouped **Inputs · Control · Outputs · BACnet**. Which types
+The library is grouped **Scripts · Inputs · Control · Outputs · BACnet**. Which types
 appear can depend on the board (the pin dropdowns always reflect the flashed
 chip, read from `/api/meta`).
 
@@ -519,7 +519,9 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 
 | Command | Description |
 | --- | --- |
-| `config` | Interactive setup: prompts for SSID, password and hostname, showing each present value (password shown only as `(set)`/`(none)`); press Enter to keep a value, or `-` to clear the password |
+| `config` | Interactive setup: prompts for SSID, password, hostname and the BACnet password that restart and silence need, showing each present value (password shown only as `(set)`/`(none)`); press Enter to keep a value, or `-` to clear a password |
+| `host [name]` | Show or set the hostname |
+| `auth` | Is a [device token](DEVICE_TOKEN_GUIDE.md) set? `auth set <token>` sets it, `auth clear` removes it |
 | `wifi_set <ssid> [password]` | Store Wi-Fi credentials in NVS (one-liner form) |
 | `wifi_connect` | Connect now using stored credentials |
 | `wifi_disconnect` | Disconnect from the network |
@@ -534,6 +536,7 @@ Prompt `engine>` on UART0, 115200 baud. Type `help` for the live list.
 | `obj_count` | Number of loaded objects |
 | `scan_period [ms]` | Get or set the scan period |
 | `bacnet_status` | BACnet/IP server status |
+| `heap` | Free memory |
 | `help` | List all commands |
 
 ---
@@ -548,6 +551,7 @@ see [Security](SECURITY.md).
 
 | Method & path | Purpose |
 | --- | --- |
+| `GET /api/status` | Wi-Fi name and state, IP address, free memory, chip and seconds since the start |
 | `GET /api/meta` | Object-type catalog + valid pin lists + `chip` (drives the UI) |
 | `GET /api/program` | Current program as JSON (objects, links, scan, and `rev`, a number that changes with every program change) |
 | `GET /api/exec` | Resolved per-scan execution order (id + name) + any feedback back-edges |
@@ -579,13 +583,16 @@ The **program JSON** shape (also what Backup saves):
     { "id": 1, "type": "Ramp", "name": "pulse", "x": 40, "y": 40,
       "slots": { "min": 0, "max": 150, "periodMs": 1500, "mode": 1, "enable": true } },
     { "id": 2, "type": "RgbLed", "name": "led", "x": 320, "y": 40,
-      "slots": { "pin": 8, "num": 1, "r": 0, "g": 0, "b": 0 } }
+      "slots": { "pin": 48, "num": 1, "r": 0, "g": 0, "b": 0 } }
   ],
   "links": [
     { "src": 1, "srcSlot": "out", "dst": 2, "dstSlot": "g" }
   ]
 }
 ```
+
+With scripts there is also `"scripts": [{ "name": "RunHours", "src": "..." }]`, and an object that uses one has the type
+`"Script:RunHours"`. Backup adds `meta` and the dashboard.
 
 ---
 
@@ -627,7 +634,7 @@ partition table at **0x8000**; app at
 | `wifi_status` shows connected but page won't load | You're on a different subnet/VLAN than the device, or a client-isolation ("AP isolation") setting is blocking peer traffic. |
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` drives no voltage | Expected — the ESP32-S3 has no DAC. It still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
-| A block shows `fault=T` | A `UniversalInput` has no reading yet. Select it and type one (see §11). |
+| A block shows `fault=T` | A `UniversalInput` has no reading yet: select it and type one (see §11). A script object was stopped for a mistake: open the script, the **Live** tab gives the line and the reason. |
 | The AI says a model is busy or at its limit | Common with a free Gemini key. Your request and choices are kept: press **Try again** later. See the [AI User Guide](AI_GUIDE.md#9-problems-and-answers). |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | An edit or restore is rejected | The status line (and the `POST /api/edit` / `POST /api/program` error) names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). The device is left unchanged. Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
@@ -635,4 +642,4 @@ partition table at **0x8000**; app at
 
 ---
 
-*Companion docs: [AI User Guide](AI_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*
+*Companion docs: [AI User Guide](AI_GUIDE.md) · [Script Guide](SCRIPT_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*

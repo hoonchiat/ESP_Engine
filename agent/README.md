@@ -81,4 +81,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 90 %. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. The two script requests have not been tried with a real model. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.
+The target is 90 %. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. The three script requests have not been tried with a real model. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.
