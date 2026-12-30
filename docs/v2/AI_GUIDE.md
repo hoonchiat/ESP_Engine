@@ -511,7 +511,7 @@ If something is missing, type it. The AI corrects the change and you review it a
 | You see | Do this |
 | --- | --- |
 | No **AI** button | Open the **Wiresheet** view. The unit must run 2.x, not 1.x. The **AI** tab of the script editor needs 2.1.0. |
-| **DeepSeek**, **OpenRouter** or **OpenCode** is not in the list | DeepSeek and OpenCode need 2.2.0, OpenRouter a later version. OpenCode is only in the Windows version, and only at `http://127.0.0.1:8080/` on the same PC. After an update, press **Ctrl+F5**. |
+| **DeepSeek**, **OpenRouter** or **OpenCode** is not in the list | DeepSeek and OpenCode need 2.2.0, OpenRouter needs 2.3.0. OpenCode is only in the Windows version, and only at `http://127.0.0.1:8080/` on the same PC. After an update, press **Ctrl+F5**. |
 | Settings opens when you press **Send** | The key or the **Model** is missing. |
 | The clock keeps counting | The AI is still working. The panel waits up to 10 minutes for each answer, and may ask again to repair a mistake. To give up, reload the page: nothing has changed on the controller. |
 | "Google's models are busy or at their limit for this key" | Wait a few minutes and press **Try again**. Your request and choices are kept. If a daily limit is reached, wait until tomorrow or use **Copy and paste**. |

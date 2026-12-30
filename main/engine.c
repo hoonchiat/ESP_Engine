@@ -330,7 +330,8 @@ static void sb_cstr(sbuf_t *s, const char *p) { sb_raw(s, p, strlen(p)); }
 static void sb_int(sbuf_t *s, long long v) { char t[24]; snprintf(t, sizeof t, "%lld", v); sb_cstr(s, t); }
 static void sb_float(sbuf_t *s, float f) {
     double v = (double)f; char t[32];
-    if (v == (double)(long long)v && v < 9e15 && v > -9e15) snprintf(t, sizeof t, "%lld", (long long)v);
+    // the range comes first: converting a larger number is undefined
+    if (v < 9e15 && v > -9e15 && v == (double)(long long)v) snprintf(t, sizeof t, "%lld", (long long)v);
     else snprintf(t, sizeof t, "%.9g", v);
     sb_cstr(s, t);
 }
