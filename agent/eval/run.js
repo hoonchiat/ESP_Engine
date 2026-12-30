@@ -1,20 +1,23 @@
 #!/usr/bin/env node
-// Scores an AI on the cases in cases.json. Usage: node eval/run.js [--model NAME] [--only TEXT] [--delay SECONDS]
+// Scores an AI on the cases in cases.json. Usage: node eval/run.js [--service gemini|deepseek] [--model NAME] [--only TEXT] [--delay SECONDS]
 import "../src/node.js";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { Session } from "../src/agent.js";
 import { gemini, DEFAULT_MODEL } from "../src/providers/gemini.js";
+import { deepseek, DEEPSEEK_MODEL } from "../src/providers/deepseek.js";
 import { scriptLocal } from "../src/scriptagent.js";
 import { scriptFix } from "../src/prompt.js";
 import { cases, planCases, scriptCases, baseOf, judge, judgePlan, judgeScript } from "./judge.js";
 
-const { values: o } = parseArgs({ options: { model: { type: "string", default: DEFAULT_MODEL }, only: { type: "string", default: "" }, delay: { type: "string", default: "5" } } });
+const { values: o } = parseArgs({ options: { service: { type: "string", default: "gemini" }, model: { type: "string" }, only: { type: "string", default: "" }, delay: { type: "string", default: "5" } } });
+const [make, key, usual] = o.service === "deepseek" ? [deepseek, process.env.DEEPSEEK_API_KEY, DEEPSEEK_MODEL] : [gemini, process.env.GEMINI_API_KEY, DEFAULT_MODEL];
+o.model ||= usual;
 const results = [];
 const all = [...cases, ...planCases, ...scriptCases];
 let stopped = "";
 try {
-  const provider = gemini({ key: process.env.GEMINI_API_KEY, model: o.model });
+  const provider = make({ key, model: o.model });
   for (const c of all.filter(c => c.id.includes(o.only))) {
     const s = new Session({ provider, base: baseOf(c), ...(c.script ? { tools: scriptLocal, fix: scriptFix } : {}) });
     const t0 = Date.now();

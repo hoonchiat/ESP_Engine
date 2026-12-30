@@ -89,7 +89,7 @@ more mistakes.
 3. Leave **Model** at `deepseek-flash`, or press **List models** and type the name of another.
 4. Press **List models**. "The key works" means you are ready. Press **Done**.
 
-DeepSeek thinks before it answers, so a large application can take several minutes. Keep the page open.
+DeepSeek thinks before it answers. In our tests most answers took 10 to 30 seconds, and a complete AHU about a minute.
 DeepSeek is a company in China. Check its terms, and your site's rules, before you send a customer's application.
 
 ### OpenAI or another online service
