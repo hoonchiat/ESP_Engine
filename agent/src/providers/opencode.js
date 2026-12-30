@@ -22,8 +22,8 @@ export async function throughProgram(url, { headers, body, signal }) {
   }
 }
 
-export const opencode = ({ key, model = OPENCODE_MODEL } = {}) => ({
-  ...openai({ key, model, url: URL_BASE }, { name: "OpenCode", seconds: 600, extra: { max_tokens: 32000 }, via: throughProgram }),
+export const opencode = ({ key, model = OPENCODE_MODEL } = {}, via = throughProgram) => ({
+  ...openai({ key, model, url: URL_BASE }, { name: "OpenCode", seconds: 600, extra: { max_tokens: 32000 }, via }),
   // Only the models that speak this chat API
   async models() {
     const r = await (await request("OpenCode", URL_BASE + "/models", {}, (res, j) => ({ message: j?.error?.message }))).json();

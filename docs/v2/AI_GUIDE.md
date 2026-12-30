@@ -104,6 +104,7 @@ so `ESP_Engine.exe` sends them for the page. An ESP32-S3 cannot do this, and doe
 4. Leave **Model** at `deepseek-v4.1-flash`, or press **List models** and type the name of another. Press **Done**.
    The list does not check the key: your first request does.
 
+- In our tests with `deepseek-v4.1-flash` most answers took 25 to 80 seconds, and the slowest, a complete AHU, 4 minutes.
 - Only models with OpenAI's chat API are listed. For Claude and Gemini models, use their own keys.
 - Models ending in `-free` may answer "Free models work in OpenCode": OpenCode keeps them for its own program.
 - OpenCode Go, the monthly plan, is made for coding tools and is not supported.
