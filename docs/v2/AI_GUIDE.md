@@ -55,6 +55,7 @@ Open the unit's web page, press **AI** at the top, then **Settings**.
 | A Google account | [Google Gemini](#google-gemini) | A free key works, with daily limits |
 | A free ChatGPT, Gemini or Claude account, or Claude Pro | [Copy and paste](#copy-and-paste-no-key) | None beyond your account |
 | An Anthropic API account | [Anthropic Claude](#anthropic-claude) | Paid per use |
+| A DeepSeek API account | [DeepSeek](#deepseek) | Paid per use |
 | An OpenAI API account, or another service with the same API | [OpenAI](#openai-or-another-online-service) | Paid per use |
 
 A subscription such as Claude Pro or ChatGPT Plus does not include an API key. Use
@@ -79,6 +80,17 @@ more mistakes.
 2. In **Settings**, choose **Anthropic Claude (API key)** and paste the key.
 3. Press **List models** and type one of the names in **Model**. It is empty at first and must be
    filled in. Press **Done**.
+
+### DeepSeek
+
+1. Create a key on the [DeepSeek platform](https://platform.deepseek.com/api_keys). The account needs credit: a key without it
+   answers "402".
+2. In **Settings**, choose **DeepSeek (API key)** and paste the key.
+3. Leave **Model** at `deepseek-flash`, or press **List models** and type the name of another.
+4. Press **List models**. "The key works" means you are ready. Press **Done**.
+
+DeepSeek thinks before it answers, so a large application can take several minutes. Keep the page open.
+DeepSeek is a company in China. Check its terms, and your site's rules, before you send a customer's application.
 
 ### OpenAI or another online service
 
@@ -460,6 +472,7 @@ If something is missing, type it. The AI corrects the change and you review it a
 | Settings opens when you press **Send** | The key or the **Model** is missing. |
 | "Google's models are busy or at their limit for this key" | Wait a few minutes and press **Try again**. Your request and choices are kept. If a daily limit is reached, wait until tomorrow or use **Copy and paste**. |
 | "... answered 400", "401" or "403" | The key is wrong, was deleted or may not use this model. Create a new key and press **List models** to test it. |
+| "DeepSeek answered 402" | The DeepSeek account has no credit left. Add some on its website. |
 | "could not reach ..." | This browser has no internet access, or a firewall blocks the AI service. |
 | "The AI's answer did not pass the checks" | Press **Try again**. If it fails again, press **Start over**, give more detail or ask for less at once, or choose a stronger model. |
 | "the reply is not a valid JSON object" in copy and paste | Copy the whole answer. If it is complete, press **Copy the problems** and paste that in the same chat. |

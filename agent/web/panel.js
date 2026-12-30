@@ -5,6 +5,7 @@ import { Session } from "../src/agent.js";
 import { gemini, DEFAULT_MODEL } from "../src/providers/gemini.js";
 import { claude } from "../src/providers/claude.js";
 import { openai, online, DEFAULT_URL } from "../src/providers/openai.js";
+import { deepseek, DEEPSEEK_MODEL } from "../src/providers/deepseek.js";
 import { fromProgram } from "../src/draft.js";
 import { LIMITS, answerText } from "../src/plan.js";
 import { fixText, scriptFix } from "../src/prompt.js";
@@ -14,6 +15,7 @@ import css from "./panel.css";
 const SERVICES = {
   gemini: { label: "Google Gemini (free or paid key)", make: gemini, model: DEFAULT_MODEL, key: "https://aistudio.google.com/apikey" },
   claude: { label: "Anthropic Claude (API key)", make: claude, key: "https://platform.claude.com/settings/keys" },
+  deepseek: { label: "DeepSeek (API key)", make: deepseek, model: DEEPSEEK_MODEL, key: "https://platform.deepseek.com/api_keys" },
   openai: { label: "OpenAI or another online service (API key)", make: openai, url: true, key: "https://platform.openai.com/api-keys" },
   paste:  { label: "Copy and paste (no key)" },
 };
