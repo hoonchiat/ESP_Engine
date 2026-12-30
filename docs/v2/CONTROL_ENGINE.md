@@ -52,7 +52,7 @@ typedef struct {
 } program_t;
 ```
 
-Because the arrays are fixed-size, `sizeof(program_t)` is a constant **~45 KB** whether
+Because the arrays are fixed-size, `sizeof(program_t)` is a constant **~47 KB** whether
 the program has 1 object or 128. That matters for the lifecycle (§5) and memory (§6).
 
 ### Objects
@@ -328,7 +328,7 @@ became 1-scan unit delays. A pure DAG reports `backEdges: []`.
 without stopping the scan:
 
 1. **Allocate a new `program_t` (`np`)** pinned to internal SRAM (see §6).
-2. **Parse element-by-element.** Rather than build one big cJSON tree (~45 KB struct, ~33 KB
+2. **Parse element-by-element.** Rather than build one big cJSON tree (~47 KB struct, ~33 KB
    text), it scans the body and parses one object / one link at a time to bound peak memory.
    A body with no (or a malformed) `"objects"` array is rejected with `400` — a corrupt or
    truncated POST can't be mistaken for an empty program and silently wipe the running one.
@@ -408,10 +408,10 @@ All of them persist through the same debounce.
 - **Dual-core split.** The scan task is pinned to the
   application core while the network stack (Wi-Fi, lwIP, HTTP server, BACnet, peer sharing)
   runs on the other, so a network burst can't stretch the scan period.
-- **The real-time path stays in fast RAM.** The ~45 KB `program_t` is allocated with
+- **The real-time path stays in fast RAM.** The ~47 KB `program_t` is allocated with
   `heap_caps_calloc(..., MALLOC_CAP_INTERNAL)` so that, on the S3 (which has 8 MB of slower
   external PSRAM enabled), the struct the scan reads/writes every cycle stays on fast on-chip
-  SRAM. If internal RAM is momentarily full (e.g. two 45 KB programs exist briefly while an
+  SRAM. If internal RAM is momentarily full (e.g. two 47 KB programs exist briefly while an
   apply double-buffers), it falls back to any RAM so the edit still succeeds.
 - **`scan_us`.** The measured duration of the last scan is published on the `/ws` live
   stream, so the real cycle cost is observable from the browser.
