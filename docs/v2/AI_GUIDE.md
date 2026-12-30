@@ -104,6 +104,7 @@ so `ESP_Engine.exe` sends them for the page. An ESP32-S3 cannot do this, and doe
 4. Leave **Model** at `deepseek-v4.1-flash`, or press **List models** and type the name of another. Press **Done**.
    The list does not check the key: your first request does.
 
+- In our tests with `deepseek-v4.1-flash` most answers took 25 to 80 seconds, and the slowest, a complete AHU, 4 minutes.
 - Only models with OpenAI's chat API are listed. For Claude and Gemini models, use their own keys.
 - Models ending in `-free` may answer "Free models work in OpenCode": OpenCode keeps them for its own program.
 - OpenCode Go, the monthly plan, is made for coding tools and is not supported.
@@ -148,6 +149,9 @@ keep, press **Backup** first, then **Clear**.
 ```text
 Fan coil unit for a meeting room
 ```
+
+While the AI works, a clock counts the time and the line beside it says what it is doing. Most answers take
+10 to 80 seconds, a large application a few minutes. You can go on using the wiresheet meanwhile.
 
 **2. Choose.** You did not name any terminals, so you first get a plan: the I/O it needs, what it
 will assume, and the choices to make. The usual choice is already selected.
@@ -487,6 +491,7 @@ If something is missing, type it. The AI corrects the change and you review it a
 | --- | --- |
 | No **AI** button | Open the **Wiresheet** view. The unit must run 2.x, not 1.x. The **AI** tab of the script editor needs 2.1.0. |
 | Settings opens when you press **Send** | The key or the **Model** is missing. |
+| The clock keeps counting | The AI is still working. The panel waits up to 10 minutes for each answer, and may ask again to repair a mistake. To give up, reload the page: nothing has changed on the controller. |
 | "Google's models are busy or at their limit for this key" | Wait a few minutes and press **Try again**. Your request and choices are kept. If a daily limit is reached, wait until tomorrow or use **Copy and paste**. |
 | "... answered 400", "401" or "403" | The key is wrong, was deleted or may not use this model. Create a new key and press **List models** to test it. |
 | "DeepSeek answered 402" | The DeepSeek account has no credit left. Add some on its website. |
