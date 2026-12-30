@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { openai } from "../src/providers/openai.js";
 import { deepseek } from "../src/providers/deepseek.js";
 import { opencode } from "../src/providers/opencode.js";
+import { openrouter } from "../src/providers/openrouter.js";
 import { gemini, fallbacks } from "../src/providers/gemini.js";
 
 const answer = (status, body) => ({ ok: status === 200, status, json: async () => body });
@@ -100,3 +101,29 @@ test("OpenCode lists only the models with this chat API", () => withFetch([answe
   assert.deepEqual(await opencode({ key: "SECRET" }).models(), ["a", "b"]);
   assert.ok(!JSON.stringify(calls[0]).includes("SECRET"));
 }));
+
+test("OpenRouter gets the key in a header, and only hosts that keep to JSON are asked", () => withFetch([said('{"a":1}')], async calls => {
+  assert.equal((await openrouter({ key: "SECRET" }).send(msg)).text, '{"a":1}');
+  const [{ url, init }] = calls, body = JSON.parse(init.body);
+  assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+  assert.equal(init.headers.authorization, "Bearer SECRET");
+  assert.ok(!init.body.includes("SECRET"));
+  assert.equal(body.model, "deepseek/deepseek-v4.1-flash");
+  assert.deepEqual(body.provider, { require_parameters: true });
+}));
+test("OpenRouter: failures say why", async () => {
+  const fails = (reply, why) => withFetch([reply], async calls => { await assert.rejects(openrouter({ key: "k" }).send(msg), why); assert.equal(calls.length, 1); });
+  await fails(answer(402, { error: { code: 402, message: "Insufficient credits" } }), /OpenRouter answered 402: Insufficient credits/);
+  await fails(answer(429, { error: { code: 429, message: "Rate limit exceeded: free-models-per-day" } }), /limit reached for today/);
+  await fails(answer(400, { error: { message: "Provider returned error", metadata: { raw: "context too long" } } }), /Provider returned error: context too long/);
+  await fails(answer(200, { error: { code: 502, message: "Provider disconnected" } }), /could not finish the answer: Provider disconnected/);
+  await fails(answer(200, { choices: [{ finish_reason: "error", error: { message: "Upstream stopped" }, message: { content: "{" } }] }), /could not finish the answer: Upstream stopped/);
+  assert.throws(() => openrouter({}), /OpenRouter API key is needed/);
+});
+test("OpenRouter tests the key, then lists the models that can answer in JSON", async () => {
+  await withFetch([answer(200, { data: { label: "x" } }), answer(200, { data: [{ id: "b/b", supported_parameters: ["response_format"] }, { id: "a/no", supported_parameters: ["tools"] }, { id: "a/a", supported_parameters: ["response_format"] }, { id: "a/a:batch", supported_parameters: ["response_format"] }, { id: "c" }] })], async calls => {
+    assert.deepEqual(await openrouter({ key: "SECRET" }).models(), ["a/a", "b/b"]);
+    assert.equal(calls[0].url, "https://openrouter.ai/api/v1/key");
+  });
+  await withFetch([answer(401, { error: { message: "User not found." } })], () => assert.rejects(openrouter({ key: "bad" }).models(), /401: User not found/));
+});

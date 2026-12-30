@@ -1,8 +1,13 @@
-// OpenAI, or another online service with the same chat API (OpenRouter, Groq, Mistral).
+// OpenAI, or another online service with the same chat API (Groq, Mistral).
 import { request } from "./http.js";
 
 export const DEFAULT_URL = "https://api.openai.com/v1";
-const info = (res, j) => ({ message: [j].flat()[0]?.error?.message, wait: parseFloat(res.headers?.get("retry-after")), daily: j?.error?.code === "insufficient_quota", final: j?.error?.type === "FreeUsageLimitError" });
+// A service that passes requests on (OpenRouter) puts what the host said in metadata.raw.
+const said = e => [e?.message, typeof e?.metadata?.raw === "string" && e.metadata.raw.slice(0, 300)].filter(Boolean).join(": ") || undefined;
+export const info = (res, j) => {
+  const e = [j].flat()[0]?.error;
+  return { message: said(e), wait: parseFloat(res.headers?.get("retry-after")), daily: e?.code === "insufficient_quota" || /per-day/.test(e?.message), final: e?.type === "FreeUsageLimitError" };
+};
 
 // Online services only: a model on the user's own PC is not supported.
 export const online = url => { try { const u = new URL(url); return u.protocol === "https:" && u.hostname.includes(".") && !/^[\d.]+$|\.(local|localhost|lan|home|internal)$/.test(u.hostname); } catch { return false; } };
@@ -23,6 +28,8 @@ export function openai({ key, model, url = DEFAULT_URL }, { name = "The AI servi
       try { r = await res.json(); }
       catch (e) { throw new Error(e.name === "TimeoutError" ? `${name} did not finish its answer within ${seconds / 60} minutes` : `the connection to ${name} broke off before the answer was complete`); }
       const c = r.choices?.[0], m = c?.message;
+      const broken = r.error || c?.error;          // a failure after the answer had begun
+      if (broken) throw new Error(`${name} could not finish the answer: ${said(broken) || "no details"}`);
       if (c?.finish_reason === "length") throw new Error(`the answer of ${name} was cut off because it was too long. Ask for less at once`);
       if (!m?.content?.trim()) throw new Error(`${name} returned no text (${m?.refusal || c?.finish_reason || "unknown reason"})`);
       return { text: m.content, usage: { input: r.usage?.prompt_tokens || 0, output: r.usage?.completion_tokens || 0 } };
