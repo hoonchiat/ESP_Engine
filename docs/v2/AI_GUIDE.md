@@ -170,6 +170,10 @@ Fan coil unit for a meeting room
 While the AI works, a clock counts the time and the line beside it says what it is doing. Most answers take
 10 to 80 seconds, a large application a few minutes. You can go on using the wiresheet meanwhile.
 
+Nearly all of that time is the AI service thinking and writing; the checks and the simulation take less than a
+second. "Asking the AI to fix 1 problem" means that a check or a test failed. The AI then sends only the correction,
+and the whole application is checked and simulated again before you see it.
+
 **2. Choose.** You did not name any terminals, so you first get a plan: the I/O it needs, what it
 will assume, and the choices to make. The usual choice is already selected.
 
