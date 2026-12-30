@@ -33,7 +33,7 @@ The browser needs internet access; the controller does not. A change that fails 
 ## Know before you use it
 
 - The request and the whole wiresheet go to the AI service; from the script editor, only the open script and what it is wired to. Its terms decide how free accounts' data may be used.
-- The key is kept in the browser and sent only to the AI service. The controller's page is plain HTTP, so somebody who can tamper with your network could alter the page and take the key. Use a key with a spending limit, and untick "Remember" on a shared computer.
+- The key is kept in the browser and sent only to the AI service; with OpenCode, through `ESP_Engine.exe` on the same PC. The controller's page is plain HTTP, so somebody who can tamper with your network could alter the page and take the key. Use a key with a spending limit, and untick "Remember" on a shared computer.
 - If the controller has a device token, changes need it, as for any other edit.
 - The simulation proves logic, interlocks and timing, not PID tuning: simulated sensors do not react to the outputs. Values are checked once a second.
 - The recipes are starting points. A qualified person must review them for the equipment and the local code. Wire life-safety and freeze shutdowns in hardware as well.

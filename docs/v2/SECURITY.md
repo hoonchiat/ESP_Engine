@@ -78,12 +78,14 @@ These stop a **web site that you happen to open** from acting on a unit in your 
 ## AI_wiresheet
 
 - **What leaves your network:** the request and the whole wiresheet, or from the script editor the open script and the
-  names of what it is wired to, sent by the browser to the AI service you chose. The device itself contacts no AI service.
+  names of what it is wired to, sent by the browser to the AI service you chose. A board contacts no AI service.
 - **Nothing goes live by itself:** a change is checked, simulated and shown first, and is sent
   to the device only when a person presses **Put it live**, or **Save** for the text of a script. If a device token is set, the
   change needs it like any other write.
+- **OpenCode, in the Windows version only:** `ESP_Engine.exe` sends these requests, because OpenCode refuses those of a
+  web page. It reaches only OpenCode's address, over HTTPS, and only for a browser on the same PC.
 - **AI_wiresheet key:** the AI service's API key lives in the browser and is never sent to
-  the device. Because the page is plain HTTP, an attacker who can alter traffic on the LAN
+  a board. With OpenCode it passes through `ESP_Engine.exe` on your PC, which does not save it. Because the page is plain HTTP, an attacker who can alter traffic on the LAN
   could change the page and read the key, so use one with a spending limit.
 
 ## How it is checked

@@ -44,7 +44,7 @@ The web flasher can apply Wi-Fi **and** a shared token to every new or erased bo
 you update with **Update and keep** keeps the Wi-Fi and token it has.
 
 1. Download the flasher, `ESP_Engine-flasher.html`, from the
-   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0) and open it in **Chrome** or
+   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.2.0) and open it in **Chrome** or
    **Edge**.
 2. In **step 2 · Provisioning**, leave **"Provision over the serial console after
    flashing"** ticked.
