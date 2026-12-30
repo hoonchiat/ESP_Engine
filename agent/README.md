@@ -11,6 +11,7 @@ Step by step, with many examples: [AI User Guide](../docs/v2/AI_GUIDE.md). In sh
    - **Google Gemini** with an AI Studio key (free or paid)
    - **Anthropic Claude** with an API key
    - **DeepSeek** with an API key
+   - **OpenCode** with an API key, in the Windows version only: `ESP_Engine.exe` sends the requests, because OpenCode refuses those of a web page
    - **OpenAI**, or another online service with the same API, with a key
    - **Copy and paste**, for free ChatGPT, Gemini and Claude accounts and Claude Pro
 3. Type a request and press Send.

@@ -160,6 +160,7 @@ the browser makes no cross-origin calls at run time.
 | `GET /api/script?id=N` | live variables, print log and fault of a script object |
 | `POST /api/script` | add, change, rename or delete a script |
 | `POST /api/board` | type in what a board input reads, until the board exists |
+| `POST /api/relay` | Windows only: sends an AI request to OpenCode, for a browser on the same PC |
 | `GET /api/bacnet` | BACnet/IP server status |
 | `GET /ws` | WebSocket stream of live slot values |
 

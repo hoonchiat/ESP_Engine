@@ -168,6 +168,7 @@ port/win/
     os_win.c            FreeRTOS tasks/queues/timers/mutexes → Win32
     httpd_win.c         hand-written HTTP/1.1 + WebSocket server (esp_http_server shim)
     net_clients_win.c   esp_http_client + esp_websocket_client (peer net)
+    ai_relay_win.c      sends AI requests to OpenCode (WinHTTP, fixed address)
     net_shim.c          esp_netif (host IPv4/netmask via GetAdaptersAddresses)
     nvs_win.c           file-backed NVS
     hwsim.c             simulated GPIO / ADC / WS2812

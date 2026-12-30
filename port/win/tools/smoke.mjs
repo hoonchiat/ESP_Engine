@@ -129,6 +129,10 @@ try {
   assert.ok(Date.now() - t1 < 14000, "a trickled body kept the server busy");
   assert.equal(code(await request("/api/status")), 200);
   console.log("ok  a sender that trickles is cut off");
+  assert.ok(meta.relay);
+  for (const b of ["{}", '{"id":7}', '{"id":-1}', '{"key":"a\\r\\nX: 1","body":"{}"}', '{"key":"","body":"{}"}', JSON.stringify({ key: "k".repeat(256), body: "{}" })]) assert.equal(code(await request("/api/relay", { body: b })), 400, b);
+  assert.equal(code(await request("/api/relay", { body: "{}", Origin: "http://evil.example" })), 403);
+  console.log("ok  the AI relay refuses bad requests and other web sites");
   const page = await get("/");
   assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
 

@@ -113,7 +113,7 @@ endif()
 # AI_wiresheet is on by default here too; -DAI_WIRESHEET=OFF leaves it out.
 include("${ENGINE_ROOT}/ai_wiresheet.cmake")
 if(AI_WIRESHEET)
-    set(AI_SRCS src/assets_ai_win.c "${MAIN_DIR}/board_io_bench.c")
+    set(AI_SRCS src/assets_ai_win.c src/ai_relay_win.c "${MAIN_DIR}/board_io_bench.c")
 endif()
 add_executable(web_engine
     ${AI_SRCS}
@@ -147,7 +147,9 @@ add_executable(web_engine
     "${CJSON_DIR}/cJSON.c"
 )
 if(AI_WIRESHEET)
-    target_compile_definitions(web_engine PRIVATE ESP_ENGINE_BOARD_IO)
+    target_compile_definitions(web_engine PRIVATE ESP_ENGINE_BOARD_IO ESP_ENGINE_AI_RELAY)
+    target_include_directories(web_engine PRIVATE src)
+    target_link_libraries(web_engine PRIVATE winhttp)
 endif()
 target_include_directories(web_engine PRIVATE "${SHIM_DIR}" "${MAIN_DIR}" "${CJSON_DIR}" "${BACNET_DIR}/include")
 target_compile_options(web_engine PRIVATE
