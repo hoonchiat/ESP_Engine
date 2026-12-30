@@ -14,6 +14,7 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   requests, because OpenCode does not answer a web page. Only a browser on the same PC can use it.
 
 ### Changed
+- While the AI works, a clock shows for how long already, and what it is doing.
 - An AI answer that is blank, cut off or broken off is now reported as such.
 
 ## [2.1.0] — 2026-12-29

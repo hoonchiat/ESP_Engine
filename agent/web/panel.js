@@ -118,20 +118,36 @@ export function startPanel(workerUrl) {
       box.value = "";
       request(text);
     }
+    // Shows that the work goes on: what is being done, and for how long already.
+    let step = () => {};
+    function working(text) {
+      const what = el("span", { textContent: text }), clock = el("span", { className: "ai-clock", textContent: "0:00" }), long = el("p", { className: "ai-wait", hidden: true, textContent: "Still working. A large application can take a few minutes." });
+      clock.setAttribute("aria-hidden", "true");                // a screen reader need not read every second
+      const box = card("", el("p", { className: "ai-wait ai-busy" }, el("span", { className: "ai-spin" }), what, clock), long), t0 = Date.now();
+      what.setAttribute("role", "status");
+      const timer = setInterval(() => {
+        if (!box.isConnected) return clearInterval(timer);
+        const s = Math.floor((Date.now() - t0) / 1000);
+        clock.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+        if (long.hidden && s >= 45) { long.hidden = false; log.scrollTop = log.scrollHeight; }
+      }, 500);
+      step = t => { what.textContent = t; };
+      return box;
+    }
     // text null: go on with the open conversation after a failure.
     async function request(text) {
       if (busy) return;
       if (!ready()) { show(true); return; }
       if (text !== null) add(el("div", { className: "ai-you", textContent: text }));
       setBusy(true);
-      const wait = card("", el("p", { className: "ai-wait", textContent: "Asking the AI..." }));
+      const wait = working("Asking the AI...");
       try {
         open ||= { ...await o.start(), said: [] };
         if (text !== null) open.said.push(text);
         const tail = text !== null && open.tail || "";            // a correction to a change under review
         if (cfg.service === "paste") await pasteRound(text + tail, wait);
         else {
-          open.session ||= new Session({ provider: { send: m => provider().send(m) }, base: open.base, tools: o.tools, fix: o.fix, log: t => { wait.firstChild.textContent = t; } });
+          open.session ||= new Session({ provider: { send: m => provider().send(m) }, base: open.base, tools: o.tools, fix: o.fix, log: t => { step(t); } });
           const s = open.session, r = await (text === null && s.messages.length ? s.retry() : s.ask((text ?? open.said.join("\n\n")) + tail));
           wait.remove();
           await finish(r, s.messages.at(-1).text);
