@@ -564,6 +564,7 @@ see [Security](SECURITY.md).
 | `GET /api/script?id=N` | Live variables, print log and fault of a script object |
 | `POST /api/script` | Add, change, rename or delete a script; see the [Script Guide](SCRIPT_GUIDE.md#12-api) |
 | `POST /api/board` | What a board input reads, until the board exists: `{"ui":[ch, value]}` (`null` = sensor fault) or `{"contact":[ch, true]}` |
+| `POST /api/relay` | Windows only, and only from the same PC: sends an AI request to OpenCode. `{"key", "body"}` answers `{"id"}`; then `{"id"}` until `"done"` is true |
 | `GET /api/dashboard` | Stored dashboard layout as JSON, or `{"widgets":[]}` if none |
 | `POST /api/dashboard` | Persist the dashboard layout to NVS (body ≤ 64 KB) |
 | `GET /api/slotval` | Read one live slot: `?id=<id>&idx=<n>` or `&slot=<name>` (peer reads) |

@@ -23,6 +23,9 @@
 #include "dash_store.h"
 #include "net_remote.h"  // peer discovery + manual-IP store (network data sharing)
 #include "app_cores.h"   // CORE_NET task affinity (no-op on single-core)
+#ifdef ESP_ENGINE_AI_RELAY
+#include "ai_relay_win.h"  // Windows only: sends AI requests to OpenCode
+#endif
 #include "auth_store.h"  // shared bearer / cluster token (v1.7)
 
 static const char *TAG = "web_api";
@@ -272,6 +275,10 @@ static char *build_meta_json(void) {
 #ifdef ESP_ENGINE_BOARD_IO
     cJSON_AddBoolToObject(root, "ai", true);      // this build serves the AI panel (/ai.js)
     cJSON_AddBoolToObject(root, "bench", true);   // terminal readings are typed in (/api/board)
+#endif
+
+#ifdef ESP_ENGINE_AI_RELAY
+    cJSON_AddBoolToObject(root, "relay", true);   // /api/relay sends AI requests for the page
 #endif
 
     // program capacity, so the wiresheet can show counts vs the real limits
@@ -740,6 +747,32 @@ static esp_err_t board_post(httpd_req_t *req, char *buf, int total) {
 }
 #endif
 
+#ifdef ESP_ENGINE_AI_RELAY
+// POST /api/relay {"key","body"} -> {"ok":true,"id":N}, then {"id":N} until "done" is true.
+// For a browser on this PC only: the key would cross a network unencrypted.
+static esp_err_t relay_post(httpd_req_t *req, char *buf, int total) {
+    uint32_t ip = client_ip(req), id = 0;
+    if (*(const uint8_t *)&ip != 127) return fail(req, "403 Forbidden", "OpenCode works only in a browser on the PC that runs the program");
+    cJSON *j = cJSON_ParseWithLength(buf, total);
+    const char *key = cJSON_GetStringValue(cJSON_GetObjectItem(j, "key")), *body = cJSON_GetStringValue(cJSON_GetObjectItem(j, "body"));
+    const cJSON *jid = cJSON_GetObjectItem(j, "id");
+    esp_err_t e;
+    if (key && body) {
+        const char *err = ai_relay_start(key, body, &id);
+        char ok[40];
+        snprintf(ok, sizeof ok, "{\"ok\":true,\"id\":%lu}", (unsigned long)id);
+        e = err ? fail(req, "400 Bad Request", err) : httpd_resp_sendstr(req, ok);
+    } else {
+        bool good = cJSON_IsNumber(jid) && jid->valuedouble >= 1 && jid->valuedouble <= UINT32_MAX;
+        char *s = good ? ai_relay_result((uint32_t)jid->valuedouble) : NULL;
+        e = s ? httpd_resp_sendstr(req, s) : fail(req, "400 Bad Request", "no such AI request");
+        free(s);
+    }
+    cJSON_Delete(j);
+    return e;
+}
+#endif
+
 void web_api_register(httpd_handle_t server) {
     s_srv = server;
     static const struct { const char *uri; esp_err_t (*fn)(httpd_req_t *); } gets[] = {
@@ -755,6 +788,9 @@ void web_api_register(httpd_handle_t server) {
         { "/api/peerwrite", { peerwrite_post, 256 } },
 #ifdef ESP_ENGINE_BOARD_IO
         { "/api/board",     { board_post,     128 } },
+#endif
+#ifdef ESP_ENGINE_AI_RELAY
+        { "/api/relay",     { relay_post,     1 << 20 } },
 #endif
     };
     for (size_t i = 0; i < sizeof gets / sizeof gets[0]; i++) {

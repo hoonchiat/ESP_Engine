@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openai } from "../src/providers/openai.js";
 import { deepseek } from "../src/providers/deepseek.js";
+import { opencode } from "../src/providers/opencode.js";
 import { gemini, fallbacks } from "../src/providers/gemini.js";
 
 const answer = (status, body) => ({ ok: status === 200, status, json: async () => body });
@@ -75,3 +76,27 @@ test("DeepSeek: a blank, cut off or refused answer says why", async () => {
   await fails({ ok: true, status: 200, json: async () => { throw new SyntaxError("x"); } }, /broke off/);
   assert.throws(() => deepseek({}), /DeepSeek API key is needed/);
 });
+
+const relayed = (status, body) => answer(200, { done: true, status, body: JSON.stringify(body) });
+test("OpenCode: the request goes through the program, which is asked until the answer is there", () => withFetch(
+  [answer(200, { ok: true, id: 7 }), answer(200, { done: false }), relayed(200, { choices: [{ finish_reason: "stop", message: { content: '{"a":1}' } }] })], async calls => {
+    assert.equal((await opencode({ key: "SECRET" }).send(msg)).text, '{"a":1}');
+    assert.deepEqual(calls.map(c => c.url), ["/api/relay", "/api/relay", "/api/relay"]);
+    const first = JSON.parse(calls[0].init.body), body = JSON.parse(first.body);
+    assert.equal(first.key, "SECRET");
+    assert.ok(!first.body.includes("SECRET"));
+    assert.equal(body.model, "deepseek-v4.1-flash");
+    assert.deepEqual(JSON.parse(calls[2].init.body), { id: 7 });
+  }));
+test("OpenCode: refusals and a program without the relay are explained", async () => {
+  const fails = (replies, why, n) => withFetch(replies, async calls => { await assert.rejects(opencode({ key: "k" }).send(msg), why); assert.equal(calls.length, n); });
+  await fails([answer(200, { id: 1 }), relayed(402, { error: { message: "Your balance is empty." } })], /OpenCode answered 402: Your balance is empty/, 2);
+  await fails([answer(200, { id: 1 }), relayed(429, { error: { type: "FreeUsageLimitError", message: "Free models work in OpenCode" } })], /limit reached.*Free models work in OpenCode/, 2);
+  await fails([answer(200, { id: 1 }), answer(200, { done: true, status: 0, error: "no connection" })], /could not reach OpenCode: no connection/, 2);
+  await fails([answer(404, null)], /could not reach OpenCode: this program answered 404/, 1);
+});
+test("OpenCode lists only the models with this chat API", () => withFetch([answer(200, { data: [
+  { id: "b", type: "chat", api: { "chat-completions": {} } }, { id: "c", type: "chat", api: { messages: {} } }, { id: "d", type: "embedding", api: { embeddings: {} } }, { id: "a", type: "chat", api: { "chat-completions": {} } }] })], async calls => {
+  assert.deepEqual(await opencode({ key: "SECRET" }).models(), ["a", "b"]);
+  assert.ok(!JSON.stringify(calls[0]).includes("SECRET"));
+}));

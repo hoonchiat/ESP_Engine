@@ -56,6 +56,7 @@ Open the unit's web page, press **AI** at the top, then **Settings**.
 | A free ChatGPT, Gemini or Claude account, or Claude Pro | [Copy and paste](#copy-and-paste-no-key) | None beyond your account |
 | An Anthropic API account | [Anthropic Claude](#anthropic-claude) | Paid per use |
 | A DeepSeek API account | [DeepSeek](#deepseek) | Paid per use |
+| An OpenCode API account with credit | [OpenCode](#opencode-windows-version-only), Windows version only | Paid per use |
 | An OpenAI API account, or another service with the same API | [OpenAI](#openai-or-another-online-service) | Paid per use |
 
 A subscription such as Claude Pro or ChatGPT Plus does not include an API key. Use
@@ -92,6 +93,21 @@ more mistakes.
 DeepSeek thinks before it answers. In our tests most answers took 10 to 30 seconds, and a complete AHU about a minute.
 DeepSeek is a company in China. Check its terms, and your site's rules, before you send a customer's application.
 
+### OpenCode (Windows version only)
+
+One OpenCode key gives you models from several makers. OpenCode does not answer requests that come from a web page,
+so `ESP_Engine.exe` sends them for the page. An ESP32-S3 cannot do this, and does not show OpenCode.
+
+1. Create a key in the [OpenCode console](https://opencode.ai/console) and add credit there. Without credit it answers "402".
+2. Open the wiresheet on the same PC, at `http://127.0.0.1:8080/`. From another address OpenCode is not shown.
+3. In **Settings**, choose **OpenCode (API key)** and paste the key.
+4. Leave **Model** at `deepseek-v4.1-flash`, or press **List models** and type the name of another. Press **Done**.
+   The list does not check the key: your first request does.
+
+- Only models with OpenAI's chat API are listed. For Claude and Gemini models, use their own keys.
+- Models ending in `-free` may answer "Free models work in OpenCode": OpenCode keeps them for its own program.
+- OpenCode Go, the monthly plan, is made for coding tools and is not supported.
+
 ### OpenAI or another online service
 
 1. Create a key at [OpenAI](https://platform.openai.com/api-keys). The account needs credit.
@@ -114,6 +130,7 @@ Models that run on your own PC are not supported.
 ### Keep the key safe
 
 - The key is stored in your browser and sent only to the AI service, never to the controller.
+  With OpenCode it goes through `ESP_Engine.exe` on your PC, which does not save it.
 - Set a spending limit on the key. The controller's page is not encrypted, so somebody who can
   tamper with your network could take it.
 - On a shared computer, untick **Remember the key in this browser**. The key is then forgotten
@@ -473,6 +490,7 @@ If something is missing, type it. The AI corrects the change and you review it a
 | "Google's models are busy or at their limit for this key" | Wait a few minutes and press **Try again**. Your request and choices are kept. If a daily limit is reached, wait until tomorrow or use **Copy and paste**. |
 | "... answered 400", "401" or "403" | The key is wrong, was deleted or may not use this model. Create a new key and press **List models** to test it. |
 | "DeepSeek answered 402" | The DeepSeek account has no credit left. Add some on its website. |
+| "OpenCode answered 402" | The OpenCode account has no credit left. Add some in its console. |
 | "could not reach ..." | This browser has no internet access, or a firewall blocks the AI service. |
 | "The AI's answer did not pass the checks" | Press **Try again**. If it fails again, press **Start over**, give more detail or ask for less at once, or choose a stronger model. |
 | "the reply is not a valid JSON object" in copy and paste | Copy the whole answer. If it is complete, press **Copy the problems** and paste that in the same chat. |

@@ -6,6 +6,7 @@ import { gemini, DEFAULT_MODEL } from "../src/providers/gemini.js";
 import { claude } from "../src/providers/claude.js";
 import { openai, online, DEFAULT_URL } from "../src/providers/openai.js";
 import { deepseek, DEEPSEEK_MODEL } from "../src/providers/deepseek.js";
+import { opencode, OPENCODE_MODEL } from "../src/providers/opencode.js";
 import { fromProgram } from "../src/draft.js";
 import { LIMITS, answerText } from "../src/plan.js";
 import { fixText, scriptFix } from "../src/prompt.js";
@@ -16,6 +17,7 @@ const SERVICES = {
   gemini: { label: "Google Gemini (free or paid key)", make: gemini, model: DEFAULT_MODEL, key: "https://aistudio.google.com/apikey" },
   claude: { label: "Anthropic Claude (API key)", make: claude, key: "https://platform.claude.com/settings/keys" },
   deepseek: { label: "DeepSeek (API key)", make: deepseek, model: DEEPSEEK_MODEL, key: "https://platform.deepseek.com/api_keys" },
+  opencode: { label: "OpenCode (API key)", make: opencode, model: OPENCODE_MODEL, key: "https://opencode.ai/console", relay: true, openList: true },
   openai: { label: "OpenAI or another online service (API key)", make: openai, url: true, key: "https://platform.openai.com/api-keys" },
   paste:  { label: "Copy and paste (no key)" },
 };
@@ -54,6 +56,8 @@ export function startPanel(workerUrl) {
       (cfg.remember ? localStorage : sessionStorage).setItem(STORE, JSON.stringify(cfg));
     } catch { /* storage is blocked: the key lasts until the page is left */ }
   };
+  // Only the Windows program can send requests for the page, and only for a browser on the same PC.
+  const canRelay = () => !!eng.meta()?.relay && /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
   const service = () => SERVICES[cfg.service] || SERVICES.gemini;
   const model = () => cfg.models[cfg.service] || service().model || "";
   const provider = () => service().make({ key: cfg.keys[cfg.service], model: model(), url: cfg.url });
@@ -78,7 +82,7 @@ export function startPanel(workerUrl) {
     function drawSettings() {
       const s = service(), note = el("p"), id = "aim" + Math.random().toString(36).slice(2);
       const models = el("datalist", { id });
-      const pick = el("select", { onchange: () => { cfg.service = pick.value; save(); drawSettings(); } }, ...Object.entries(SERVICES).map(([k, v]) => el("option", { value: k, textContent: v.label, selected: k === cfg.service })));
+      const pick = el("select", { onchange: () => { cfg.service = pick.value; save(); drawSettings(); } }, ...Object.entries(SERVICES).filter(([, v]) => !v.relay || canRelay()).map(([k, v]) => el("option", { value: k, textContent: v.label, selected: k === cfg.service })));
       const field = (label, props, set) => { const i = el("input", props); i.onchange = () => { set(i.value.trim()); save(); }; return el("label", {}, label, i); };
       settings.replaceChildren(el("label", {}, "AI service", pick), ...(cfg.service === "paste" ? [
         el("p", { textContent: "Works with any chat website, including free ChatGPT and Gemini accounts and Claude Pro. You copy a prompt from here into the chat, then paste the answer back." }),
@@ -92,12 +96,12 @@ export function startPanel(workerUrl) {
           try {
             const found = await provider().models();
             models.replaceChildren(...found.map(m => el("option", { value: m })));
-            note.textContent = found.length ? `The key works. ${found.length} models: ${found.slice(0, 40).join(", ")}${found.length > 40 ? ", ..." : ""}` : "The key works but lists no models.";
+            note.textContent = found.length ? `${s.openList ? "Your first request checks the key." : "The key works."} ${found.length} models: ${found.slice(0, 40).join(", ")}${found.length > 40 ? ", ..." : ""}` : "The key works but lists no models.";
           } catch (x) { note.textContent = x.message; }
           e.target.disabled = false;
         } }), note,
         el("label", {}, el("input", { type: "checkbox", checked: cfg.remember, onchange: e => { cfg.remember = e.target.checked; save(); } }), "Remember the key in this browser"),
-        el("p", { textContent: "The key is sent only to the AI service, never to the controller. Your wiresheet, or the script you ask about, goes to the AI service with every request. This page is not encrypted, so use a key with a spending limit." }),
+        el("p", { textContent: (s.relay ? "The key goes to OpenCode through this program, which does not save it." : "The key is sent only to the AI service, never to the controller.") + " Your wiresheet, or the script you ask about, goes to the AI service with every request. This page is not encrypted, so use a key with a spending limit." }),
       ]).filter(Boolean), el("button", { className: "go", textContent: "Done", onclick: () => { save(); show(false); } }));
     }
 
