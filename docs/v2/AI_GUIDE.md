@@ -104,6 +104,7 @@ One OpenRouter key gives you models from many makers. It works on the ESP32-S3 a
 3. Leave **Model** at `deepseek/deepseek-v4.1-flash`, or press **List models** and type part of a name in **Model** to find another.
 4. "The key works" means you are ready. Press **Done**.
 
+- In our tests with `deepseek/deepseek-v4.1-flash` most answers took 10 to 50 seconds, and the slowest a minute and a half.
 - **Free models** have names ending in `:free`. `openrouter/free` picks one of them for you. There is a limit for each day, and
   they are more often busy or wrong.
 - Your request goes to OpenRouter and on to the company that runs the model. Check in OpenRouter's privacy settings which ones
