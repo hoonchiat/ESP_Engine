@@ -3,6 +3,7 @@ import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openai } from "../src/providers/openai.js";
+import { deepseek } from "../src/providers/deepseek.js";
 import { gemini, fallbacks } from "../src/providers/gemini.js";
 
 const answer = (status, body) => ({ ok: status === 200, status, json: async () => body });
@@ -53,4 +54,24 @@ test("OpenAI-type services must be online and need a key", () => {
   for (const url of ["http://localhost:11434/v1", "https://localhost/v1", "http://192.168.1.5:1234/v1", "https://192.168.1.5/v1", "https://pc.local/v1"]) assert.throws(() => openai({ key: "k", url }), /online service/);
   assert.throws(() => openai({ url: "https://api.example.com/v1" }), /key is needed/);
   assert.ok(openai({ key: "k", url: "https://api.example.com/v1" }));
+});
+
+const said = (content, finish_reason = "stop") => answer(200, { choices: [{ finish_reason, message: { reasoning_content: "hidden", content } }], usage: { prompt_tokens: 5, completion_tokens: 3 } });
+test("DeepSeek gets the key in a header at its own address, and its thoughts are left out", () => withFetch([said('{"a":1}')], async calls => {
+  assert.deepEqual(await deepseek({ key: "SECRET", url: "https://api.example.com/v1" }).send(msg), { text: '{"a":1}', usage: { input: 5, output: 3 } });
+  const { url, init } = calls[0], body = JSON.parse(init.body);
+  assert.equal(url, "https://api.deepseek.com/chat/completions");
+  assert.equal(init.headers.authorization, "Bearer SECRET");
+  assert.ok(!init.body.includes("SECRET"));
+  assert.equal(body.model, "deepseek-flash");
+  assert.deepEqual(body.response_format, { type: "json_object" });
+  assert.deepEqual(body.messages.map(m => m.role), ["system", "user", "assistant", "user"]);
+}));
+test("DeepSeek: a blank, cut off or refused answer says why", async () => {
+  const fails = (reply, why) => withFetch([reply], () => assert.rejects(deepseek({ key: "k" }).send(msg), why));
+  await fails(said("   \n "), /DeepSeek returned no text/);
+  await fails(said('{"a":', "length"), /too long/);
+  await fails(answer(402, { error: { message: "Insufficient Balance" } }), /DeepSeek answered 402: Insufficient Balance/);
+  await fails({ ok: true, status: 200, json: async () => { throw new SyntaxError("x"); } }, /broke off/);
+  assert.throws(() => deepseek({}), /DeepSeek API key is needed/);
 });
