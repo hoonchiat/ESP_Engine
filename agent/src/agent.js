@@ -6,6 +6,7 @@ import { runScenarios } from "./simulate.js";
 import { layout } from "./layout.js";
 import { ioList, needsPlan, readPlan } from "./plan.js";
 import { systemText, requestText, fixText } from "./prompt.js";
+import { canCorrect, correct } from "./correct.js";
 
 // Small models drop a comma or a bracket now and then, or break a line inside a text. Puts back only those; what comes out
 // still has to pass every check. A reply that was cut off is left alone.
@@ -45,6 +46,7 @@ function where(text) {
 }
 
 // Judges one reply against the original sheet. problems is empty when it is ready.
+// whole: the AI has to answer anew, corrections will not do.
 // A reply with a plan (I/O list, questions) builds nothing. request is given for the first
 // reply only: a vague new application should come back as a plan, not as a guess.
 export function evaluateReply(base, text, request) {
@@ -57,10 +59,10 @@ export function evaluateReply(base, text, request) {
   }
   const p = readPlan(base, reply);
   if (p) return p.problems.length ? { reply, problems: p.problems } : { reply, plan: p.plan, problems: [] };
-  if (request && needsPlan(base, request)) return { reply, problems: ["the user named no terminals and has not seen the I/O yet: reply with a plan (io and questions, no edits) first"] };
+  if (request && needsPlan(base, request)) return { reply, whole: true, problems: ["the user named no terminals and has not seen the I/O yet: reply with a plan (io and questions, no edits) first"] };
   if (!Array.isArray(reply.edits) || !reply.edits.length) return { reply, problems: ['"edits" is empty'] };
 
-  if (reply.edits.some(e => e?.op === "script" || e?.op === "removeScript")) return { reply, problems: ['the text of a script cannot be written here; reply with "script" (name and request) and no edits, or do it with the listed object types'] };
+  if (reply.edits.some(e => e?.op === "script" || e?.op === "removeScript")) return { reply, whole: true, problems: ['the text of a script cannot be written here; reply with "script" (name and request) and no edits, or do it with the listed object types'] };
 
   const { draft, errors } = applyEdits(base, reply.edits);
   if (errors.length) return { reply, problems: errors };
@@ -97,8 +99,13 @@ export class Session {
       this.system = first.system;
       this.first = request;
       this.messages.push({ role: "user", text: first.text });
-    } else this.messages.push({ role: "user", text: request });
+    } else {
+      if (this.last) this.messages.pop();                      // a question about corrections that was never answered
+      this.messages.push({ role: "user", text: request });
+    }
+    this.last = null;                                          // the draft that the awaited corrections belong to
     this.round = 0;
+    this.fixed = [];
     return this.#run();
   }
   // Goes on where it stopped: sends an unanswered message again, or gives the AI more
@@ -110,8 +117,10 @@ export class Session {
   async #run() {
     while (this.round < this.maxRequests) {
       if (this.messages.at(-1).role === "assistant") {
-        const n = this.result.problems.length;
-        this.messages.push({ role: "user", text: this.fix(this.result.problems, this.result.hints) });
+        const { reply, problems, hints, whole } = this.result, n = problems.length;
+        this.last = !whole && canCorrect(reply) ? reply : null;
+        this.messages.push({ role: "user", text: this.fix(problems, hints, { part: !!this.last, fixed: this.fixed.filter(p => !problems.includes(p)) }) });
+        this.fixed = [...new Set([...this.fixed, ...problems])];
         this.log(`Asking the AI to fix ${n} problem${n > 1 ? "s" : ""}...`);
       } else this.log("Asking the AI...");
       const r = await this.provider.send({ system: this.system, messages: this.messages, log: this.log, hard: this.round >= 2 });
@@ -121,6 +130,12 @@ export class Session {
       this.usage.input += r.usage?.input || 0;
       this.usage.output += r.usage?.output || 0;
       this.log("Checking and simulating...");
+      const reply = this.last && parseReply(r.text);
+      if (reply) {                                             // the conversation goes on from the corrected draft, as if it had been the answer
+        r.text = JSON.stringify(correct(this.last, reply));
+        this.messages.splice(-2);
+      }
+      this.last = null;
       this.result = await this.tools.evaluate(this.base, r.text, this.first);
       this.first = undefined;
       this.messages.push({ role: "assistant", text: r.text });

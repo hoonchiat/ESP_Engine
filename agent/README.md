@@ -63,6 +63,7 @@ npm run dev 8080 knowledge/examples/fcu.json
 | `web/` | The chat for both AIs (`panel.js`), the worker that runs checks and simulation, and the script editor (`ide.js`) |
 | `src/scriptlang.js` | Words, colours and suggestions for the script editor. The compiler is `main/script.c` |
 | `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to four fix rounds |
+| `src/correct.js` | Puts the corrections of a fix round into the last draft; what they leave out stays. The same repair of an AHU took 11 to 18 seconds instead of 31 to 56 with the whole draft (3 runs each) |
 | `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
 | `src/scriptagent.js` | Compiles and tests what the script AI writes |
 | `src/plan.js` | Checks the AI's plan and lists the terminals a program uses |
@@ -84,4 +85,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 90 %. `deepseek-flash` got 28 of 28 on 2026-12-30, in one run (`--service deepseek`, with the key in `DEEPSEEK_API_KEY`). `deepseek-v4.1-flash` at OpenCode also got 28 of 28 that day, in one run (`--service opencode`, `OPENCODE_API_KEY`). `deepseek/deepseek-v4.1-flash` at OpenRouter got 27 of 28, in one run (`--service openrouter`, `OPENROUTER_API_KEY`); in the case it missed, the points were probably only named differently (pump A and B). `openrouter/free` got 2 of the 3 cases tried, and gave no answer to the third within 400 seconds. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. The three script requests have not been tried with Gemini. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.
+The target is 90 %. `deepseek-flash` got 28 of 28 on 2026-12-30, in one run (`--service deepseek`, with the key in `DEEPSEEK_API_KEY`). `deepseek-v4.1-flash` at OpenCode also got 28 of 28 that day, in one run (`--service opencode`, `OPENCODE_API_KEY`). `deepseek/deepseek-v4.1-flash` at OpenRouter got 27 and 28 of 28, in two runs (`--service openrouter`, `OPENROUTER_API_KEY`). `openrouter/free` got 2 of the 3 cases tried, and gave no answer to the third within 400 seconds. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them, so it is not there yet. The three script requests have not been tried with Gemini. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.

@@ -55,8 +55,21 @@ export function scriptRequest(request, { name, src, users = 0, wired = [] }) {
     users ? `${users} object${users === 1 ? " uses" : "s use"} it.${wired.length ? ` Wired: ${wired.map(w => `${w.slot} (${w.dir === "in" ? "from" : "to"} ${w.with})`).join(", ")}.` : ""}` : "No object uses it yet.",
     `# Request\n${request}`].filter(Boolean).join("\n\n");
 }
-export const scriptFix = problems => `The script is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}\n\nReply with the complete corrected JSON object, with the whole text in "src" and all tests. Change a test only if the test itself is wrong.`;
+// part: ask for the corrections only (correct.js puts them into the last draft). fixed: problems of earlier rounds.
+const again = fixed => fixed?.length ? `\n\nYou solved these before; do not bring them back:\n${fixed.map(p => "- " + p).join("\n")}` : "";
+export const scriptFix = (problems, hints, { part, fixed } = {}) => `The script is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}${again(fixed)}\n\n${part
+  ? `Reply with a JSON object that holds only the corrections:
+{"correction":true,"src":["the whole text of the script, only if it changes"],"tests":[only the tests that change, each one complete and under its old name]}
+Everything you leave out stays as it is. "drop":["test name"] takes a test out.`
+  : `Reply with the complete corrected JSON object, with the whole text in "src" and all tests.`} Change a test only if the test itself is wrong.`;
 
-export function fixText(problems, hints = []) {
-  return `The draft is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}${hints.length ? `\n\nSignal values when a test first failed:\n${hints.join("\n")}` : ""}\n\nReply with the complete corrected JSON object, all edits and tests included. The edits are applied again to the original wiresheet, not to your last draft. Change a test only if the test itself is wrong. If you were planning, reply with the corrected plan.`;
+export function fixText(problems, hints = [], { part, fixed } = {}) {
+  return `The draft is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}${hints.length ? `\n\nSignal values when a test first failed:\n${hints.join("\n")}` : ""}${again(fixed)}\n\n${part
+    ? `Reply with a JSON object that holds only the corrections:
+{"correction":true,"edits":[{"op":"update","name":"CoolPID","set":{"Kp":20}}],"tests":[]}
+- "edits": only what changes. For an object of your draft use "update" with only the slots that change; null takes a slot out of the draft. Use "add" for a new object and "remove" for one that has to go.
+- "tests": only the tests that change, each one complete and under its old name.
+- "drop":["name"] takes back your earlier edits of that object, or a test.
+- Everything you leave out stays as it is in your draft. Do not repeat it. Change a test only if the test itself is wrong.`
+    : "Reply with the complete corrected JSON object, all edits and tests included. The edits are applied again to the original wiresheet, not to your last draft. Change a test only if the test itself is wrong. If you were planning, reply with the corrected plan."}`;
 }
