@@ -79,6 +79,7 @@ These stop a **web site that you happen to open** from acting on a unit in your 
 
 - **What leaves your network:** the request and the whole wiresheet, or from the script editor the open script and the
   names of what it is wired to, sent by the browser to the AI service you chose. A board contacts no AI service.
+  OpenRouter and OpenCode pass the request on to the company that runs the model.
 - **Nothing goes live by itself:** a change is checked, simulated and shown first, and is sent
   to the device only when a person presses **Put it live**, or **Save** for the text of a script. If a device token is set, the
   change needs it like any other write.

@@ -56,6 +56,7 @@ Open the unit's web page, press **AI** at the top, then **Settings**.
 | A free ChatGPT, Gemini or Claude account, or Claude Pro | [Copy and paste](#copy-and-paste-no-key) | None beyond your account |
 | An Anthropic API account | [Anthropic Claude](#anthropic-claude) | Paid per use |
 | A DeepSeek API account | [DeepSeek](#deepseek) | Paid per use |
+| An OpenRouter account | [OpenRouter](#openrouter) | Paid per use; some models are free, with daily limits |
 | An OpenCode API account with credit | [OpenCode](#opencode-windows-version-only), Windows version only | Paid per use |
 | An OpenAI API account, or another service with the same API | [OpenAI](#openai-or-another-online-service) | Paid per use |
 
@@ -92,6 +93,22 @@ more mistakes.
 
 DeepSeek thinks before it answers. In our tests most answers took 10 to 30 seconds, and a complete AHU about a minute.
 DeepSeek is a company in China. Check its terms, and your site's rules, before you send a customer's application.
+
+### OpenRouter
+
+One OpenRouter key gives you models from many makers. It works on the ESP32-S3 and on Windows.
+
+1. Create a key in the [OpenRouter settings](https://openrouter.ai/settings/keys). Add credit there, unless you only use
+   free models. You can give the key its own spending limit.
+2. In **Settings**, choose **OpenRouter (API key)** and paste the key.
+3. Leave **Model** at `deepseek/deepseek-v4.1-flash`, or press **List models** and type part of a name in **Model** to find another.
+4. "The key works" means you are ready. Press **Done**.
+
+- In our tests with `deepseek/deepseek-v4.1-flash` most answers took 10 to 50 seconds, and the slowest a minute and a half.
+- **Free models** have names ending in `:free`. `openrouter/free` picks one of them for you. There is a limit for each day, and
+  they are more often busy or wrong.
+- Your request goes to OpenRouter and on to the company that runs the model. Check in OpenRouter's privacy settings which ones
+  you allow, before you send a customer's application.
 
 ### OpenCode (Windows version only)
 
@@ -152,6 +169,10 @@ Fan coil unit for a meeting room
 
 While the AI works, a clock counts the time and the line beside it says what it is doing. Most answers take
 10 to 80 seconds, a large application a few minutes. You can go on using the wiresheet meanwhile.
+
+Nearly all of that time is the AI service thinking and writing; the checks and the simulation take less than a
+second. "Asking the AI to fix 1 problem" means that a check or a test failed. The AI then sends only the correction,
+and the whole application is checked and simulated again before you see it.
 
 **2. Choose.** You did not name any terminals, so you first get a plan: the I/O it needs, what it
 will assume, and the choices to make. The usual choice is already selected.
@@ -490,12 +511,14 @@ If something is missing, type it. The AI corrects the change and you review it a
 | You see | Do this |
 | --- | --- |
 | No **AI** button | Open the **Wiresheet** view. The unit must run 2.x, not 1.x. The **AI** tab of the script editor needs 2.1.0. |
-| **DeepSeek** or **OpenCode** is not in the list | They need 2.2.0. OpenCode is only in the Windows version, and only at `http://127.0.0.1:8080/` on the same PC. After an update, press **Ctrl+F5**. |
+| **DeepSeek**, **OpenRouter** or **OpenCode** is not in the list | DeepSeek and OpenCode need 2.2.0, OpenRouter a later version. OpenCode is only in the Windows version, and only at `http://127.0.0.1:8080/` on the same PC. After an update, press **Ctrl+F5**. |
 | Settings opens when you press **Send** | The key or the **Model** is missing. |
 | The clock keeps counting | The AI is still working. The panel waits up to 10 minutes for each answer, and may ask again to repair a mistake. To give up, reload the page: nothing has changed on the controller. |
 | "Google's models are busy or at their limit for this key" | Wait a few minutes and press **Try again**. Your request and choices are kept. If a daily limit is reached, wait until tomorrow or use **Copy and paste**. |
 | "... answered 400", "401" or "403" | The key is wrong, was deleted or may not use this model. Create a new key and press **List models** to test it. |
 | "DeepSeek answered 402" | The DeepSeek account has no credit left. Add some on its website. |
+| "OpenRouter answered 402" | There is not enough credit for this model. Add some, or choose a free model. |
+| "OpenRouter answered 404" | No company runs this model with what is needed, or your privacy settings leave none. Choose another model. |
 | "OpenCode answered 402" | The OpenCode account has no credit left. Add some in its console. |
 | "could not reach ..." | This browser has no internet access, or a firewall blocks the AI service. |
 | "The AI's answer did not pass the checks" | Press **Try again**. If it fails again, press **Start over**, give more detail or ask for less at once, or choose a stronger model. |

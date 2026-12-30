@@ -5,6 +5,16 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+- **OpenRouter** as an AI service, with an API key, for the wiresheet and for scripts. See the
+  [AI User Guide](docs/v2/AI_GUIDE.md#openrouter).
+
+### Changed
+- When the AI repairs a mistake it sends only the corrections, not the whole application again. The
+  corrected draft goes through all checks and tests as before.
+
 ## [2.2.0] — 2026-12-30
 
 ### Added

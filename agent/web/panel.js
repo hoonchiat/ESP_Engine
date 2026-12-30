@@ -7,6 +7,7 @@ import { claude } from "../src/providers/claude.js";
 import { openai, online, DEFAULT_URL } from "../src/providers/openai.js";
 import { deepseek, DEEPSEEK_MODEL } from "../src/providers/deepseek.js";
 import { opencode, OPENCODE_MODEL } from "../src/providers/opencode.js";
+import { openrouter, OPENROUTER_MODEL } from "../src/providers/openrouter.js";
 import { fromProgram } from "../src/draft.js";
 import { LIMITS, answerText } from "../src/plan.js";
 import { fixText, scriptFix } from "../src/prompt.js";
@@ -17,6 +18,7 @@ const SERVICES = {
   gemini: { label: "Google Gemini (free or paid key)", make: gemini, model: DEFAULT_MODEL, key: "https://aistudio.google.com/apikey" },
   claude: { label: "Anthropic Claude (API key)", make: claude, key: "https://platform.claude.com/settings/keys" },
   deepseek: { label: "DeepSeek (API key)", make: deepseek, model: DEEPSEEK_MODEL, key: "https://platform.deepseek.com/api_keys" },
+  openrouter: { label: "OpenRouter (API key)", make: openrouter, model: OPENROUTER_MODEL, key: "https://openrouter.ai/settings/keys" },
   opencode: { label: "OpenCode (API key)", make: opencode, model: OPENCODE_MODEL, key: "https://opencode.ai/console", relay: true, openList: true },
   openai: { label: "OpenAI or another online service (API key)", make: openai, url: true, key: "https://platform.openai.com/api-keys" },
   paste:  { label: "Copy and paste (no key)" },
