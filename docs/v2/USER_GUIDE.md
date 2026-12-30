@@ -47,7 +47,7 @@ flash, 8 MB octal PSRAM). The last release for the **ESP32-C6** and **ESP32-WROO
 A single web page holds the firmware and writes it over USB. It works offline.
 
 1. Download **`ESP_Engine-flasher.html`** from the
-   [2.2.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.2.0) and open it in **desktop
+   [2.3.0 release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.3.0) and open it in **desktop
    Chrome or Edge** (Firefox, Safari and phones cannot reach the serial port).
 2. **Provisioning** — for a new board, enter the Wi-Fi details and a
    [device token](DEVICE_TOKEN_GUIDE.md), or untick it and set them later (§3).
@@ -84,7 +84,7 @@ idf.py -p COM7 flash monitor     # use your board's COM port
 ### No board? Run it on Windows
 
 The same engine and web page run on a Windows 11 PC: download
-**`ESP_Engine-win64-2.2.0.zip`** from the same release, unzip it and start `ESP_Engine.exe`.
+**`ESP_Engine-win64-2.3.0.zip`** from the same release, unzip it and start `ESP_Engine.exe`.
 See the [Windows guide](../../port/win/README.md).
 
 ---
