@@ -15,6 +15,10 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - When the AI repairs a mistake it sends only the corrections, not the whole application again. The
   corrected draft goes through all checks and tests as before.
 
+### Fixed
+- Very large numbers, such as a script setting of `3e28`, were converted in a way that C does not define.
+  Fuzzing found it; no wrong value was seen.
+
 ## [2.2.0] — 2026-12-30
 
 ### Added

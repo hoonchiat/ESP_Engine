@@ -20,7 +20,7 @@ if (what === "BACNET") {
   ].map(hex);
   for (const a of apdus) for (const f of [4, 5]) put(Buffer.concat([Buffer.from([f]), a]));
   for (const a of apdus.slice(0, 20)) put(Buffer.concat([Buffer.from([12, 0x81, 10, 0, a.length + 6, 1, 4]), a]));
-} else if (what === "SCRIPT") { for (const s of scripts()) put(s); for (const s of ["X * a + b", "(X > a) * (Y + Z) / W % 3 ^ 2"]) put(s); }
+} else if (what === "SCRIPT") { for (const s of scripts()) put(s); for (const v of ["3e28", "-3e28", "9.3e18", "1e99"]) put(`config float K = ${v};\noutput float Y;\nloop() { Y = K; }\n`); for (const s of ["X * a + b", "(X > a) * (Y + Z) / W % 3 ^ 2"]) put(s); }
 else {
   const o = (id, type, slots = {}, more = {}) => ({ id, type, name: "o" + id, x: 1, y: 2, slots, ...more });
   const src = scripts()[0];
