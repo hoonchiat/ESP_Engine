@@ -28,7 +28,7 @@ You need:
 - **A unit running 2.x.** Either an ESP32-S3 ([install it](USER_GUIDE.md#2-install-the-firmware))
   or the [Windows program](../../port/win/README.md), which needs no hardware and is the easiest
   place to learn.
-- **A browser with internet access.** The browser talks to the AI service. The controller itself
+- **A browser with internet access.** The browser talks to the AI service. An ESP32-S3 itself
   needs no internet.
 - **An account with an AI service.** A free one will do.
 
@@ -490,6 +490,7 @@ If something is missing, type it. The AI corrects the change and you review it a
 | You see | Do this |
 | --- | --- |
 | No **AI** button | Open the **Wiresheet** view. The unit must run 2.x, not 1.x. The **AI** tab of the script editor needs 2.1.0. |
+| **DeepSeek** or **OpenCode** is not in the list | They need 2.2.0. OpenCode is only in the Windows version, and only at `http://127.0.0.1:8080/` on the same PC. After an update, press **Ctrl+F5**. |
 | Settings opens when you press **Send** | The key or the **Model** is missing. |
 | The clock keeps counting | The AI is still working. The panel waits up to 10 minutes for each answer, and may ask again to repair a mistake. To give up, reload the page: nothing has changed on the controller. |
 | "Google's models are busy or at their limit for this key" | Wait a few minutes and press **Try again**. Your request and choices are kept. If a daily limit is reached, wait until tomorrow or use **Copy and paste**. |

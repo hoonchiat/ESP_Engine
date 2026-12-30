@@ -9,8 +9,8 @@ The device sources under `main/` and `components/` are **unchanged**. Everything
 Windows-specific lives here, in a *shim layer* that maps the ESP-IDF / FreeRTOS APIs
 onto Win32 / Winsock.
 
-**Just want to run it?** Download **`ESP_Engine-win64-2.1.0.zip`** from the
-[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.1.0), unzip it and start
+**Just want to run it?** Download **`ESP_Engine-win64-2.2.0.zip`** from the
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.2.0), unzip it and start
 `ESP_Engine.exe`. Then follow [Try AI_wiresheet](#try-ai_wiresheet). The program is not signed,
 so Windows may warn you before the first start.
 
@@ -22,7 +22,7 @@ so Windows may warn you before the first start.
 |----------------------|------------|
 | Control engine, Formula and Script VMs, link scan, NVS persistence | **Real** (`main/engine.c`, `objects.c`, `expr.c`, `script.c`), identical float results |
 | Web UI (wiresheet + dashboard) | **Real** assets over a hand-written Winsock HTTP/1.1 + WebSocket server |
-| AI_wiresheet panel and simulator | **Real**, the same files the ESP32-S3 serves |
+| AI_wiresheet panel and simulator | **Real**, the same files the ESP32-S3 serves. OpenCode as an AI service is only in this version |
 | Board points (16 UI, 8 AO, 8 DO) | **Typed-in readings**, as on the ESP32-S3 until the board exists; outputs drive nothing |
 | BACnet/IP server (RP/WP/RPM/COV, commandable points) | **Real** (`main/bacnet_bridge.c` + `components/bacnet`) over Winsock UDP 47808 |
 | Peer data-sharing (RemoteInput/Output, dashboard peer binds) | **Real** native Winsock HTTP + RFC 6455 WebSocket clients |
@@ -131,6 +131,7 @@ until Ctrl+C.
 
 1. Start the program and open `http://127.0.0.1:8080/`.
 2. Press **AI**, open **Settings**, choose the AI service and enter your key.
+   [OpenCode](../../docs/v2/AI_GUIDE.md#opencode-windows-version-only) is shown only at `127.0.0.1` or `localhost`.
 3. Ask for an application, such as "fan coil unit", choose the options and press **Build it**.
 4. Read the changes and the tests, then press **Put it live**.
 5. For a script, click **+ New script** and use the **AI** tab in the editor.
