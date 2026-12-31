@@ -304,8 +304,9 @@ static float psy_w_wet(float t, float wb, float p) {  // humidity ratio of air a
 static void ev_psychro(obj_inst_t *o, float dt) { (void)dt;
     bool ip = o->slots[2].v.b;
     float in = o->slots[0].v.f, rh = o->slots[1].v.f, alt = o->slots[3].v.f;
-    if (o->state[4] == 1.0f && o->state[0] == in && o->state[1] == rh && o->state[2] == alt && o->state[3] == (ip ? 1.0f : 0.0f)) return;
-    o->state[0] = in; o->state[1] = rh; o->state[2] = alt; o->state[3] = ip ? 1.0f : 0.0f; o->state[4] = 1.0f;
+    const float key[STATE_WORDS] = { in, rh, alt, ip ? 1.0f : 0.0f, 1.0f };      // the last 1 says: calculated before
+    if (!memcmp(o->state, key, sizeof key)) return;
+    memcpy(o->state, key, sizeof key);
     float t = ip ? (in - 32.0f) / 1.8f : in, z = ip ? alt * 0.3048f : alt;
     bool ok = t >= -50.0f && t <= 80.0f && rh >= -5.0f && rh <= 105.0f && z >= -500.0f && z <= 5000.0f;    // false for NaN too
     o->slots[9].v.b = !ok;
