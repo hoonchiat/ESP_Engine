@@ -400,14 +400,14 @@ function draw() {
   layerNodes.textContent = "";
   for (const n of nodes) {
     const t = typeDef(n.type), h = nodeHeight(n);
-    const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : "") + (marks.has(n.id) ? " " + marks.get(n.id) : "") + (isScript(n.type) && n.vals.fault ? " fault" : ""),
+    const g = mk("g", { class: "node cat-" + t.category + (sel.has(n.id) ? " sel" : "") + (marks.has(n.id) ? " " + marks.get(n.id) : "") + (isScript(n.type) && n.vals.fault ? " fault" : "") + (isTodo(n) ? " todo" : ""),
                         transform: `translate(${n.x},${n.y})` }, layerNodes);
     g.dataset.id = n.id;
     nodeEls.set(n, g);
     mk("rect", { class: "body", x: 0, y: 0, width: NODE_W, height: h, rx: 8 }, g);
     mk("rect", { class: "head", x: 0, y: 0, width: NODE_W, height: HEAD_H, rx: 8 }, g);
     const title = mk("text", { class: "title", x: 8, y: 16 }, g);
-    title.textContent = n.name;
+    title.textContent = (isTodo(n) ? "\u26a0 " : "") + n.name;
 
     // input slots (left side, linkable). Config slots are hidden here — edit them in the panel.
     inSlots(n.type).forEach((s, i) => {
@@ -821,6 +821,9 @@ function updateCounts() {
   el.appendChild(part("obj", nodes.length, oMax));
   el.appendChild(document.createTextNode(" · "));
   el.appendChild(part("links", links.length, lMax));
+  const todo = nodes.filter(isTodo);
+  $("btnTodo").hidden = !todo.length;
+  $("btnTodo").onclick = () => { selLink = null; selectOnly(todo[0].id); renderProps(); };
 }
 
 // ---------- property panel ----------
@@ -843,8 +846,19 @@ const BACNET_UNITS = [
 
 // Psychrometric: what each slot is in, [metric, imperial]
 const MODES = ["occupied", "unoccupied", "warm-up", "cool-down"];   // of a Supervisor object, from 1
-const AIR_UNITS = { temp: ["°C", "°F"], rh: ["%", "%"], altitude: ["m", "ft"], dewPoint: ["°C", "°F"], wetBulb: ["°C", "°F"],
-  enthalpy: ["kJ/kg", "BTU/lb"], humRatio: ["g/kg", "gr/lb"], density: ["kg/m³", "lb/ft³"] };
+const AIR_UNITS = { Psychrometric: { temp: ["°C", "°F"], rh: ["%", "%"], altitude: ["m", "ft"], dewPoint: ["°C", "°F"], wetBulb: ["°C", "°F"],
+  enthalpy: ["kJ/kg", "BTU/lb"], humRatio: ["g/kg", "gr/lb"], density: ["kg/m³", "lb/ft³"] },
+  Ventilation: { designPos: ["%", "%"], co2: ["ppm", "ppm"], area: ["m²", "ft²"], people: ["people", "people"], perPerson: ["L/s per person", "CFM per person"], perArea: ["L/s per m²", "CFM per ft²"],
+    givenFlow: ["L/s, 0 = calculate", "CFM, 0 = calculate"], areaPos: ["%, 0 = not measured", "%, 0 = not measured"], co2Low: ["ppm", "ppm"], co2High: ["ppm, 0 = no CO2 control", "ppm, 0 = no CO2 control"],
+    flow: ["L/s", "CFM"], position: ["%", "%"], designFlow: ["L/s", "CFM"], areaFlow: ["L/s", "CFM"] } };
+// What people still have to do before a Ventilation object gives the right outdoor air. Empty = done.
+function ventTodo(n) {
+  const v = n.vals, todo = [];
+  if (!(v.givenFlow > 0 || v.area * v.perArea + v.people * v.perPerson > 0)) todo.push("The engineer enters the airflow (givenFlow), or area, people, perPerson, perArea and ez from the standard that applies.");
+  if (!v.measured) todo.push("The balancing contractor measures the damper position that gives designFlow, enters it as designPos and ticks measured.");
+  return todo;
+}
+const isTodo = n => n.type === "Ventilation" && ventTodo(n).length > 0;
 
 function renderProps() {
   const p = $("props");
@@ -869,6 +883,8 @@ function renderProps() {
     });
   });
   p.appendChild(nameI);
+
+  if (isTodo(n)) p.appendChild(Object.assign(document.createElement("div"), { className: "hint todo", textContent: "\u26a0 Outdoor air is not set up yet. " + ventTodo(n).join(" ") }));
 
   // Formula: a free-text expression over X/Y/Z, compiled live on the device via
   // POST /api/expr. The device keeps its last-accepted expression on a rejection,
@@ -911,7 +927,7 @@ function renderProps() {
   if (isRemote) renderRemoteBinding(p, n);
   const REMOTE_HIDDEN = ["ip1", "ip2", "ip3", "ip4", "remId", "remIdx"];
 
-  const air = n.type === "Psychrometric" ? AIR_UNITS : null;
+  const air = AIR_UNITS[n.type];
   t.slots.forEach(s => {
     if (s.dir === "out") return;
     if (isRemote && REMOTE_HIDDEN.includes(s.name)) return;   // set via the picker above
@@ -963,18 +979,18 @@ function renderProps() {
     if (s.type === "bool") {
       const wrap = document.createElement("div"); wrap.className = "chk";
       const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!n.vals[s.name];
-      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; liveSet(n.id, s.name, cb.checked); if (air || n.type === "Supervisor") renderProps(); else redraw(); });
+      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; liveSet(n.id, s.name, cb.checked); redraw(); if (air || n.type === "Supervisor") renderProps(); });
       const sp = document.createElement("span"); sp.textContent = s.name;
       wrap.appendChild(cb); wrap.appendChild(sp); p.appendChild(wrap);
     } else {
       const inp = document.createElement("input"); inp.type = "number"; inp.step = s.int ? "1" : "any"; inp.value = n.vals[s.name];
-      inp.addEventListener("change", () => { n.vals[s.name] = Number(inp.value); liveSet(n.id, s.name, Number(inp.value)); redraw(); });
+      inp.addEventListener("change", () => { n.vals[s.name] = Number(inp.value); liveSet(n.id, s.name, Number(inp.value)); redraw(); if (n.type === "Ventilation") renderProps(); });
       p.appendChild(inp);
     }
   });
 
   if (air) p.appendChild(Object.assign(document.createElement("div"), { className: "hint",
-    textContent: "Outputs: " + t.slots.filter(s => s.dir === "out" && air[s.name]).map(s => s.name + " " + air[s.name][+!!n.vals.imperial]).join(", ") + ". Enthalpy, humRatio: per kg or lb of dry air." }));
+    textContent: "Outputs: " + t.slots.filter(s => s.dir === "out" && air[s.name]).map(s => s.name + " " + air[s.name][+!!n.vals.imperial]).join(", ") + (n.type === "Psychrometric" ? ". Enthalpy, humRatio: per kg or lb of dry air." : ".") }));
 
   if (n.type === "Supervisor") p.appendChild(Object.assign(document.createElement("div"), { className: "hint",
     textContent: "The BMS writes " + (n.vals.binary ? "Binary Value BV" + n.vals.inst + ": active = occupied, inactive = unoccupied"

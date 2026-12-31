@@ -55,6 +55,9 @@ body{
 .scanact{font-size:calc(12px*var(--fs));color:var(--mut);font-variant-numeric:tabular-nums;min-width:92px}
 .scanact.warn{color:var(--out)} .scanact.over{color:var(--bad);font-weight:600}
 .countro{font-size:calc(12px*var(--fs));color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+#topbar .todobtn{font-size:calc(12px*var(--fs));color:var(--out);background:none;border:1px solid var(--out);border-radius:6px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+#topbar .todobtn[hidden]{display:none}
+.hint.todo{color:var(--out);border-left:3px solid var(--out);padding-left:8px}
 .countro .cn.warn{color:var(--out)} .countro .cn.over{color:var(--bad);font-weight:600}
 
 #topbar [hidden]{display:none}
@@ -113,6 +116,7 @@ body{
 .node.ai-new rect.body{stroke:var(--good);stroke-width:2.5}
 .node.ai-chg rect.body{stroke:var(--out);stroke-width:2.5}
 .node rect.head{fill:var(--head);rx:8}
+.node.todo rect.body{stroke:var(--out);stroke-width:2}
 .node.fault rect.body{stroke:var(--bad);stroke-width:2.5}
 .node.cat-input rect.head{fill:var(--head-in)}
 .node.cat-output rect.head{fill:var(--head-out)}

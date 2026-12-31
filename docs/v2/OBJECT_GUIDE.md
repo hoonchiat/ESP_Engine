@@ -75,6 +75,7 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **SequenceLinear** | Control | `in` float | `out1..out4` bool | stage `numOut` outputs across `inMin..inMax` |
 | **CurveFit** | Control | `in` float | `out` float | 15-point piecewise-linear lookup table |
 | **Psychrometric** | Control | `temp`,`rh` float | `dewPoint`,`wetBulb`,`enthalpy`,`humRatio`,`density` float,`fault` bool | Moist air from temperature and relative humidity, metric or imperial |
+| **Ventilation** | Control | `occupied`,`co2OK` bool,`designPos`,`co2` float | `flow`,`position`,`designFlow`,`areaFlow` float,`ready` bool | Outdoor airflow of a zone and the damper position for it |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
 | **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
@@ -260,6 +261,32 @@ from the return `enthalpy`, and feed the result into a `Hysteresis` with `highLi
 BTU/lb). Its output allows free cooling.
 
 **Condensation protection:** add 2 °C (4 °F) to `dewPoint`, and take the `Maximum` of that and the chilled water setpoint.
+
+### Ventilation — minimum outdoor air
+The outdoor airflow of one zone after the method of ASHRAE 62.1, and the damper position for it. New after 2.5.0. How to set it up,
+with worked examples, is in the [Ventilation Guide](VENTILATION_GUIDE.md).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `occupied` | in | bool | true | Outdoor air is wanted. False: `flow` and `position` are 0 |
+| `designPos` | in | float | 20 | Damper position measured at `designFlow`, in % |
+| `co2` | in | float | 0 | CO2 of the zone in ppm |
+| `co2OK` | in | bool | true | False: ignore `co2` and give the full airflow |
+| `area` | config | float | 0 | Floor area, m² or ft² |
+| `people` | config | float | 0 | Design number of people |
+| `perPerson`, `perArea` | config | float | 0 | Rates, L/s or CFM per person and per m² or ft² |
+| `ez` | config | float | 1 | Zone air distribution effectiveness |
+| `givenFlow` | config | float | 0 | Airflow calculated by an engineer; 0 = calculate it here |
+| `imperial` | config | bool | false | Only the unit labels; enter all values in that system |
+| `measured` | config | bool | false | Tick when `designPos` was measured on site |
+| `areaPos` | config | float | 0 | Damper position measured at `areaFlow`, in %; 0 = not measured |
+| `co2Low`, `co2High` | config | float | 0 | CO2 limits in ppm; 0 = no CO2 control |
+| `flow` | out | float | – | Airflow needed now |
+| `position` | out | float | – | Damper position for it, in % |
+| `designFlow`, `areaFlow` | out | float | – | Full airflow, and the part for the area alone |
+| `ready` | out | bool | – | The airflow is known and `measured` is ticked |
+
+Ticking `imperial` does not convert numbers that are already entered.
 
 ### PID — proportional-integral-derivative controller
 Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in

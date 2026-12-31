@@ -11,11 +11,20 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - **Supervisor** object: reads the mode (occupied, unoccupied, warm-up, cool-down) that the BMS writes, raises an alarm and
   uses a mode of your choice when the BMS stops writing, and handles an after-hours button. See the
   [Supervisor Guide](docs/v2/SUPERVISOR_GUIDE.md).
+- **Ventilation** object: the outdoor airflow of a zone after the method of ASHRAE 62.1, and the damper position for it, fixed,
+  by CO2 or with an airflow sensor. The page warns until the engineer's airflow and the measured damper position are
+  entered. See the [Ventilation Guide](docs/v2/VENTILATION_GUIDE.md).
 - BACnet: eight Multi-state Value objects (MSV-0 to MSV-7) with the names of the modes in State_Text.
 
 ### Changed
 - **AI applications use the Supervisor object for the schedule.** The BMS must write the mode again at least every 5
-  minutes. Outdoor air stays closed during warm-up. Existing programs do not change.
+  minutes. Outdoor air stays closed during warm-up. Rooftop and AHU applications use the Ventilation object for the
+  minimum outdoor air. Existing programs do not change.
+
+### Fixed
+- **AI: compressor stopped before its minimum on time.** In some simple units with a fan that runs only on a call, the fan
+  stopped with the cooling call, and that stopped the compressor at once. The AI is now told to keep the fan on. **Check
+  programs that the AI made before this version:** the fan command must also be on while the compressor runs.
 
 ## [2.5.0] — 2026-12-31
 

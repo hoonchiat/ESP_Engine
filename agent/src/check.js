@@ -68,7 +68,7 @@ export function checkDraft(d, known = new Set()) {
     } else if (t.category === "control" && !used(o)) warnings.push(`${o.name}: its result is not used`);
     else if (t.category === "input" && !used(o) && val(o, b?.inst) === -1) warnings.push(`${o.name}: this input is not used`);
 
-    if (t.category === "control" && o.type !== "Formula") {
+    if (t.category === "control" && !["Formula", "Ventilation"].includes(o.type)) {
       const loose = slotsOf(o.type, "in").filter(s => !wired(o, s.name) && o.slots[s.name] === undefined && s.name !== "enable" && !(o.type === "Select") && s.name !== "reset");
       if (loose.length) warnings.push(`${o.name}: ${loose.map(s => s.name).join(", ")} not wired and left at the default`);
     }
@@ -98,6 +98,23 @@ export function checkDraft(d, known = new Set()) {
       const max = val(o, "imperial") ? 16400 : 5000;
       if (val(o, "altitude") < -max / 10 || val(o, "altitude") > max) errors.push(`${o.name}: altitude must be ${-max / 10} to ${max} ${val(o, "imperial") ? "ft" : "m"}`);
       if (used(o) && !used(o, "fault")) warnings.push(`${o.name}: control uses this object but nothing uses its fault signal`);
+    }
+    if (o.type === "Ventilation") {
+      const [lo, hi] = [val(o, "co2Low"), val(o, "co2High")];
+      for (const s of ["area", "people", "perPerson", "perArea", "givenFlow"]) if (!(val(o, s) >= 0)) errors.push(`${o.name}: ${s} must not be negative`);
+      if (!(val(o, "ez") > 0 && val(o, "ez") <= 2)) errors.push(`${o.name}: ez must be above 0 and at most 2`);
+      if (!(val(o, "areaPos") >= 0 && val(o, "areaPos") <= 100)) errors.push(`${o.name}: areaPos must be 0 to 100 %`);
+      if (!wired(o, "occupied")) warnings.push(`${o.name}: occupied is not wired, so it asks for outdoor air at all times`);
+      if (lo || hi) {
+        if (!(hi > lo && lo >= 400)) errors.push(`${o.name}: co2Low must be 400 ppm or more, and co2High above it`);
+        if (!wired(o, "co2")) errors.push(`${o.name}: it has CO2 limits but no sensor on co2`);
+        else if (!wired(o, "co2OK")) warnings.push(`${o.name}: co2OK is not wired; use Not(fault of the CO2 sensor), so that a failed sensor gives full outdoor air`);
+        if (!val(o, "areaPos") && used(o, "position")) warnings.push(`${o.name}: areaPos is 0 (not measured), so CO2 does not reduce the damper position`);
+      } else if (wired(o, "co2")) warnings.push(`${o.name}: co2 is wired but co2Low and co2High are not set, so it does nothing`);
+      const todo = [];
+      if (!val(o, "givenFlow") && !(val(o, "area") * val(o, "perArea") + val(o, "people") * val(o, "perPerson") > 0)) todo.push("the engineer must enter the airflow (givenFlow), or area, people, perPerson and perArea from the standard");
+      if (!val(o, "measured")) todo.push("the balancing contractor must measure the damper position (designPos) and tick measured");
+      if (todo.length) warnings.push(`${o.name}: outdoor air is not set up yet: ${todo.join("; ")}`);
     }
     if (o.type === "Formula") {
       if (!o.expr) errors.push(`${o.name}: Formula has no expression`);

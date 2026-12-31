@@ -4161,9 +4161,9 @@
    },
    {
     "op": "update",
-    "name": "MinDamper",
+    "name": "Ventilation",
     "set": {
-     "whenTrue": "@MinPosition"
+     "designPos": "@MinPosition"
     }
    },
    {
@@ -5517,6 +5517,413 @@
      "ch": 3,
      "boInst": 2,
      "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-vent-co2",
+  "request": "Outdoor air damper of a supply fan for one meeting room, build it. CO2 sensor on UI1, 4-20 mA = 0-2000 ppm. Fan status contact on UI3, closed = running. Fan start on DO1, on in every mode except unoccupied. Damper on AO1, 0-100 %. Alarm on DO2. Occupancy from the BMS on multi-state value MSV0. Room 60 m2, 20 people; the engineer gives 4 L/s per person, 0.5 L/s per m2, zone effectiveness 0.8. The balancing contractor measured 45 % for the full airflow and 15 % for the area alone. Between 600 and 1000 ppm go from the area airflow to the full airflow. If the CO2 sensor fails, use the full airflow and raise the alarm. Damper closed when unoccupied, during warm-up or when the fan does not run. Metric.",
+  "tests": [
+   {
+    "name": "by CO2",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI3": true,
+       "MSV0": 1,
+       "UI1": 500
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI1": 800
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI1": 1200
+      }
+     },
+     {
+      "t": 900,
+      "set": {
+       "UI1": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 290,
+      "is": {
+       "AO1": "14..16",
+       "DO2": false
+      }
+     },
+     {
+      "t": 590,
+      "is": {
+       "AO1": "29..31"
+      }
+     },
+     {
+      "t": 890,
+      "is": {
+       "AO1": "44..46"
+      }
+     },
+     {
+      "t": 1000,
+      "is": {
+       "AO1": "44..46",
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "closed",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI3": true,
+       "MSV0": 1,
+       "UI1": 1200
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "MSV0": 3
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "MSV0": 1
+      }
+     },
+     {
+      "t": 900,
+      "set": {
+       "MSV0": 2
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 290,
+      "is": {
+       "AO1": ">40"
+      }
+     },
+     {
+      "t": 590,
+      "is": {
+       "AO1": 0,
+       "DO1": true
+      }
+     },
+     {
+      "t": 890,
+      "is": {
+       "AO1": ">40"
+      }
+     },
+     {
+      "t": 1000,
+      "is": {
+       "AO1": 0,
+       "DO1": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "no fan",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 1200,
+       "UI3": false,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 20,
+      "is": {
+       "AO1": 0
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "BACnet",
+    "type": "BACnetServer",
+    "set": {
+     "instance": 100
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStatus",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 3
+    }
+   },
+   {
+    "op": "add",
+    "name": "Schedule",
+    "type": "Supervisor",
+    "set": {
+     "inst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "in16": "@Schedule.run"
+    }
+   },
+   {
+    "op": "add",
+    "name": "VentOn",
+    "type": "And",
+    "set": {
+     "a": "@Schedule.occupied",
+     "b": "@FanStatus"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CO2",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 2000,
+     "units": 96
+    }
+   },
+   {
+    "op": "add",
+    "name": "CO2OK",
+    "type": "Not",
+    "set": {
+     "a": "@CO2.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Ventilation",
+    "type": "Ventilation",
+    "set": {
+     "occupied": "@VentOn",
+     "co2": "@CO2",
+     "co2OK": "@CO2OK",
+     "area": 60,
+     "people": 20,
+     "perPerson": 4,
+     "perArea": 0.5,
+     "ez": 0.8,
+     "designPos": 45,
+     "areaPos": 15,
+     "co2Low": 600,
+     "co2High": 1000
+    }
+   },
+   {
+    "op": "add",
+    "name": "Damper",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "in16": "@Ventilation.position"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@CO2.fault",
+     "b": "@Schedule.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-airflow",
+  "base": "ahu",
+  "units": "imperial",
+  "keep": [
+   "Freezestat stops the fans, opens heating and latches",
+   "Smoke stops both fans",
+   "Unoccupied is off"
+  ],
+  "request": "Control the minimum outdoor air by airflow. Outdoor airflow sensor 4-20 mA = 0-5000 CFM on UI10. The engineer gives 1500 CFM of outdoor air. If the airflow sensor fails, use the fixed minimum damper position and raise the common alarm.",
+  "tests": [
+   {
+    "name": "too little opens, too much closes",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 64,
+       "UI2": 75,
+       "UI3": 68,
+       "UI4": 86,
+       "UI5": 0.4,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "MSV0": 1,
+       "UI10": 300
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI10": 3500
+      }
+     },
+     {
+      "t": 1800,
+      "set": {
+       "UI10": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 590,
+      "is": {
+       "AO3": ">25",
+       "DO3": false
+      }
+     },
+     {
+      "t": 1790,
+      "is": {
+       "AO3": "<19"
+      }
+     },
+     {
+      "t": 1900,
+      "is": {
+       "AO3": 20,
+       "DO3": true
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "OutdoorFlow",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 10,
+     "aiInst": 9,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 5000,
+     "units": 84
+    }
+   },
+   {
+    "op": "update",
+    "name": "Ventilation",
+    "set": {
+     "givenFlow": 1500
+    }
+   },
+   {
+    "op": "add",
+    "name": "FlowOn",
+    "type": "And",
+    "set": {
+     "a": "@Schedule.occupied",
+     "b": "@FanProven"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FlowPID",
+    "type": "PID",
+    "set": {
+     "Kp": 0.013,
+     "Ki": 0.0004,
+     "sp": "@Ventilation.flow",
+     "pv": "@OutdoorFlow",
+     "enable": "@FlowOn"
+    }
+   },
+   {
+    "op": "add",
+    "name": "MinPosition",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@OutdoorFlow.fault",
+     "whenTrue": "@Ventilation.position",
+     "whenFalse": "@FlowPID"
+    }
+   },
+   {
+    "op": "update",
+    "name": "DamperRun",
+    "set": {
+     "b": "@MinPosition"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmWithFlow",
+    "type": "Or",
+    "set": {
+     "a": "@AnyAlarm",
+     "b": "@OutdoorFlow.fault"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Alarm",
+    "set": {
+     "in16": "@AlarmWithFlow"
+    }
+   },
+   {
+    "op": "update",
+    "name": "AlarmOutput",
+    "set": {
+     "in16": "@AlarmWithFlow"
     }
    }
   ]

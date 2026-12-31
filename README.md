@@ -44,6 +44,7 @@ device joins your network on boot and serves the wiresheet at its IP.
   the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/v2/PICS.md)** — protocol conformance statement.
 - **[Supervisor Guide](docs/v2/SUPERVISOR_GUIDE.md)** — schedules from the BMS, a lost BMS, after-hours button.
+- **[Ventilation Guide](docs/v2/VENTILATION_GUIDE.md)** — minimum outdoor air: airflow, damper position, CO2.
 - **[BACnet Priority Guide](docs/v2/PRIORITY_GUIDE.md)** — how commandable outputs/values
   arbitrate the 16-level priority array, with examples and diagrams.
 - **[Security](docs/v2/SECURITY.md)** — trust model, hardening, and deployment guidance.

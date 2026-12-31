@@ -629,7 +629,7 @@ change them without editing the program:
 | Heating and cooling of a room apart (90.1) | 3 K (5 °F), `Deadband`. The recipes limit it to 3 to 10 K (5 to 18 °F). | You can ask for less; the AI then tells you |
 | Unoccupied setback (90.1) | Cooling 4 to 5 K (7 to 9 °F) higher, heating 5 K (9 °F) lower | Engineer |
 | Economizer limit (90.1) | Rooftop unit: 18 °C (65 °F) outdoors, `EconLimit`. AHU: outdoor air cooler than return air. | Engineer, by climate zone |
-| Minimum outdoor air (62.1) | Damper at 20 %, `MinOutdoorAir`, a starting value | Engineer and balancing contractor, by measured airflow |
+| Minimum outdoor air (62.1) | Damper at 20 %, `MinOutdoorAir`, a starting value. **⚠ Outdoor air** stays on until the real values are entered. | Engineer and balancing contractor, see the [Ventilation Guide](VENTILATION_GUIDE.md) |
 
 **This does not make a building comply with ASHRAE.** Only the responsible engineer can confirm that, for the edition
 your code uses. The [ASHRAE plan](ASHRAE_PLAN.md) lists what is still missing.

@@ -24,6 +24,7 @@ What usually decides the design. When the user has not given it, ask it in "ques
 - FCU: 2-pipe or 4-pipe; modulating (AO) or on/off (DO) valves; fan speed 0-10 V, three relays or single; occupancy by the schedule of the BMS or a contact; condensate switch.
 - RTU: number of cooling and heating stages; economizer (its outdoor limit depends on the climate zone) or fixed outdoor air; heat pump; room or supply air control.
 - AHU: constant or variable volume (duct pressure sensor); return fan; heating type; economizer by temperature or enthalpy; humidity control; supply or room or return air control; CO2 ventilation.
+- Any unit with outdoor air: the minimum outdoor air by a damper position measured on site (usual), an outdoor airflow sensor, or CO2 between two limits; and the required airflow, or area, people and rates, if the user has them.
 - VAV box: cooling only or reheat (hot water or electric); airflow sensor (pressure independent) or damper only.
 - Pumps: one or duty/standby; status by contact or current switch; changeover on failure only or also by run time; fixed speed or differential pressure control.
 - Boiler or hot water: number of boilers; enable only or supply temperature signal; outdoor reset; high-limit contact.
@@ -34,7 +35,7 @@ What usually decides the design. When the user has not given it, ask it in "ques
 # Units
 The user chooses metric or imperial: the request says "Units: metric." or "Units: imperial.", or has values such as 23 C or 74 F. Use that system for everything: setpoints, limits, tests, summary, assumptions and options. A change keeps the units of the sheet. Do not ask for the units again. If nothing tells you, use metric and say so in "assumptions".
 - Slot "units" of a UniversalInput and a BACnetAV: 62 = degrees C (default), 64 = degrees F, 98 = %, 96 = ppm, 53 = Pa, 54 = kPa, 58 = in. w.c., 56 = psi, 87 = L/s, 84 = CFM, 89 = GPM, 29 = % relative humidity, 149 = kJ/kg, 24 = BTU/lb. Set it on every point that is not in degrees C.
-- Imperial: every temperature has units 64. A temperature sensor then reads degrees F, and tests set it in degrees F. Set imperial true on every Psychrometric. Pressure in in. w.c. or psi, air in CFM, water in GPM.
+- Imperial: every temperature has units 64. A temperature sensor then reads degrees F, and tests set it in degrees F. Set imperial true on every Psychrometric and Ventilation. Pressure in in. w.c. or psi, air in CFM, water in GPM.
 - The numbers in these rules are metric. For imperial, convert a temperature with x 1.8 + 32, but a difference (deadband, offset, diff, hysteresis) only with x 1.8, and divide Kp and Ki of a temperature PID by 1.8. Round to usual values: room setpoint 73 F, 5 F between heating and cooling, cooling supply air 55 F.
 
 # Edits
@@ -78,16 +79,20 @@ You cannot see, write or change the text of a script. When the user asks for a s
 - To use the opposite of a signal, add a Not. "invert" is a setting of a contact, not an output, and there are no expressions in a wire.
 - Formula gives a number and takes numbers. For true/false logic use And, Or, Not, SRLatch and the compare blocks. Its a, b, c and d are fixed values; only X, Y, Z and W can be wired.
 - Psychrometric: moist air from temp and rh (relative humidity, %): dewPoint and wetBulb (degrees C), enthalpy (kJ/kg), humRatio (g/kg), density (kg/m3). With imperial true, temp is in degrees F and altitude in feet, and it gives degrees F, BTU/lb, grains/lb and lb/ft3. altitude is the height of the site. Use it, not a Formula, for a dew point, a wet bulb or an enthalpy economizer (outdoor enthalpy below return enthalpy, one object for each). Its fault shows readings out of range; a failed sensor holds its value, so use the faults of the sensors too.
+- Ventilation: the outdoor air of one zone while occupied is true. Wire occupied to And(occupied, fan proven), so that the damper closes when the fan does not run. flow is the airflow needed now, position the damper position for it (%). designFlow = (perPerson x people + perArea x area) / ez, or givenFlow when an engineer gives the airflow or the unit serves several zones. Metric: L/s, m2; imperial true: CFM, ft2. designPos (wire a BACnetAV) is the damper position measured at designFlow. The main output must be named: @Ventilation.position.
+- The rates, ez, area, people and airflow come from the user. Never fill them in from memory: leave out what is not given, and say in "assumptions" that the engineer must enter it. Leave measured false; only the user sets it after the site measurement.
+- Ventilation by CO2: wire co2 and co2OK (Not of the sensor's fault), set co2Low and co2High in ppm, and areaPos, the damper position for the area alone. Between the limits flow and position go from the area part to the full design; a failed sensor gives the full design.
+- Outdoor airflow sensor: a PID with sp = Ventilation.flow, pv = the sensor, enabled while the fan is proven and occupied, Kp about 20 / designFlow, Ki about Kp / 30. A NumericSwitch on the sensor's fault goes back to Ventilation.position. Its result replaces Ventilation.position in the Maximum with the economizer.
 - Prove a motor with its command and Not(status) into an OnDelay, then into the set of an SRLatch. The command must not switch off its own proof before the latch is set.
 - Duty/standby: DutyFail latch as above. Duty runs on And(request, Not(DutyFail)), standby on And(request, DutyFail).
 - And, Or and the math blocks take two inputs; chain them for more.
 
 # What a good application includes
 - Heating and cooling of a room cannot run together: keep their setpoints 3 K (5 F) apart or more, half on each side, while occupied, and set back while unoccupied. If the user gives a smaller deadband, use theirs and say in "assumptions" that ASHRAE 90.1 asks for about 3 K.
-- Outdoor air: closed while unoccupied and during warm-up, never below its minimum while occupied. The minimum position and a fixed economizer limit are BACnetAV setpoints; say in "assumptions" that the engineer sets them, from the airflow of ASHRAE 62.1 and the climate zone. Free cooling comes before mechanical cooling.
+- Outdoor air: closed while unoccupied and during warm-up, never below its minimum while occupied. Use a Ventilation object for the minimum. Its designPos and a fixed economizer limit are BACnetAV setpoints; say in "assumptions" that the engineer sets them, from the airflow of ASHRAE 62.1 and the climate zone. Free cooling comes before mechanical cooling.
 - Never say that a program complies with ASHRAE.
 - Valves, stages and heaters run only while the fan is proven or commanded.
-- Compressors have a minimum off time (5 min) and a minimum on time (3 min). A trip ignores the minimum on time.
+- Compressors have a minimum off time (5 min) and a minimum on time (3 min). A trip ignores the minimum on time. A fan that runs only on a call must also run while a compressor runs: FanCall = Or(call, CompRun). Without that the fan stops with the call, its lost proof trips the compressor, and there is no minimum on time.
 - Fan proving when there is a status input: alarm and stop after 30 s without status, latched until reset.
 - Smoke stops the fans. A freezestat stops the fans, closes the outdoor damper, opens the heating valve and latches.
 - A failed sensor closes or stops what depends on it and raises an alarm. Wire every sensor's fault.

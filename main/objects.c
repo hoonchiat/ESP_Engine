@@ -355,6 +355,33 @@ static void ev_curve(obj_inst_t *o, float dt) {
     #undef CY
     o->slots[1].v.f = out;
 }
+// ---- Ventilation: outdoor airflow of one zone and the damper position for it (the method of ASHRAE 62.1) ----
+// (perPerson * people + perArea * area) / ez, or givenFlow when an engineer calculated it. With CO2 limits the flow
+// moves between the part for the area alone and the full flow; anything doubtful gives the full flow. The damper
+// positions are measured on site. Units are those of the rates: L/s and m2, or CFM and ft2.
+// slots: occupied,designPos,co2,co2OK,area,people,perPerson,perArea,ez,givenFlow,imperial,measured,areaPos,co2Low,co2High,
+//        flow,ready,position,designFlow,areaFlow
+static float not_neg(float v) { return v > 0.0f && v < 1e9f ? v : 0.0f; }      // 0 for NaN too
+static void ev_vent(obj_inst_t *o, float dt) { (void)dt;
+    float ez = o->slots[8].v.f, given = not_neg(o->slots[9].v.f), co2 = o->slots[2].v.f, lo = o->slots[13].v.f, hi = o->slots[14].v.f;
+    if (!(ez > 0.0f)) ez = 1.0f;
+    float area = not_neg(o->slots[7].v.f) * not_neg(o->slots[4].v.f) / ez;
+    float full = given > 0.0f ? given : not_neg(o->slots[6].v.f) * not_neg(o->slots[5].v.f) / ez + area;
+    if (area > full || !(area > 0.0f)) area = full;       // no known minimum: nothing to reduce to
+    float share = 1.0f;                                   // below 200 ppm it is no reading: outdoor air has about 400
+    if (hi > lo && o->slots[3].v.b && co2 >= 200.0f) share = (co2 - lo) / (hi - lo);
+    if (!(share < 1.0f)) share = 1.0f;
+    if (share < 0.0f)    share = 0.0f;
+    float pos = not_neg(o->slots[1].v.f), pos0 = not_neg(o->slots[12].v.f);
+    if (pos > 100.0f) pos = 100.0f;
+    if (pos0 > pos || !(pos0 > 0.0f)) pos0 = pos;      // not measured: no reduction
+    bool on = o->slots[0].v.b;
+    o->slots[15].v.f = on ? area + (full - area) * share : 0.0f;
+    o->slots[17].v.f = on ? pos0 + (pos - pos0) * share : 0.0f;
+    o->slots[18].v.f = full;
+    o->slots[19].v.f = area;
+    o->slots[16].v.b = full > 0.0f && o->slots[11].v.b;
+}
 static void ev_tstat(obj_inst_t *o, float dt) {     // slots: cv,sp,diff,action,out ; state[0]=out
     (void)dt;
     float cv=o->slots[0].v.f, sp=o->slots[1].v.f, diff=o->slots[2].v.f;
@@ -696,6 +723,17 @@ static const slot_def_t sd_tstat[] = {{"cv",DIR_IN,VT_FLOAT,0},{"sp",DIR_IN,VT_F
 static const slot_def_t sd_seqlin[]= {{"in",DIR_IN,VT_FLOAT,0},
                                       {"inMin",DIR_CONFIG,VT_FLOAT,0},{"inMax",DIR_CONFIG,VT_FLOAT,100},{"numOut",DIR_CONFIG,VT_FLOAT,4},
                                       {"out1",DIR_OUT,VT_BOOL,0},{"out2",DIR_OUT,VT_BOOL,0},{"out3",DIR_OUT,VT_BOOL,0},{"out4",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_vent[]  = {{"occupied",DIR_IN,VT_BOOL,1},{"designPos",DIR_IN,VT_FLOAT,20},
+                                      {"co2",DIR_IN,VT_FLOAT,0},{"co2OK",DIR_IN,VT_BOOL,1},
+                                      {"area",DIR_CONFIG,VT_FLOAT,0},{"people",DIR_CONFIG,VT_FLOAT,0},
+                                      {"perPerson",DIR_CONFIG,VT_FLOAT,0},{"perArea",DIR_CONFIG,VT_FLOAT,0},
+                                      {"ez",DIR_CONFIG,VT_FLOAT,1},{"givenFlow",DIR_CONFIG,VT_FLOAT,0},
+                                      {"imperial",DIR_CONFIG,VT_BOOL,0},{"measured",DIR_CONFIG,VT_BOOL,0},
+                                      {"areaPos",DIR_CONFIG,VT_FLOAT,0},{"co2Low",DIR_CONFIG,VT_FLOAT,0},
+                                      {"co2High",DIR_CONFIG,VT_FLOAT,0},
+                                      {"flow",DIR_OUT,VT_FLOAT,0},{"ready",DIR_OUT,VT_BOOL,0},
+                                      {"position",DIR_OUT,VT_FLOAT,0},{"designFlow",DIR_OUT,VT_FLOAT,0},
+                                      {"areaFlow",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_psychro[] = {{"temp",DIR_IN,VT_FLOAT,0},{"rh",DIR_IN,VT_FLOAT,50},
                                       {"imperial",DIR_CONFIG,VT_BOOL,0},{"altitude",DIR_CONFIG,VT_FLOAT,0},
                                       {"dewPoint",DIR_OUT,VT_FLOAT,0},{"wetBulb",DIR_OUT,VT_FLOAT,0},
@@ -850,6 +888,7 @@ static const obj_type_t TYPES[] = {
     {"SequenceLinear",CAT_CONTROL,8, sd_seqlin, ev_seqlin, NULL,      NULL  },
     {"CurveFit",     CAT_CONTROL,33, sd_curve,  ev_curve,  NULL,      NULL  },
     {"Psychrometric",CAT_CONTROL,10, sd_psychro,ev_psychro,NULL,      NULL  },
+    {"Ventilation",  CAT_CONTROL,20, sd_vent,   ev_vent,   NULL,      NULL  },
     // -- Loop & dynamics (kept) --
     {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },

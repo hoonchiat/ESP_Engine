@@ -1,6 +1,6 @@
 # Plan: bringing ESP_Engine closer to the ASHRAE standards
 
-**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phase 2 is built and not yet released. The other phases are proposals.
+**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phases 2 and 3 are built and not yet released. The other phases are proposals.
 
 **Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
 by default, and the page says clearly what is met and what is not.
@@ -19,8 +19,8 @@ the local authority can confirm it. The product will say "follows the control it
 | Off when unoccupied (90.1) | By the schedule of the supervisor, with setback. A lost supervisor raises an alarm. | Schedule, holidays and optimum start must be set up in the supervisor |
 | Economizer (90.1) | Rooftop: off above 18 °C outdoors, `EconLimit`. AHU: only when outdoor air is 2 K cooler than return air, or by enthalpy on request. | The engineer must set the limit for the climate zone |
 | Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air | Not driven by the zones |
-| Fresh air (62.1) | Damper at least 20 %, `MinOutdoorAir`, a starting value | No airflow calculation, no measured airflow |
-| CO2 ventilation (62.1) | Works from a clear request | Limits are typed in, not derived |
+| Fresh air (62.1) | The airflow is calculated, and the damper follows a measured position, CO2 or an airflow sensor. The page warns until that is entered. | The engineer enters the rates; units with several zones need a calculated airflow |
+| CO2 ventilation (62.1) | Between the airflow for the area and the full airflow | Limits are typed in, not derived |
 | Sequences (Guideline 36) | Simple PID and thermostat logic | No zone requests, no trim and respond, no fault detection |
 | BACnet (135) | BACnet/IP, profile B-ASC, see [PICS](PICS.md) | Not BTL tested; vendor ID 0 is a placeholder |
 
@@ -61,7 +61,7 @@ three recipes, and in the Windows program with real BACnet writes. DeepSeek V4.1
 in one run. **Still open:** the same test on an ESP32-S3, and with a
 real supervisor.
 
-### Phase 3: ventilation by 62.1
+### Phase 3: ventilation by 62.1 (built)
 
 - **Ventilation** object: floor area, people, the two rates of the space type and the zone effectiveness go in; the
   required outdoor airflow comes out: `(Rp × people + Ra × area) / Ez` [2].
@@ -70,7 +70,9 @@ real supervisor.
 - CO2 ventilation works between the airflow for the area alone and the full design airflow.
 - The rates are typed in from the standard. We do not copy its table, because it is copyrighted.
 
-**Done when:** worked examples checked by an engineer give the same airflow, and the sensor-failure tests pass.
+**Result:** the sensor-failure tests pass. **Still open:** an engineer must check the
+[worked examples](VENTILATION_GUIDE.md#6-worked-examples-to-check). It does one zone; for a unit with several zones the engineer enters
+the airflow.
 
 ### Phase 4: sequences after Guideline 36
 
@@ -111,9 +113,9 @@ Until then the BACnet code keeps to ASHRAE 135, so that no redesign is needed.
 | Question | Recommendation |
 | --- | --- |
 | Which editions? | The ones in your local code. If there are none, the newest. |
-| Which phase next? | 3, once an engineer is named. |
+| Which phase next? | 4, once an engineer has checked phase 3. |
 | What should a unit do without its supervisor? | Run as occupied, with an alarm. This is the default; `fallback` changes it. |
-| Who reviews the numbers? | Name an engineer before phase 3. |
+| Who reviews the numbers? | Name an engineer. The examples of phase 3 are waiting for a check. |
 
 ## What must be checked in the published standards
 

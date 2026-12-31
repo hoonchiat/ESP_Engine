@@ -25,6 +25,7 @@ try { const r = document.documentElement, t = localStorage.getItem("eng_theme"),
     <label class="scan" data-only="wiresheet">scan <input id="scanMs" type="number" min="10" max="60000" step="10" value="50"> ms</label>
     <span id="scanActual" class="scanact" data-only="wiresheet" title="actual time to run one scan cycle"></span>
     <span id="countReadout" class="countro" data-only="wiresheet" title="objects and links in use vs the firmware limits"></span>
+    <button id="btnTodo" class="todobtn" data-only="wiresheet" title="Outdoor air is not set up yet: show what is missing" hidden>⚠ Outdoor air</button>
     <button id="btnClear" class="iconbtn" data-only="wiresheet" title="Clear the wiresheet" aria-label="Clear">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg>
     </button>

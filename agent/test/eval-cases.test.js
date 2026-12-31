@@ -6,9 +6,9 @@ import { applyEdits } from "../src/draft.js";
 import { checkDraft } from "../src/check.js";
 import { cases, scriptCases, baseOf, judge, judgeScript } from "../eval/judge.js";
 
-test("there are 24 cases: 12 create, 12 modify", () => {
-  assert.equal(cases.length, 24);
-  assert.equal(cases.filter(c => c.base).length, 12);
+test("there are 26 cases: 13 create, 13 modify", () => {
+  assert.equal(cases.length, 26);
+  assert.equal(cases.filter(c => c.base).length, 13);
 });
 for (const c of cases) test(c.id, () => {
   const base = baseOf(c), { draft, errors } = applyEdits(base, c.reference);
