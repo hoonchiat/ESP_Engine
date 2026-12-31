@@ -25,6 +25,7 @@ function mergeEdits(edits, fixes) {
       if (f.expr !== undefined) old.expr = f.expr;
     } else if (old && f.type) out[out.indexOf(old)] = { ...f, op: old.op === "add" ? "add" : f.op };   // another type of object
     else {
+      if (f.op === "update") out = out.filter(e => !(e?.name === f.name && e.op === "remove"));      // it is to stay after all
       if (f.op !== "add" && f.op !== "update") out = out.filter(e => !(e?.name === f.name && e.op === f.op));
       out.push(f);
     }

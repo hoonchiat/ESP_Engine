@@ -267,7 +267,7 @@ BTU/lb). Its output allows free cooling.
 **Condensation protection:** add 2 °C (4 °F) to `dewPoint`, and take the `Maximum` of that and the chilled water setpoint.
 
 ### Ventilation — minimum outdoor air
-The outdoor airflow of one zone after the method of ASHRAE 62.1, and the damper position for it. New after 2.5.0. How to set it up,
+The outdoor airflow of one zone after the method of ASHRAE 62.1, and the damper position for it. New in 2.6.0. How to set it up,
 with worked examples, is in the [Ventilation Guide](VENTILATION_GUIDE.md).
 
 | Slot | Dir | Type | Default | Meaning |
@@ -293,7 +293,7 @@ with worked examples, is in the [Ventilation Guide](VENTILATION_GUIDE.md).
 Ticking `imperial` does not convert numbers that are already entered.
 
 ### ZoneRequests, RequestTotal, TrimRespond — variable air volume
-New after 2.5.0. How they work together is in the [VAV Guide](VAV_GUIDE.md).
+New in 2.6.0. How they work together is in the [VAV Guide](VAV_GUIDE.md).
 
 **ZoneRequests**, one in each VAV box:
 
@@ -337,7 +337,7 @@ New after 2.5.0. How they work together is in the [VAV Guide](VAV_GUIDE.md).
 After a restart, `out` begins at `start` again.
 
 ### AirFaults — faults of an air handler
-New after 2.5.0. What each fault means and how it is recognized is in the [Fault Guide](FAULT_GUIDE.md).
+New in 2.6.0. What each fault means and how it is recognized is in the [Fault Guide](FAULT_GUIDE.md).
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -674,7 +674,7 @@ The boolean counterpart of `BACnetAV`.
 
 ### Supervisor — mode from the BMS
 Reads the operating mode that a supervisor writes, and notices when it stops writing. It is in the palette under
-**Inputs**. New after 2.5.0. How to set up the supervisor is in the [Supervisor Guide](SUPERVISOR_GUIDE.md).
+**Inputs**. New in 2.6.0. How to set up the supervisor is in the [Supervisor Guide](SUPERVISOR_GUIDE.md).
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |

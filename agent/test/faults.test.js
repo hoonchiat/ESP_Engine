@@ -57,6 +57,8 @@ test("one false reading neither starts nor ends an alarm; faults can be ignored;
 test("the checks catch what cannot work", () => {
   const says = set => { const c = checkDraft(applyEdits(emptyDraft(), [{ op: "add", name: "S", type: "UniversalInput", set: { ch: 1 } }, { op: "add", name: "F", type: "AirFaults", set }]).draft); return c.errors.concat(c.warnings).join("\n"); };
   assert.match(says({}), /F: wire supply, mixed, ret, outdoor/); assert.match(says({ supply: "@S" }), /supplySP is not wired/);
-  assert.match(says({ delayMin: -1 }), /delayMin and modeMin/); assert.match(says({}), /nothing uses any/);
+  assert.match(says({ delayMin: -1 }), /delayMin and modeMin/);
+  for (const ignore of [64, 9, 101, 22, 1.5]) assert.match(says({ ignore }), /it is not a bit mask/, ignore); assert.match(says({ ignore: 28 }), /never reports 2 coolLeak, 8 economizer/); assert.doesNotMatch(says({}), /never reports|bit mask/);
+  assert.match(says({}), /nothing uses any/);
 });
 
