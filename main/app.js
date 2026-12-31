@@ -832,7 +832,7 @@ function updateCounts() {
 const BACNET_UNITS = [
   ["Dimensionless / control", [[95,"No units"],[98,"Percent %"],[96,"ppm"],[97,"ppb"],[15,"Power factor"],[99,"%/s"]]],
   ["Temperature", [[62,"°C"],[64,"°F"],[63,"K"],[91,"°C/hr"],[93,"°F/hr"]]],
-  ["Humidity / enthalpy", [[29,"%RH"],[28,"g-water/kg-dry-air"],[23,"J/kg-dry-air"],[24,"BTU/lb-dry-air"]]],
+  ["Humidity / enthalpy", [[29,"%RH"],[28,"g-water/kg-dry-air"],[149,"kJ/kg-dry-air"],[23,"J/kg-dry-air"],[24,"BTU/lb-dry-air"]]],
   ["Pressure", [[53,"Pa"],[54,"kPa"],[55,"bar"],[56,"psi"],[58,"in. w.c."],[57,"cm-water"],[61,"in. Hg"],[59,"mm Hg"]]],
   ["Air / water flow", [[87,"L/s"],[88,"L/min"],[135,"m³/h"],[85,"m³/s"],[84,"CFM"],[89,"GPM (US)"],[86,"GPM (imperial)"]]],
   ["Air velocity", [[74,"m/s"],[77,"ft/min"],[76,"ft/s"]]],
@@ -840,6 +840,10 @@ const BACNET_UNITS = [
   ["Electrical", [[5,"V"],[6,"kV"],[3,"A"],[2,"mA"],[27,"Hz"],[8,"VA"],[9,"kVA"],[12,"kVAR"]]],
   ["Rotation / lighting / time", [[104,"RPM"],[37,"lux"],[38,"foot-candles"],[73,"seconds"],[72,"minutes"],[71,"hours"],[70,"days"],[90,"degrees angular"]]],
 ];
+
+// Psychrometric: what each slot is in, [metric, imperial]
+const AIR_UNITS = { temp: ["°C", "°F"], rh: ["%", "%"], altitude: ["m", "ft"], dewPoint: ["°C", "°F"], wetBulb: ["°C", "°F"],
+  enthalpy: ["kJ/kg", "BTU/lb"], humRatio: ["g/kg", "gr/lb"], density: ["kg/m³", "lb/ft³"] };
 
 function renderProps() {
   const p = $("props");
@@ -906,10 +910,11 @@ function renderProps() {
   if (isRemote) renderRemoteBinding(p, n);
   const REMOTE_HIDDEN = ["ip1", "ip2", "ip3", "ip4", "remId", "remIdx"];
 
+  const air = n.type === "Psychrometric" ? AIR_UNITS : null;
   t.slots.forEach(s => {
     if (s.dir === "out") return;
     if (isRemote && REMOTE_HIDDEN.includes(s.name)) return;   // set via the picker above
-    const lab = document.createElement("label"); lab.textContent = (s.doc ? s.name + ": " + s.doc : s.name) + " (" + s.dir + ", " + (s.int ? "int" : s.type) + ")"; p.appendChild(lab);
+    const lab = document.createElement("label"); lab.textContent = (s.doc ? s.name + ": " + s.doc : s.name) + " (" + s.dir + ", " + (air?.[s.name]?.[+!!n.vals.imperial] || (s.int ? "int" : s.type)) + ")"; p.appendChild(lab);
     if (s.dir === "in" && inLinked(n.id, s.name)) {
       const d = document.createElement("div"); d.className = "linked"; d.textContent = "driven by a link"; p.appendChild(d); return;
     }
@@ -950,7 +955,7 @@ function renderProps() {
     if (s.type === "bool") {
       const wrap = document.createElement("div"); wrap.className = "chk";
       const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!n.vals[s.name];
-      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; liveSet(n.id, s.name, cb.checked); redraw(); });
+      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; liveSet(n.id, s.name, cb.checked); if (air) renderProps(); else redraw(); });
       const sp = document.createElement("span"); sp.textContent = s.name;
       wrap.appendChild(cb); wrap.appendChild(sp); p.appendChild(wrap);
     } else {
@@ -959,6 +964,9 @@ function renderProps() {
       p.appendChild(inp);
     }
   });
+
+  if (air) p.appendChild(Object.assign(document.createElement("div"), { className: "hint",
+    textContent: "Outputs: " + t.slots.filter(s => s.dir === "out" && air[s.name]).map(s => s.name + " " + air[s.name][+!!n.vals.imperial]).join(", ") + ". Enthalpy, humRatio: per kg or lb of dry air." }));
 
   // No board yet: say what this terminal reads.
   if (META.bench && (n.type === "UniversalInput" || n.type === "UniversalContact")) {

@@ -330,6 +330,7 @@ You get the I/O list and the choices first.
 | --- | --- |
 | What sensors and I/O do I need for a duty/standby pump set with automatic changeover? | ✔ |
 | What I/O do I need for two chillers with their own pumps? | |
+| Change free cooling from temperature to enthalpy. Outdoor humidity 4-20 mA on UI10, return humidity on UI11 | |
 | What do I need to add humidity control to this unit? (With a program on the sheet, the plan lists only what the change adds) | |
 
 ### Fan coil units

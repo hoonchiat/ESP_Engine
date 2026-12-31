@@ -5003,5 +5003,145 @@
     }
    }
   ]
+ },
+ {
+  "id": "modify-ahu-enthalpy",
+  "base": "ahu",
+  "units": "imperial",
+  "keep": [
+   "Mechanical cooling in hot weather",
+   "Heating in cold weather",
+   "Freezestat stops the fans, opens heating and latches",
+   "Smoke stops both fans",
+   "Unoccupied is off"
+  ],
+  "request": "Use enthalpy instead of temperature to decide on free cooling. Outdoor humidity is 4-20 mA, 0-100 %, on UI10, return humidity 4-20 mA, 0-100 %, on UI11.",
+  "tests": [
+   {
+    "name": "cool but humid outdoors: no free cooling",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 64,
+       "UI2": 75,
+       "UI3": 68,
+       "UI5": 0.4,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "BV2": true,
+       "UI11": 40,
+       "UI4": 70,
+       "UI10": 95
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO3": 20,
+       "AO1": ">10"
+      }
+     }
+    ]
+   },
+   {
+    "name": "dry outdoors: free cooling",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 64,
+       "UI2": 75,
+       "UI3": 68,
+       "UI5": 0.4,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "BV2": true,
+       "UI11": 40,
+       "UI4": 70,
+       "UI10": 15
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO3": ">50"
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "OutdoorRH",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 10,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 100,
+     "units": 29,
+     "aiInst": 9
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnRH",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 11,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 100,
+     "units": 29,
+     "aiInst": 10
+    }
+   },
+   {
+    "op": "add",
+    "name": "OutdoorAir",
+    "type": "Psychrometric",
+    "set": {
+     "temp": "@OutdoorTemp",
+     "rh": "@OutdoorRH",
+     "imperial": true
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnAir",
+    "type": "Psychrometric",
+    "set": {
+     "temp": "@ReturnTemp",
+     "rh": "@ReturnRH",
+     "imperial": true
+    }
+   },
+   {
+    "op": "update",
+    "name": "OutdoorMargin",
+    "set": {
+     "a": "@ReturnAir.enthalpy",
+     "b": "@OutdoorAir.enthalpy"
+    }
+   },
+   {
+    "op": "update",
+    "name": "OutdoorCooler",
+    "set": {
+     "highLimit": 1,
+     "lowLimit": 0
+    }
+   }
+  ]
  }
 ]

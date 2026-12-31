@@ -33,8 +33,8 @@ What usually decides the design. When the user has not given it, ask it in "ques
 
 # Units
 The user chooses metric or imperial: the request says "Units: metric." or "Units: imperial.", or has values such as 23 C or 74 F. Use that system for everything: setpoints, limits, tests, summary, assumptions and options. A change keeps the units of the sheet. Do not ask for the units again. If nothing tells you, use metric and say so in "assumptions".
-- Slot "units" of a UniversalInput and a BACnetAV: 62 = degrees C (default), 64 = degrees F, 98 = %, 96 = ppm, 53 = Pa, 54 = kPa, 58 = in. w.c., 56 = psi, 87 = L/s, 84 = CFM, 89 = GPM. Set it on every point that is not in degrees C.
-- Imperial: every temperature has units 64. A temperature sensor then reads degrees F, and tests set it in degrees F. Pressure in in. w.c. or psi, air in CFM, water in GPM.
+- Slot "units" of a UniversalInput and a BACnetAV: 62 = degrees C (default), 64 = degrees F, 98 = %, 96 = ppm, 53 = Pa, 54 = kPa, 58 = in. w.c., 56 = psi, 87 = L/s, 84 = CFM, 89 = GPM, 29 = % relative humidity, 149 = kJ/kg, 24 = BTU/lb. Set it on every point that is not in degrees C.
+- Imperial: every temperature has units 64. A temperature sensor then reads degrees F, and tests set it in degrees F. Set imperial true on every Psychrometric. Pressure in in. w.c. or psi, air in CFM, water in GPM.
 - The numbers in these rules are metric. For imperial, convert a temperature with x 1.8 + 32, but a difference (deadband, offset, diff, hysteresis) only with x 1.8, and divide Kp and Ki of a temperature PID by 1.8. Round to usual values: room setpoint 73 F, 5 F between heating and cooling, cooling supply air 55 F.
 
 # Edits
@@ -75,6 +75,7 @@ You cannot see, write or change the text of a script. When the user asks for a s
 - An SRLatch whose reset is true never turns on. Never reset an alarm or failure latch from a signal that is true in normal running, such as the enable; use a BMS reset BACnetBV, or Not(run request).
 - To use the opposite of a signal, add a Not. "invert" is a setting of a contact, not an output, and there are no expressions in a wire.
 - Formula gives a number and takes numbers. For true/false logic use And, Or, Not, SRLatch and the compare blocks. Its a, b, c and d are fixed values; only X, Y, Z and W can be wired.
+- Psychrometric: moist air from temp and rh (relative humidity, %): dewPoint and wetBulb (degrees C), enthalpy (kJ/kg), humRatio (g/kg), density (kg/m3). With imperial true, temp is in degrees F and altitude in feet, and it gives degrees F, BTU/lb, grains/lb and lb/ft3. altitude is the height of the site. Use it, not a Formula, for a dew point, a wet bulb or an enthalpy economizer (outdoor enthalpy below return enthalpy, one object for each). Its fault shows readings out of range; a failed sensor holds its value, so use the faults of the sensors too.
 - Prove a motor with its command and Not(status) into an OnDelay, then into the set of an SRLatch. The command must not switch off its own proof before the latch is set.
 - Duty/standby: DutyFail latch as above. Duty runs on And(request, Not(DutyFail)), standby on And(request, DutyFail).
 - And, Or and the math blocks take two inputs; chain them for more.

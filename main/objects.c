@@ -8,6 +8,7 @@
 #include "board_io.h"
 #endif
 
+#include <math.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -283,6 +284,47 @@ static void ev_reset(obj_inst_t *o, float dt) {     // slots: inLow,inHigh,outLo
     if (t < 0) t = 0;
     if (t > 1) t = 1;
     o->slots[5].v.f = ol + (oh - ol) * t;
+}
+// ---- Psychrometric: moist air from dry-bulb temperature and relative humidity ----
+// Formulas of the ASHRAE Handbook - Fundamentals, chapter "Psychrometrics", worked in SI.
+static float psy_pws(float t) {                       // saturation pressure in Pa: over ice below 0 degC, over water above
+    float k = t + 273.15f;
+    return t < 0.0f
+        ? expf(-5674.5359f/k + 6.3925247f + k*(-9.677843e-3f + k*(6.2215701e-7f + k*(2.0747825e-9f - 9.484024e-13f*k))) + 4.1635019f*logf(k))
+        : expf(-5800.2206f/k + 1.3914993f + k*(-4.8640239e-2f + k*(4.1764768e-5f - 1.4452093e-8f*k)) + 6.5459673f*logf(k));
+}
+static float psy_w(float pw, float p) { return 0.621945f * pw / (p - pw); }
+static float psy_w_wet(float t, float wb, float p) {  // humidity ratio of air at t with this wet-bulb temperature
+    float ws = psy_w(psy_pws(wb), p);
+    return wb < 0.0f ? ((2830.0f - 0.24f*wb)*ws - 1.006f*(t - wb)) / (2830.0f + 1.86f*t - 2.1f*wb)
+                     : ((2501.0f - 2.326f*wb)*ws - 1.006f*(t - wb)) / (2501.0f + 1.86f*t - 4.186f*wb);
+}
+// slots: temp,rh,imperial,altitude,dewPoint,wetBulb,enthalpy,humRatio,density,fault. Calculates only when an input
+// changed. Outside its range the outputs hold their last value and fault is true.
+static void ev_psychro(obj_inst_t *o, float dt) { (void)dt;
+    bool ip = o->slots[2].v.b;
+    float in = o->slots[0].v.f, rh = o->slots[1].v.f, alt = o->slots[3].v.f;
+    if (o->state[4] == 1.0f && o->state[0] == in && o->state[1] == rh && o->state[2] == alt && o->state[3] == (ip ? 1.0f : 0.0f)) return;
+    o->state[0] = in; o->state[1] = rh; o->state[2] = alt; o->state[3] = ip ? 1.0f : 0.0f; o->state[4] = 1.0f;
+    float t = ip ? (in - 32.0f) / 1.8f : in, z = ip ? alt * 0.3048f : alt;
+    bool ok = t >= -50.0f && t <= 80.0f && rh >= -5.0f && rh <= 105.0f && z >= -500.0f && z <= 5000.0f;    // false for NaN too
+    o->slots[9].v.b = !ok;
+    if (!ok) return;
+    if (rh < 1.0f)   rh = 1.0f;                       // a sensor near its ends; at 0 % there is no dew point
+    if (rh > 100.0f) rh = 100.0f;
+    float p = 101325.0f * powf(1.0f - 2.25577e-5f * z, 5.2559f), pw = rh / 100.0f * psy_pws(t), w = psy_w(pw, p);
+    float lo = -100.0f, hi = t;
+    for (int i = 0; i < 26; i++) { float m = (lo + hi) / 2; if (psy_pws(m) < pw) lo = m; else hi = m; }
+    float dew = hi;
+    lo = dew; hi = t;
+    for (int i = 0; i < 24; i++) { float m = (lo + hi) / 2; if (psy_w_wet(t, m, p) < w) lo = m; else hi = m; }
+    float wet = hi, rho = p * (1.0f + w) / (287.042f * (t + 273.15f) * (1.0f + 1.607858f * w));
+    o->slots[4].v.f = ip ? dew * 1.8f + 32.0f : dew;
+    o->slots[5].v.f = ip ? wet * 1.8f + 32.0f : wet;
+    // The two unit systems count enthalpy from different points (0 degC and 0 degF), so each has its own formula.
+    o->slots[6].v.f = ip ? 0.24f * in + w * (1061.0f + 0.444f * in) : 1.006f * t + w * (2501.0f + 1.86f * t);
+    o->slots[7].v.f = w * (ip ? 7000.0f : 1000.0f);   // grains per lb, or g per kg, of dry air
+    o->slots[8].v.f = ip ? rho * 0.0624280f : rho;
 }
 // CurveFit: nPts (x,y) breakpoints (x ascending) -> piecewise-linear interpolation,
 // clamped at both ends. slots: in,out,nPts, then x1,y1,x2,y2,...,x15,y15.
@@ -615,6 +657,11 @@ static const slot_def_t sd_tstat[] = {{"cv",DIR_IN,VT_FLOAT,0},{"sp",DIR_IN,VT_F
 static const slot_def_t sd_seqlin[]= {{"in",DIR_IN,VT_FLOAT,0},
                                       {"inMin",DIR_CONFIG,VT_FLOAT,0},{"inMax",DIR_CONFIG,VT_FLOAT,100},{"numOut",DIR_CONFIG,VT_FLOAT,4},
                                       {"out1",DIR_OUT,VT_BOOL,0},{"out2",DIR_OUT,VT_BOOL,0},{"out3",DIR_OUT,VT_BOOL,0},{"out4",DIR_OUT,VT_BOOL,0}};
+static const slot_def_t sd_psychro[] = {{"temp",DIR_IN,VT_FLOAT,0},{"rh",DIR_IN,VT_FLOAT,50},
+                                      {"imperial",DIR_CONFIG,VT_BOOL,0},{"altitude",DIR_CONFIG,VT_FLOAT,0},
+                                      {"dewPoint",DIR_OUT,VT_FLOAT,0},{"wetBulb",DIR_OUT,VT_FLOAT,0},
+                                      {"enthalpy",DIR_OUT,VT_FLOAT,0},{"humRatio",DIR_OUT,VT_FLOAT,0},
+                                      {"density",DIR_OUT,VT_FLOAT,0},{"fault",DIR_OUT,VT_BOOL,0}};
 // CurveFit: 15-point piecewise-linear lookup. Fill the first nPts (x,y) breakpoints
 // with x ascending; out interpolates in between and clamps past the ends. Defaults to
 // a 2-point 0..100 identity line; raise nPts and set more points to shape the curve.
@@ -758,6 +805,7 @@ static const obj_type_t TYPES[] = {
     {"Tstat",        CAT_CONTROL, 5, sd_tstat,  ev_tstat,  NULL,      NULL  },
     {"SequenceLinear",CAT_CONTROL,8, sd_seqlin, ev_seqlin, NULL,      NULL  },
     {"CurveFit",     CAT_CONTROL,33, sd_curve,  ev_curve,  NULL,      NULL  },
+    {"Psychrometric",CAT_CONTROL,10, sd_psychro,ev_psychro,NULL,      NULL  },
     // -- Loop & dynamics (kept) --
     {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },

@@ -87,6 +87,11 @@ export function checkDraft(d, known = new Set()) {
       if (sig >= 3 && val(o, "scaleLow") === val(o, "scaleHigh")) errors.push(`${o.name}: scaleLow and scaleHigh are the same`);
       if (used(o, "out") && !used(o, "fault") ) warnings.push(`${o.name}: control uses this sensor but nothing uses its fault signal`);
     }
+    if (o.type === "Psychrometric") {
+      const max = val(o, "imperial") ? 16400 : 5000;
+      if (val(o, "altitude") < -max / 10 || val(o, "altitude") > max) errors.push(`${o.name}: altitude must be ${-max / 10} to ${max} ${val(o, "imperial") ? "ft" : "m"}`);
+      if (used(o) && !used(o, "fault")) warnings.push(`${o.name}: control uses this object but nothing uses its fault signal`);
+    }
     if (o.type === "Formula") {
       if (!o.expr) errors.push(`${o.name}: Formula has no expression`);
       else if (o.expr.length > cat.maxExpr) errors.push(`${o.name}: expression is ${o.expr.length} characters; the limit is ${cat.maxExpr}`);

@@ -750,6 +750,8 @@ loop() {
 ## Moist air
 
 These use temperatures in °C, relative humidity in %, and normal air pressure at sea level.
+For imperial units or another altitude, use the [Psychrometric](OBJECT_GUIDE.md#psychrometric--moist-air) object and wire its
+outputs to the script. Below 0 °C the two dew points differ slightly: the object gives the frost point.
 
 ### dewpoint
 

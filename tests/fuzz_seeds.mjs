@@ -25,7 +25,7 @@ else {
   const o = (id, type, slots = {}, more = {}) => ({ id, type, name: "o" + id, x: 1, y: 2, slots, ...more });
   const src = scripts()[0];
   const program = { scan_ms: 100, scripts: [{ name: "S", src }], links: [{ src: 1, srcSlot: "out", dst: 2, dstSlot: "a" }],
-    objects: [o(1, "AnalogInput"), o(2, "Add", { b: 2 }), o(3, "PID"), o(4, "Script:S"), o(5, "Formula", {}, { expr: "X+1" }), o(6, "Schedule"), o(7, "RemoteAnalogInput", { ip1: 10 })] };
+    objects: [o(1, "AnalogInput"), o(2, "Add", { b: 2 }), o(3, "PID"), o(4, "Script:S"), o(5, "Formula", {}, { expr: "X+1" }), o(6, "Schedule"), o(7, "RemoteAnalogInput", { ip1: 10 }), o(8, "Psychrometric", { temp: 75, rh: 50, imperial: true, altitude: 5000 })] };
   const p = JSON.stringify(program);
   for (const k of [0, 1]) put(String.fromCharCode(48 + k) + p);
   for (const e of [{ op: "addObj", obj: o(9, "And") }, { op: "delObj", id: 2 }, { op: "addLink", link: program.links[0] }, { op: "delLink", dst: 2, dstSlot: "a" }, { op: "move", id: 1, x: 5, y: 6 }, { op: "rename", id: 1, name: "q" }, { op: "scan", ms: 50 }]) put("2" + JSON.stringify(e));
