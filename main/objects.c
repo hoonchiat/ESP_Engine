@@ -476,9 +476,8 @@ static void ev_super(obj_inst_t *o, float dt) {
     if (fb < OCC || fb > COOL) fb = OCC;
     bac_pt_t pt = bin ? BAC_PT_BV : BAC_PT_MSV;
     bacnet_relinquish_default(pt, inst, bin ? fb != UNOCC : (float)fb);
-    float n = (float)(bacnet_client_writes(pt, inst) & 0xFFFFFF);        // exact in a float
-    int flags = (int)st[4];
-    if (!flags || n != st[0]) { st[0] = n; st[1] = 0; }
+    int n = (int)(bacnet_client_writes(pt, inst) & 0xFFFFFF), flags = (int)st[4];   // 24 bits are exact in a float
+    if (!flags || n != (int)st[0]) { st[0] = (float)n; st[1] = 0; }
     if (flags && press && !(flags & 2)) st[2] = after > 0 ? after : 0;   // a button held at power-up does not count
     st[4] = press ? 3 : 1;
     // Whole seconds: adding 10 ms to hours in one float would run up to 5 % off.
