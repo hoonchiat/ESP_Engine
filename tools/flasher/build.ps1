@@ -2,10 +2,10 @@
 # staged ESP32-S3 firmware under fw\<version>\s3\. The page is self-contained and
 # works offline (Web Serial). Only 2.x and later: for 1.x use the page of release v1.8.3.
 #
-# Stage firmware after building (from the project root), e.g. for v2.4.0:
+# Stage firmware after building (from the project root), e.g. for v2.4.1:
 #   idf.py set-target esp32s3 ; idf.py build
 #     copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
-#          build\ESP_Engine.bin   ->  tools\flasher\fw\2.4.0\s3\
+#          build\ESP_Engine.bin   ->  tools\flasher\fw\2.4.1\s3\
 # Then:  powershell -ExecutionPolicy Bypass -File .\build.ps1
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot

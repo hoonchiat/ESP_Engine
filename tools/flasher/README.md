@@ -9,7 +9,7 @@ For the ESP32-C6 and ESP32-WROOM, use the flasher of
 ## Using it
 
 1. Download **`ESP_Engine-flasher.html`** from the
-   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.4.0) and open it in **desktop Chrome or Edge** (Web Serial
+   [release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.4.1) and open it in **desktop Chrome or Edge** (Web Serial
    is Chromium-only).
    - If the browser blocks serial from a local file, serve it:
      `python -m http.server 8777` then open `http://localhost:8777/ESP_Engine-flasher.html`.
@@ -35,12 +35,12 @@ flasher and the Windows zip. To release a version, write
 
 Firmware is staged under **`fw/<version>/s3/`**, each folder holding `bootloader.bin`,
 `partition-table.bin` and `ESP_Engine.bin`. Folders of 1.x are left out. Build, stage the three
-binaries, then regenerate the page. For **v2.4.0**:
+binaries, then regenerate the page. For **v2.4.1**:
 
 ```
-idf.py set-target esp32s3 ; idf.py build   # -> fw\2.4.0\s3\
+idf.py set-target esp32s3 ; idf.py build   # -> fw\2.4.1\s3\
 #   copy build\bootloader\bootloader.bin, build\partition_table\partition-table.bin,
-#        build\ESP_Engine.bin  into fw\2.4.0\s3\
+#        build\ESP_Engine.bin  into fw\2.4.1\s3\
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
