@@ -64,10 +64,10 @@ const until = async (what, ok) => { for (let i = 0; i < 75; i++) { if (await ok(
 
 try {
   await start();
-  for (const f of ["index.html", "app.js", "route.js", "dashboard.js", "style.css", "ide.js", "ai.js", "ai_sim.wasm"]) {
+  for (const f of ["index.html", "app.js", "route.js", "dashboard.js", "style.css", "ide.js", "ai.js", "ai_sim.wasm", "favicon.ico"]) {
     const got = Buffer.from(await (await get(f === "index.html" ? "/" : "/" + f)).arrayBuffer());
     const want = readFileSync(new URL("../../../main/" + f, import.meta.url));
-    assert.ok(f.endsWith(".wasm") ? got.equals(want) : got.toString().replace(/\r\n/g, "\n") === want.toString().replace(/\r\n/g, "\n"), f);
+    assert.ok(/\.(wasm|ico)$/.test(f) ? got.equals(want) : got.toString().replace(/\r\n/g, "\n") === want.toString().replace(/\r\n/g, "\n"), f);
   }
   console.log("ok  serves the page and the AI files");
   const meta = await json("/api/meta");
