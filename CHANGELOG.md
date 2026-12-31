@@ -29,6 +29,8 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - **AI: compressor stopped before its minimum on time.** In some simple units with a fan that runs only on a call, the fan
   stopped with the cooling call, and that stopped the compressor at once. The AI is now told to keep the fan on. **Check
   programs that the AI made before this version:** the fan command must also be on while the compressor runs.
+- **AI: BACnet reset on the wrong number.** When a request named BV1 for the reset, the AI sometimes used BV0. **Check the
+  BACnet numbers of programs that the AI made before this version.**
 
 ## [2.5.0] — 2026-12-31
 
