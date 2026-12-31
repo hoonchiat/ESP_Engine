@@ -275,6 +275,8 @@ answer the panel shows what the request has used so far:
   request. Many services charge less for text that is repeated within a few minutes.
 - **written**: the answer, and the thinking that you do not see.
 
+There is no count with **Copy and paste**, or when a service does not report one.
+
 To use fewer:
 
 - **Name the terminals**, such as "room sensor on UI1". A new application is then usually built without the planning step.
@@ -453,7 +455,7 @@ editor and takes your request along.
 ### Correct a plan or a result
 
 Type these before you press **Build it** or **Put it live**. The AI then sends only what changes, and the whole
-application is checked and simulated again:
+application is checked and simulated again. With **Copy and paste** it writes the whole answer again:
 
 ```text
 The room sensor is PT1000, and the fan start is on DO3.
