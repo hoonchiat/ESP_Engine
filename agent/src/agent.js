@@ -4,7 +4,7 @@ import { applyEdits, diff, orphans, toProgram } from "./draft.js";
 import { checkDraft } from "./check.js";
 import { runScenarios } from "./simulate.js";
 import { layout } from "./layout.js";
-import { ioList, needsPlan, readPlan } from "./plan.js";
+import { ioList, needsPlan, readPlan, saysUnits, unitMistakes, unitsOf } from "./plan.js";
 import { systemText, planText, requestText, fixText, changeText } from "./prompt.js";
 import { canCorrect, correct } from "./correct.js";
 
@@ -49,7 +49,8 @@ function where(text) {
 // whole: the AI has to answer anew, corrections will not do.
 // A reply with a plan (I/O list, questions) builds nothing. request is given for the first
 // reply only: a vague new application should come back as a plan, not as a guess.
-export function evaluateReply(base, text, request) {
+// units: "metric" or "imperial" when that is settled; temperatures of the change must be in it.
+export function evaluateReply(base, text, request, units) {
   const reply = parseReply(text);
   if (!reply) return { reply: null, problems: ["the reply is not a valid JSON object" + where(text)] };
   // Text of scripts is the script editor's job: say what to ask there.
@@ -72,6 +73,10 @@ export function evaluateReply(base, text, request) {
   const check = checkDraft(draft, new Set(before.errors));
   check.warnings = check.warnings.filter(w => !old.has(w));      // only what this change brings
   check.warnings.unshift(...idle.map(o => `${o.key} no longer controls anything; it used to go to ${o.was}`));
+  if (units) {
+    const was = unitMistakes(base, units), all = unitsOf(base, "") !== units;      // a sheet that changes its units changes them everywhere
+    check.errors.push(...Object.entries(unitMistakes(draft, units)).filter(([name]) => all || !was[name]).map(([, p]) => p));
+  }
   if (check.errors.length) return { reply, check, problems: check.errors };
   const tests = runScenarios(draft, Array.isArray(reply.tests) ? reply.tests : []);
   const problems = tests.filter(t => !t.pass).map(t => `test "${t.name}": ${t.error || t.failures.join("; ")}`);
@@ -85,7 +90,7 @@ export function evaluateReply(base, text, request) {
 // What a session needs to do locally. In the page these run in a worker (web/worker.js).
 export const local = {
   // plan: the shorter instructions that do until the user has answered the plan
-  open: (request, base) => ({ system: systemText(request + " " + base.objects.map(o => o.type + o.name).join(" ")), text: requestText(request, base), ...(needsPlan(base, request) ? { plan: planText() } : {}) }),
+  open: (request, base) => ({ system: systemText(request + " " + base.objects.map(o => o.type + o.name).join(" "), unitsOf(base, request)), text: requestText(request, base), ...(needsPlan(base, request) ? { plan: planText() } : {}) }),
   evaluate: evaluateReply,
 };
 
@@ -111,6 +116,7 @@ export class Session {
       if (this.ready) { this.wishes.push(request); this.last = this.ready; }       // a change to a draft that passed, or the answer to a question about it
       this.messages.push({ role: "user", text: this.ready ? this.change(plan ? request : this.wishes.join("\n\n")) : request });
     }
+    this.units = saysUnits(request) || this.units || (this.base.objects && unitsOf(this.base, request));
     this.round = 0;
     this.fixed = [];
     return this.#run();
@@ -149,7 +155,7 @@ export class Session {
       if (!asks) this.wishes = [];
       else if (!reply.io?.length && this.base.objects && !this.base.objects.length) r.text = JSON.stringify({ ...reply, io: this.io });   // a plan for an empty sheet lists its points
       this.last = null;
-      this.result = await this.tools.evaluate(this.base, r.text, this.first);
+      this.result = await this.tools.evaluate(this.base, r.text, this.first, this.units);
       this.first = undefined;
       if (this.result.reply?.edits?.length) this.planning = undefined;       // it builds anyway, and needs all the rules for that
       this.messages.push({ role: "assistant", text: r.text });

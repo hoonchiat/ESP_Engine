@@ -27,7 +27,7 @@ test("wrong terminals go back to the AI", () => {
   assert.match(bad([]), /list the points/);
 });
 test("counts what the sheet already uses, and says when the board is too small", () => {
-  assert.deepEqual(plan({ io: [{ terminal: "UI4", name: "Humidity" }, { terminal: "UI1", name: "RoomTemp" }] }, fcu()).plan.count, { UI: 4, AO: 3, DO: 1 });
+  assert.deepEqual(plan({ io: [{ terminal: "UI4", name: "Humidity" }, { terminal: "UI1", name: "RoomTemp" }] }, fcu()).plan.count, { UI: 3, AO: 3, DO: 1 });
   const many = Array.from({ length: 10 }, (_, i) => ({ terminal: i < 8 ? "DO" + (i + 1) : "DO", name: "R" + i }));
   assert.deepEqual(plan({ io: many }).plan.over, ["10 DO are needed; the board has 8"]);
 });
@@ -55,7 +55,7 @@ test("an AI that will not plan is nudged once, not blocked", async () => {
   assert.ok((await s.ask("fan coil unit")).program); assert.equal(s.requests, 2);
 });
 test("the final I/O list comes from the program itself", () => {
-  assert.deepEqual(ioList(fcu()).map(p => p.terminal), ["UI1", "UI2", "UI3", "AO1", "AO2", "AO3", "DO1"]);
+  assert.deepEqual(ioList(fcu()).map(p => p.terminal), ["UI1", "UI2", "AO1", "AO2", "AO3", "DO1"]);
   assert.equal(ioList(fcu())[0].signal, "10k type 2");             // left at its default
   assert.equal(ioList(applyEdits(emptyDraft(), example("ahu").edits).draft)[4].signal.slice(0, 8), "0-10 V, ");
 });

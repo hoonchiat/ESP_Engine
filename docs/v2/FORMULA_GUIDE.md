@@ -479,6 +479,9 @@ Replace the breakpoints with your sequence of operations. Driver (e.g. OAT or lo
 | **Freeze-stat trip** (1 = trip) | X = coil temp °C, Y = limit (e.g. 2) | `X < Y` |
 | **Dewpoint °C** (Magnus) | X = T °C, Y = RH % | `243.04*(ln(Y/100)+17.625*X/(243.04+X))/(17.625-ln(Y/100)-17.625*X/(243.04+X))` |
 
+> For dew point, wet bulb and enthalpy, the [Psychrometric](OBJECT_GUIDE.md#psychrometric--moist-air) object is easier: metric
+> or imperial, with the altitude of the site.
+
 > The **dewpoint** formula is near the token budget. If the engine reports "formula too
 > complex", compute the intermediate `g = ln(Y/100)+17.625*X/(243.04+X)` in one Formula
 > and `243.04*g/(17.625-g)` in a second.

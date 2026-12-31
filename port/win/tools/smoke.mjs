@@ -3,6 +3,7 @@
 // program is not touched.   node port/win/tools/smoke.mjs build-win/web_engine.exe
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,6 +40,14 @@ const raw = (text, { pause = 0, wait = 15000 } = {}) => new Promise(resolve => {
 });
 const request = (path, { body, host = `127.0.0.1:${port}`, ...headers } = {}) => raw(`${body === undefined ? "GET" : "POST"} ${path} HTTP/1.1\r\nHost: ${host}\r\n` +
   Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("") + (body === undefined ? "\r\n" : `Content-Length: ${body.length}\r\n\r\n${body}`));
+// What a BMS sends: WriteProperty of the Present_Value of a Binary Value, null to let go. Resolves with the kind of answer; 2 = accepted.
+const bacnet = 47899;
+const writeBV = (inst, value) => new Promise((resolve, reject) => {
+  const s = createSocket("udp4"), t = setTimeout(() => { s.close(); reject(new Error("no BACnet answer")); }, 5000);
+  const apdu = [0x00, 0x05, 1, 15, 0x0c, 0x01, 0x40, 0, inst, 0x19, 85, 0x3e, ...(value === null ? [0x00] : [0x91, +value]), 0x3f, 0x49, 8];
+  s.on("message", m => { clearTimeout(t); s.close(); resolve(m[6] >> 4); });
+  s.send(Buffer.from([0x81, 0x0a, 0, apdu.length + 6, 0x01, 0x04, ...apdu]), bacnet, "127.0.0.1");
+});
 const code = r => +(/^HTTP\/1\.1 (\d+)/.exec(r)?.[1] ?? 0);
 let child, output = "";
 
@@ -74,12 +83,18 @@ try {
   assert.ok(meta.ai && meta.bench);
   console.log(`ok  ESP_Engine ${meta.version ?? ""} on ${meta.chip}, AI panel on`);
 
-  const fcu = applyEdits(emptyDraft(), example("fcu").edits).draft;
+  const fcu = applyEdits(emptyDraft(), [...example("fcu").edits, { op: "update", name: "BACnet", set: { port: bacnet } }]).draft;
   assert.match(await slowPost("/api/program", toProgram(fcu)), /^HTTP\/1\.1 200[^]*"ok":true/);
   console.log("ok  takes a program that arrives slowly");
   await post("/api/board", { ui: [1, 27] });
-  await post("/api/board", { contact: [2, true] });
-  await until("a fan coil unit runs: 27 C and occupied opens the cooling valve", async () => await out("CoolValve") > 50 && await out("FanStart") === true);
+  await until("a fan coil unit runs: 27 C opens the cooling valve, occupied until the BMS writes", async () => await out("CoolValve") > 50 && await out("FanStart") === true);
+
+  // The server starts up to 0.3 s after the program; one datagram sent before that is lost.
+  await until("the BACnet server is up on the port of the program", async () => { const b = await json("/api/bacnet"); return b.running && b.port === bacnet; });
+  assert.equal(await writeBV(2, false), 2);
+  await until("the BMS schedule switches to unoccupied", async () => await out("Occupied") === false);
+  assert.equal(await writeBV(2, null), 2);
+  await until("without a value from the BMS it is occupied again", async () => await out("Occupied") === true);
 
   const { rev } = await json("/api/program");
   const change = applyEdits(fcu, [{ op: "add", name: "Sum", type: "Add", set: { a: "@RoomTemp", b: 1 } }]).draft;
@@ -92,7 +107,12 @@ try {
 
   const src = "input float T;\noutput float Out;\nconfig float Add = 1;\nretain int starts;\nstart() { starts++; }\nloop() { Out = T + Add + 100 * starts; }\n";
   const scripted = applyEdits(change, [{ op: "script", name: "Demo", src }, { op: "add", name: "Mine", type: "Script:Demo", set: { T: "@RoomTemp" } }]).draft;
+  assert.equal(await writeBV(2, false), 2);
+  await until("the schedule says unoccupied", async () => await out("Occupied") === false);
   await post("/api/program?keep=1&rev=" + (await json("/api/program")).rev, toProgram(scripted));
+  await sleep(500);
+  assert.equal(await out("Occupied"), false);
+  console.log("ok  a live change keeps what the BMS wrote");
   const mine = async () => { const id = (await json("/api/program")).objects.find(o => o.name === "Mine").id; return (await json(`/api/slotval?id=${id}&slot=Out`)).v; };
   await until("a script runs beside the other objects", async () => await mine() === 128);
   await post("/api/script", { name: "Demo", src: src.replace("Add = 1", "Add = 1 \"plus\"") });
@@ -153,6 +173,7 @@ try {
   await start();
   assert.equal((await json("/api/program")).objects.length, scripted.objects.length);
   console.log("ok  the program is still there after a restart");
+  await until("after a restart it is occupied until the BMS writes again", async () => await out("Occupied") === true);
   await post("/api/board", { ui: [1, 27] });
   await until("the script is still there, with its saved variable", async () => await mine() === 328);
   await stop();

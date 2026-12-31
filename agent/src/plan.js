@@ -12,7 +12,7 @@ const slot = (o, name) => o.slots[name] ?? slotOf(o.type, name)?.def;    // unse
 export function ioList(d) {
   return d.objects.filter(o => BOARD[o.type] && slot(o, "ch") >= 1).map(o => {
     const b = BOARD[o.type], inst = slot(o, b.inst);
-    const signal = o.type === "UniversalInput" ? SIGNALS[slot(o, "sigType")] + (slot(o, "sigType") > 2 ? `, ${slot(o, "scaleLow")} to ${slot(o, "scaleHigh")}` : "")
+    const signal = o.type === "UniversalInput" ? SIGNALS[slot(o, "sigType")] + (slot(o, "sigType") > 2 ? `, ${slot(o, "scaleLow")} to ${slot(o, "scaleHigh")}` : slot(o, "units") === 64 ? ", \u00b0F" : "")
       : o.type === "UniversalContact" ? "dry contact" + (slot(o, "invert") ? ", inverted" : "") : o.type === "BoardAnalogOutput" ? "0-100 %" : "on/off";
     return { terminal: b.term + slot(o, "ch"), name: o.name, signal, bacnet: inst >= 0 ? `${b.bac}-${inst}` : "" };
   }).sort((a, b) => order(a.terminal) - order(b.terminal));
@@ -23,6 +23,37 @@ const order = t => ["UI", "AO", "DO"].indexOf(t.slice(0, 2)) * 100 + (+t.slice(2
 export const needsPlan = (base, request) => !base.objects.length && !/\b(UI|AO|DO) ?\d/i.test(request)
   && !/\bscripts?\b|\bcode\b|program object/i.test(request)
   && !/just build|build it (now|anyway)|you (choose|decide|pick)|your choice|use (the )?(usual|typical|default)|(don'?t|do not) ask|no questions/i.test(request);
+
+// Metric or imperial? What the words say, null when they do not. The words themselves count more than values such as 23 C.
+const SAYS = { metric: /\bmetric\b|\bSI units?\b|\bcelsius\b|\bcentigrade\b/i, imperial: /\bimperial\b|\b(US|IP|american) units?\b|\bfahrenheit\b/i };
+const SHOWS = { metric: /\d ?(°|deg(rees?)?\.?)? ?C\b|\d ?k?Pa\b|\d ?(l\/s|m3\/h|m³\/h)/i, imperial: /\d ?(°|deg(rees?)?\.?)? ?F\b|\b(cfm|gpm|fpm|psig?|btuh?)\b|\bin(ch(es)?|\.)? ?(w\.?[cg]|of water|h2o)/i };
+const one = (re, text) => { const m = re.metric.test(text), i = re.imperial.test(text); return m === i ? null : m ? "metric" : "imperial"; };
+export const saysUnits = text => one(SAYS, text);
+const isTemp = o => o.type === "UniversalInput" && !(slot(o, "sigType") > 2);
+const FAHRENHEIT = 64, CELSIUS = 62;
+// A sheet keeps its units, whatever a change to it mentions; only the words metric or imperial switch it.
+export function unitsOf(base, request) {
+  if (saysUnits(request)) return saysUnits(request);
+  if (base.objects.some(o => o.slots.units === FAHRENHEIT)) return "imperial";
+  if (base.objects.some(isTemp)) return "metric";
+  return SAYS.metric.test(request) || SAYS.imperial.test(request) ? null : one(SHOWS, request);
+}
+// The user decides the units of every new application. Scripts have none.
+export const needsUnits = (base, request) => !base.objects.length && !unitsOf(base, request) && !/\bscripts?\b|\bcode\b|program object/i.test(request);
+export const unitsLine = units => `Units: ${units}.`;
+// Temperatures in the other system: {name: what is wrong}
+export function unitMistakes(d, units) {
+  const out = {};
+  for (const o of d.objects) {
+    if (o.type === "Psychrometric" && units && !!slot(o, "imperial") !== (units === "imperial")) out[o.name] = `${o.name}: set imperial to ${units === "imperial"}, the application is ${units}`;
+    if (!["UniversalInput", "BACnetAV"].includes(o.type)) continue;
+    const u = slot(o, "units");
+    if (units === "imperial" && isTemp(o) && u !== FAHRENHEIT) out[o.name] = `${o.name}: the user chose imperial units; set units 64, then the sensor reads degrees F`;
+    else if (units === "imperial" && u === CELSIUS) out[o.name] = `${o.name}: units 62 means degrees C, but the user chose imperial units; set units (64 = degrees F, 98 = %, 58 = in. w.c., 56 = psi, 84 = CFM, 89 = GPM)`;
+    else if (units === "metric" && u === FAHRENHEIT) out[o.name] = `${o.name}: units 64 means degrees F, but this application is metric; use 62 and values in degrees C`;
+  }
+  return out;
+}
 
 // reply -> {plan, problems}, or null when the reply is not a plan.
 export function readPlan(base, reply) {

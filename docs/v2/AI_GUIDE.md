@@ -18,6 +18,7 @@ This guide covers the setup, a first application step by step, and
 7. [Check a change before it goes live](#7-check-a-change-before-it-goes-live)
 8. [What it cannot do](#8-what-it-cannot-do)
 9. [Problems and answers](#9-problems-and-answers)
+10. [Schedules and ASHRAE](#10-schedules-and-ashrae)
 
 ---
 
@@ -167,6 +168,10 @@ keep, press **Backup** first, then **Clear**.
 Fan coil unit for a meeting room
 ```
 
+The page first asks **Metric or imperial units?** and waits for your click. See [Units](#units).
+
+<img src="img/ai-units.png" alt="The question Metric or imperial units, with the buttons Metric, Imperial and Discard" width="340">
+
 While the AI works, a clock counts the time and the line beside it says what it is doing. Most answers take
 10 to 80 seconds, a large application a few minutes. You can go on using the wiresheet meanwhile.
 
@@ -192,7 +197,7 @@ Nothing is built yet. Press **Build it** when the plan is right.
 mistakes, the AI gets up to four chances to correct them. Then you see the result, marked
 **Not live yet**.
 
-<img src="img/ai-review.png" alt="A result that is not live yet, with its changes, I/O list and six simulated tests" width="340">
+<img src="img/ai-review.png" alt="A result that is not live yet, with its changes, I/O list and simulated tests" width="340">
 
 Is everything you asked for in the tests? If not, type what is missing, for example
 `the fan must stop when the condensate switch trips`. [Section 7](#7-check-a-change-before-it-goes-live)
@@ -214,20 +219,21 @@ Until the I/O board exists, you play the part of the sensors.
 1. Click an input, such as **RoomTemp**. In its properties, type a value under **bench reading**.
    It is in °C for a temperature sensor, in V for a 0-10 V signal and in mA for a 4-20 mA signal.
    An empty value is a sensor fault.
-2. Click a contact, such as **Occupied**, and tick **closed** under **bench contact**.
-3. Watch the outputs at the right end of the sheet.
+2. Click a contact, such as **CondensateHigh**, and tick **closed** under **bench contact**.
+3. **Occupied** comes from the BMS. Without one, change its **relinqDef** to try both states.
+4. Watch the outputs at the right end of the sheet.
 
 These steps, in this order, are for the fan coil unit in the picture above. Yours can have other
 names and values.
 
 | Do this | Expect |
 | --- | --- |
-| RoomTemp 23, Occupied closed | Fan on at 30 %, both valves at 0 |
+| RoomTemp 23, Occupied true | Fan on at 30 %, both valves at 0 |
 | RoomTemp 27 | Cooling valve and fan go up to 100 % |
 | CondensateHigh closed | Cooling valve closes, Alarm on, fan at 30 % |
 | CondensateHigh open, RoomTemp 19 | Heating valve opens, cooling valve at 0, Alarm off |
 | Empty the RoomTemp reading | Both valves close, Alarm on, fan keeps running |
-| RoomTemp 23, Occupied open | Fan stops after 2 minutes |
+| RoomTemp 23, Occupied false | Fan stops after 2 minutes |
 
 Do this for every application: normal running, each safety contact, and each sensor empty. A
 typed-in value does not react to the outputs, so this does not show how well the control is tuned.
@@ -244,6 +250,19 @@ You can be brief or exact:
 | Ask: `what I/O do I need for two duty/standby pumps?` | A plan with the I/O list |
 | Name the terminals and values: `room sensor on UI1, setpoint 23 C` | The result, without questions |
 | Add `use the usual choices, don't ask` | The result, with what it assumed |
+
+### Units
+
+Every new application is metric or imperial, and you decide which. The page asks before the AI starts, which costs no
+tokens. It does not ask when the request already says it: `imperial units`, or values such as `23 C`, `74 F` or
+`1.5 in. w.c.`
+
+- **Metric**: °C, Pa, L/s. **Imperial**: °F, in. w.c., CFM.
+- The choice covers sensors, setpoints, tests and the units that the BMS sees. A program that mixes °C and °F is sent
+  back to the AI.
+- A change keeps the units of the sheet. To convert a sheet, ask for it: `change everything to imperial units`.
+
+### What to say
 
 For an exact request, say:
 
@@ -311,6 +330,7 @@ You get the I/O list and the choices first.
 | --- | --- |
 | What sensors and I/O do I need for a duty/standby pump set with automatic changeover? | ✔ |
 | What I/O do I need for two chillers with their own pumps? | |
+| Change free cooling from temperature to enthalpy. Outdoor humidity 4-20 mA on UI10, return humidity on UI11 | |
 | What do I need to add humidity control to this unit? (With a program on the sheet, the plan lists only what the change adds) | |
 
 ### Fan coil units
@@ -513,8 +533,9 @@ If something is missing, type it. The AI corrects the change and you review it a
 
 ## 8. What it cannot do
 
-- **Time schedules.** The controller has no clock. Use an occupancy contact, or a value that the
-  BMS writes.
+- **Keep the time.** The controller has no clock. The BMS supervisor writes the schedule, see
+  [Schedules and ASHRAE](#10-schedules-and-ashrae).
+- **Confirm that a design complies with ASHRAE.** Only the responsible engineer can do that.
 - **Answer general questions**, such as "how does this program work?" or "why is the valve
   closed?". It only makes plans and changes, and it does not see live values.
 - **Tune control loops.** Simulated sensors do not react to the outputs, so tune on the real
@@ -554,3 +575,45 @@ If something is missing, type it. The AI corrects the change and you review it a
 ---
 
 *Companion docs: [User Guide](USER_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Security](SECURITY.md) · [How AI_wiresheet works](../../agent/README.md) · [README](../../README.md)*
+
+---
+
+## 10. Schedules and ASHRAE
+
+### The schedule comes from the BMS
+
+The controller has no clock. The supervisor keeps the time, the weekly schedule, holidays and optimum
+start, and writes the result to one BACnet object in the controller:
+
+| Object | Value | In the program |
+| --- | --- | --- |
+| Binary Value, normally **BV2** | active = occupied, inactive = unoccupied | `Occupied` |
+
+In the supervisor, add the Present_Value of this object to the list of points that its Schedule object writes.
+
+- BACnet works only while the sheet has a **BACnetServer** object. The AI adds one called `BACnet` with device
+  **instance** 100. Give every controller on the network its own number.
+- Programs that the AI built with 2.4.1 or older usually have none. Add one from the palette, or ask the AI: `add a
+  BACnetServer`. The page warns when it is missing.
+- The controller **keeps the last value** when the supervisor or the network stops. It does not know that the
+  schedule is no longer updated.
+- After a restart of the controller, and after the supervisor writes NULL, `Occupied` goes to its **relinqDef**. The AI
+  sets that to occupied, so the unit runs. Change it if the unit must stay off instead.
+- So let the supervisor write the value again every few minutes, not only when it changes.
+
+To use a contact instead, say so: `occupancy contact on UI2 (closed = occupied)`.
+
+### What follows ASHRAE
+
+New applications use these values unless you ask for others. The setpoints are BACnet values, so an engineer can
+change them without editing the program:
+
+| Item | Default | Who decides |
+| --- | --- | --- |
+| Heating and cooling of a room apart (90.1) | 3 K (5 °F), `Deadband`. The recipes limit it to 3 to 10 K (5 to 18 °F). | You can ask for less; the AI then tells you |
+| Unoccupied setback (90.1) | Cooling 4 to 5 K (7 to 9 °F) higher, heating 5 K (9 °F) lower | Engineer |
+| Economizer limit (90.1) | Rooftop unit: 18 °C (65 °F) outdoors, `EconLimit`. AHU: outdoor air cooler than return air. | Engineer, by climate zone |
+| Minimum outdoor air (62.1) | Damper at 20 %, `MinOutdoorAir`, a starting value | Engineer and balancing contractor, by measured airflow |
+
+**This does not make a building comply with ASHRAE.** Only the responsible engineer can confirm that, for the edition
+your code uses. The [ASHRAE plan](ASHRAE_PLAN.md) lists what is still missing.

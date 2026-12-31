@@ -3603,8 +3603,8 @@
       "t": 0,
       "set": {
        "UI1": 23,
-       "UI2": true,
-       "UI3": false
+       "BV2": true,
+       "UI2": false
       }
      }
     ],
@@ -3641,8 +3641,8 @@
       "t": 0,
       "set": {
        "UI1": 27,
-       "UI2": true,
-       "UI3": false,
+       "BV2": true,
+       "UI2": false,
        "UI4": true
       }
      },
@@ -3744,9 +3744,9 @@
      {
       "t": 0,
       "set": {
-       "UI1": 22.5,
-       "UI2": true,
-       "UI3": false
+       "UI1": 23.5,
+       "BV2": true,
+       "UI2": false
       }
      }
     ],
@@ -3766,8 +3766,8 @@
       "t": 0,
       "set": {
        "UI1": 26,
-       "UI2": false,
-       "UI3": false
+       "BV2": false,
+       "UI2": false
       }
      },
      {
@@ -3832,9 +3832,9 @@
       "set": {
        "UI1": 27,
        "UI2": 30,
+       "BV2": true,
        "UI3": true,
-       "UI4": true,
-       "UI5": true
+       "UI4": true
       }
      }
     ],
@@ -3888,9 +3888,9 @@
       "set": {
        "UI1": 27,
        "UI2": 30,
+       "BV2": true,
        "UI3": true,
        "UI4": true,
-       "UI5": true,
        "UI6": false
       }
      },
@@ -3962,9 +3962,9 @@
       "set": {
        "UI1": 19,
        "UI2": 19,
+       "BV2": true,
        "UI3": true,
-       "UI4": true,
-       "UI5": true
+       "UI4": true
       }
      },
      {
@@ -4041,7 +4041,17 @@
  {
   "id": "modify-ahu-co2",
   "base": "ahu",
-  "keep": "all",
+  "keep": [
+   "Mechanical cooling in hot weather",
+   "Free cooling before the chilled water valve",
+   "Heating in cold weather",
+   "Freezestat stops the fans, opens heating and latches",
+   "Supply fan failure",
+   "Smoke stops both fans",
+   "Supply sensor fault closes the valves",
+   "Unoccupied is off",
+   "Dirty filter only raises the alarm"
+  ],
   "request": "Add a CO2 sensor on UI11, 4-20 mA = 0-2000 ppm. Raise the minimum outdoor damper position from 20 % at 800 ppm to 60 % at 1200 ppm. If the CO2 sensor fails, use 20 % and raise the common alarm.",
   "tests": [
    {
@@ -4059,7 +4069,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "UI10": true,
+       "BV2": true,
        "UI11": 600
       }
      },
@@ -4201,7 +4211,7 @@
        "UI6": true,
        "UI8": true,
        "UI9": true,
-       "UI10": true
+       "BV2": true
       }
      }
     ],
@@ -4286,7 +4296,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "UI10": true
+       "BV2": true
       }
      },
      {
@@ -4320,7 +4330,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "UI10": true
+       "BV2": true
       }
      },
      {
@@ -4450,7 +4460,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "UI10": true
+       "BV2": true
       }
      }
     ],
@@ -4479,6 +4489,657 @@
     "name": "FanFailTimer",
     "set": {
      "delayMs": 60000
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-fcu-imperial",
+  "request": "4-pipe FCU. Room temperature 10k type 2 on UI1. Chilled water valve on AO1, hot water valve on AO2, fan speed on AO3, fan start on DO1. Occupied from BACnet BV2. Room setpoint 73, adjustable at AV0.\n\nUnits: imperial.",
+  "tests": [
+   {
+    "name": "cool",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 82,
+       "BV2": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO1": ">50",
+       "AO2": 0,
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "heat",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 64,
+       "BV2": true
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO1": 0,
+       "AO2": ">50",
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "between",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 74,
+       "BV2": true
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI1": 72
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 2,
+      "to": 600,
+      "is": {
+       "AO1": 0,
+       "AO2": 0,
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "setpoint",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 73,
+       "BV2": true,
+       "AV0": 65
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO1": ">20"
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "RoomTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0,
+     "units": 64
+    }
+   },
+   {
+    "op": "add",
+    "name": "Occupied",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 2,
+     "relinqDef": true
+    }
+   },
+   {
+    "op": "add",
+    "name": "RoomSetpoint",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 0,
+     "relinqDef": 73,
+     "units": 64
+    }
+   },
+   {
+    "op": "add",
+    "name": "Deadband",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 1,
+     "relinqDef": 5,
+     "units": 64
+    }
+   },
+   {
+    "op": "add",
+    "name": "HalfBand",
+    "type": "Reset",
+    "set": {
+     "inLow": 5,
+     "inHigh": 18,
+     "outLow": 2.5,
+     "outHigh": 9,
+     "in": "@Deadband"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SensorOK",
+    "type": "Not",
+    "set": {
+     "a": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolOffset",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": "@HalfBand",
+     "whenFalse": 7
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatOffset",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Occupied",
+     "whenTrue": "@HalfBand",
+     "whenFalse": 9
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolSP",
+    "type": "Add",
+    "set": {
+     "a": "@RoomSetpoint",
+     "b": "@CoolOffset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatSP",
+    "type": "Subtract",
+    "set": {
+     "a": "@RoomSetpoint",
+     "b": "@HeatOffset"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@CoolSP",
+     "diff": 1,
+     "action": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@HeatSP",
+     "diff": 1,
+     "action": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyCall",
+    "type": "Or",
+    "set": {
+     "a": "@CoolCall",
+     "b": "@HeatCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanCall",
+    "type": "Or",
+    "set": {
+     "a": "@Occupied",
+     "b": "@AnyCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanNoCall",
+    "type": "Not",
+    "set": {
+     "a": "@FanCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanIdleTime",
+    "type": "OnDelay",
+    "set": {
+     "delayMs": 120000,
+     "in": "@FanNoCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanHold",
+    "type": "SRLatch",
+    "set": {
+     "set": "@FanCall",
+     "reset": "@FanIdleTime"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ValveEnable",
+    "type": "And",
+    "set": {
+     "a": "@FanHold",
+     "b": "@SensorOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolEnable",
+    "type": "And",
+    "set": {
+     "a": "@ValveEnable",
+     "b": "@SensorOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolPID",
+    "type": "PID",
+    "set": {
+     "Kp": 17,
+     "Ki": 0.03,
+     "sp": "@RoomTemp",
+     "pv": "@CoolSP",
+     "enable": "@CoolEnable"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatPID",
+    "type": "PID",
+    "set": {
+     "Kp": 17,
+     "Ki": 0.03,
+     "sp": "@HeatSP",
+     "pv": "@RoomTemp",
+     "enable": "@ValveEnable"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Demand",
+    "type": "Maximum",
+    "set": {
+     "a": "@CoolPID",
+     "b": "@HeatPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedReset",
+    "type": "Reset",
+    "set": {
+     "inLow": 0,
+     "inHigh": 100,
+     "outLow": 30,
+     "outHigh": 100,
+     "in": "@Demand"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SpeedSelect",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@FanHold",
+     "whenTrue": "@SpeedReset",
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@CoolPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 2,
+     "aoInst": 1,
+     "in16": "@HeatPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanSpeed",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 3,
+     "aoInst": 2,
+     "in16": "@SpeedSelect"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@FanHold"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 0,
+     "in16": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "BACnet",
+    "type": "BACnetServer",
+    "set": {
+     "instance": 100
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-imperial",
+  "base": "ahu",
+  "units": "imperial",
+  "keep": "all",
+  "request": "Lock out the hot water valve when it is above 65 outdoors, and allow it again below 60. The freezestat must still open it.",
+  "tests": [
+   {
+    "name": "lock",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 50,
+       "UI2": 70,
+       "UI3": 57,
+       "UI4": 68,
+       "UI5": 0.4,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "BV2": true
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI4": 62
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI4": 58
+      }
+     },
+     {
+      "t": 1000,
+      "set": {
+       "UI4": 68
+      }
+     },
+     {
+      "t": 1200,
+      "set": {
+       "UI8": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "from": 5,
+      "to": 590,
+      "is": {
+       "AO2": 0
+      }
+     },
+     {
+      "t": 900,
+      "is": {
+       "AO2": ">20"
+      }
+     },
+     {
+      "t": 1190,
+      "is": {
+       "AO2": 0
+      }
+     },
+     {
+      "t": 1300,
+      "is": {
+       "AO2": 100
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "HeatLockout",
+    "type": "Hysteresis",
+    "set": {
+     "highLimit": 65,
+     "lowLimit": 60,
+     "in": "@OutdoorTemp"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatAllowed",
+    "type": "Not",
+    "set": {
+     "a": "@HeatLockout"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatEnable",
+    "type": "And",
+    "set": {
+     "a": "@ControlOK",
+     "b": "@HeatAllowed"
+    }
+   },
+   {
+    "op": "update",
+    "name": "HeatPID",
+    "set": {
+     "enable": "@HeatEnable"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-enthalpy",
+  "base": "ahu",
+  "units": "imperial",
+  "keep": [
+   "Mechanical cooling in hot weather",
+   "Heating in cold weather",
+   "Freezestat stops the fans, opens heating and latches",
+   "Smoke stops both fans",
+   "Unoccupied is off"
+  ],
+  "request": "Use enthalpy instead of temperature to decide on free cooling. Outdoor humidity is 4-20 mA, 0-100 %, on UI10, return humidity 4-20 mA, 0-100 %, on UI11.",
+  "tests": [
+   {
+    "name": "cool but humid outdoors: no free cooling",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 64,
+       "UI2": 75,
+       "UI3": 68,
+       "UI5": 0.4,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "BV2": true,
+       "UI11": 40,
+       "UI4": 70,
+       "UI10": 95
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO3": 20,
+       "AO1": ">10"
+      }
+     }
+    ]
+   },
+   {
+    "name": "dry outdoors: free cooling",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 64,
+       "UI2": 75,
+       "UI3": 68,
+       "UI5": 0.4,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "UI9": true,
+       "BV2": true,
+       "UI11": 40,
+       "UI4": 70,
+       "UI10": 15
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO3": ">50"
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "OutdoorRH",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 10,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 100,
+     "units": 29,
+     "aiInst": 9
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnRH",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 11,
+     "sigType": 4,
+     "scaleLow": 0,
+     "scaleHigh": 100,
+     "units": 29,
+     "aiInst": 10
+    }
+   },
+   {
+    "op": "add",
+    "name": "OutdoorAir",
+    "type": "Psychrometric",
+    "set": {
+     "temp": "@OutdoorTemp",
+     "rh": "@OutdoorRH",
+     "imperial": true
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnAir",
+    "type": "Psychrometric",
+    "set": {
+     "temp": "@ReturnTemp",
+     "rh": "@ReturnRH",
+     "imperial": true
+    }
+   },
+   {
+    "op": "update",
+    "name": "OutdoorMargin",
+    "set": {
+     "a": "@ReturnAir.enthalpy",
+     "b": "@OutdoorAir.enthalpy"
+    }
+   },
+   {
+    "op": "update",
+    "name": "OutdoorCooler",
+    "set": {
+     "highLimit": 1,
+     "lowLimit": 0
     }
    }
   ]

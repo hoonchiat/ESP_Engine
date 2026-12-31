@@ -74,6 +74,7 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **Tstat** | Control | `cv`,`sp` float | `out` bool | two-position controller, centred differential + action |
 | **SequenceLinear** | Control | `in` float | `out1..out4` bool | stage `numOut` outputs across `inMin..inMax` |
 | **CurveFit** | Control | `in` float | `out` float | 15-point piecewise-linear lookup table |
+| **Psychrometric** | Control | `temp`,`rh` float | `dewPoint`,`wetBulb`,`enthalpy`,`humRatio`,`density` float,`fault` bool | Moist air from temperature and relative humidity, metric or imperial |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
 | **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
@@ -133,7 +134,7 @@ Reads an ADC1 channel each scan. Output is the **raw 12-bit code 0–4095** at
 
 ### UniversalInput — UI1–UI16 → float
 An analog input of the planned 16 UI / 8 AO / 8 DO board. Until the board exists, select the
-object and type what the terminal should read, in the signal's own unit (°C, V or mA).
+object and type what the terminal should read, in the signal's own unit (°C or °F, V or mA).
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -143,9 +144,12 @@ object and type what the terminal should read, in the signal's own unit (°C, V 
 | `scaleHigh` | config | float | 100 | Value at 10 V or 20 mA (types 3 and 4) |
 | `offset` | config | float | 0 | Added to the result, for calibration |
 | `aiInst` | config | float | −1 | BACnet **AI** instance 0–15 (−1 = don't publish) |
-| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C) |
-| `out` | out | float | — | Temperature in °C, or the scaled value |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). With **°F (64)** a temperature sensor (types 0–2) reads in °F. Any other unit is only a label |
+| `out` | out | float | — | Temperature in °C, or in °F when `units` is °F; or the scaled value |
 | `fault` | out | bool | — | True when there is no valid reading, or below 3.6 mA on 4–20 mA |
+
+> Up to 2.4.1, `units` = °F was only a label and the value stayed in °C. If you converted it yourself, for example with
+> `X * 9/5 + 32`, remove that conversion when you update.
 
 > On a fault, `out` **holds its last good value**. Use `fault` in your logic to go to a safe
 > state. The input is faulted until it gets its first reading, also after a restart.
@@ -217,6 +221,44 @@ Compare blocks take floats `a`,`b` and output a bool; logic gates take bools.
 | `Tstat` | `cv`,`sp` float, `diff`/`action` cfg → `out` bool | two-position control with a centred differential (`sp ± diff/2`); `action` 0 = direct (cooling: `out` on above the band), 1 = reverse (heating: `out` on below it). Hysteresis holds `out` inside the band to stop short-cycling |
 | `SequenceLinear` | `in` float, `inMin`/`inMax`/`numOut` cfg → `out1`..`out4` bool | staged sequencer: energises `numOut` boolean stages one at a time as `in` rises across `inMin..inMax`, first-on / last-off (`out1` leads) |
 | `CurveFit` | `in` float, `nPts` + `x1..x15`/`y1..y15` cfg → `out` float | piecewise-linear lookup: set the first `nPts` (x,y) breakpoints with **x ascending**; `out` interpolates linearly between the two surrounding points and clamps to `y1`/`y_nPts` outside the range. Edit the points in the property panel (the node shows the first rows + "N more"). Non-finite results are forced to 0. |
+
+### Psychrometric — moist air
+Calculates the state of moist air from a temperature and a relative humidity, metric or imperial. New in the version
+after 2.4.1. Typical uses: economizer by enthalpy, condensation protection of chilled ceilings, cooling tower setpoint,
+dehumidification.
+
+| Slot | Dir | Type | Default | Metric | Imperial | Meaning |
+| --- | --- | --- | --- | --- | --- | --- |
+| `temp` | in | float | 0 | °C | °F | Air temperature (dry bulb) |
+| `rh` | in | float | 50 | % | % | Relative humidity |
+| `imperial` | config | bool | false | false | true | Units of all slots of this object |
+| `altitude` | config | float | 0 | m | ft | Height of the site above sea level; sets the air pressure |
+| `dewPoint` | out | float | – | °C | °F | Below this surface temperature water condenses (below freezing: frost) |
+| `wetBulb` | out | float | – | °C | °F | Wet-bulb temperature |
+| `enthalpy` | out | float | – | kJ/kg | BTU/lb | Heat in the air, per kg or lb of dry air |
+| `humRatio` | out | float | – | g/kg | gr/lb | Water in the air, per kg or lb of dry air (7000 grains = 1 lb) |
+| `density` | out | float | – | kg/m³ | lb/ft³ | Density of the moist air |
+| `fault` | out | bool | – | | | Input or altitude out of range: the other outputs hold their last value |
+
+| `temp`, `rh`, at sea level | `dewPoint` | `wetBulb` | `enthalpy` | `humRatio` | `density` |
+| --- | --- | --- | --- | --- | --- |
+| 24 °C, 50 % | 12.9 | 17.1 | 47.8 | 9.3 | 1.18 |
+| 75 °F, 50 % | 55.1 | 62.6 | 28.1 | 64.7 | 0.0738 |
+
+- **Range:** −50 to 80 °C (−58 to 176 °F), altitude −500 to 5000 m (−1640 to 16404 ft). Humidity from −5 to 105 %
+  is accepted and limited to 1 to 100 %, because a sensor may read slightly past its ends.
+- **Sensor failure:** a failed `UniversalInput` holds its last value, so `fault` here stays false. Use the `fault` of the
+  sensors too.
+- **Do not compare metric with imperial enthalpy.** The two systems count from different zero points, so there is no
+  single factor between them. Use the same setting in all Psychrometric objects of a sheet.
+- **Match the sensor:** for `imperial`, the temperature sensor needs `units` °F (64).
+- The equations are those of the ASHRAE Handbook – Fundamentals, chapter Psychrometrics.
+
+**Economizer by enthalpy:** one object for the outdoor air and one for the return air. Subtract the outdoor `enthalpy`
+from the return `enthalpy`, and feed the result into a `Hysteresis` with `highLimit` 2 and `lowLimit` 0 (kJ/kg; 1 and 0 in
+BTU/lb). Its output allows free cooling.
+
+**Condensation protection:** add 2 °C (4 °F) to `dewPoint`, and take the `Maximum` of that and the chilled water setpoint.
 
 ### PID — proportional-integral-derivative controller
 Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in

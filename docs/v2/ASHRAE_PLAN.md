@@ -1,0 +1,132 @@
+# Plan: bringing ESP_Engine closer to the ASHRAE standards
+
+**Status:** 2026-12-31. Phase 1 is built. The other phases are proposals.
+
+**Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
+by default, and the page says clearly what is met and what is not.
+
+**Decided:** the controller has no clock. A BMS supervisor keeps the time and the schedules and writes them to a BACnet
+object. BACnet certification comes later.
+
+**Not the goal:** a claim of compliance. That covers the whole building design, and only the responsible engineer and
+the local authority can confirm it. The product will say "follows the control items below", never "ASHRAE compliant".
+
+## Where we are
+
+| Item | Today | Gap |
+| --- | --- | --- |
+| Heating and cooling apart (90.1) | 3 K in the fan coil and rooftop recipes, `Deadband` | Met; 90.1 asks for 5 °F, about 3 K [1] |
+| Off when unoccupied (90.1) | By the schedule of the supervisor, with setback | Schedule, holidays and optimum start must be set up in the supervisor. A lost supervisor is not noticed. |
+| Economizer (90.1) | Rooftop: off above 18 °C outdoors, `EconLimit`. AHU: only when outdoor air is 2 K cooler than return air. | The engineer must set the limit for the climate zone |
+| Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air | Not driven by the zones |
+| Fresh air (62.1) | Damper at least 20 %, `MinOutdoorAir`, a starting value | No airflow calculation, no measured airflow |
+| CO2 ventilation (62.1) | Works from a clear request | Limits are typed in, not derived |
+| Sequences (Guideline 36) | Simple PID and thermostat logic | No zone requests, no trim and respond, no fault detection |
+| BACnet (135) | BACnet/IP, profile B-ASC, see [PICS](PICS.md) | Not BTL tested; vendor ID 0 is a placeholder |
+
+## Phases
+
+Each phase can be released by itself. The order puts the largest gain for the least work first.
+
+### Phase 1: better defaults in the recipes (built)
+
+No firmware change.
+
+- 3 K between heating and cooling in the fan coil and rooftop recipes, and in the AI's rules for new applications.
+- `Occupied` is a BACnet value that the supervisor writes. A contact is still possible.
+- The AI adds the `BACnetServer` object, without which the BMS cannot reach the controller, and warns when it is missing.
+- Deadband, economizer limit and minimum outdoor air are BACnet values.
+- Every new application is metric or imperial, as the user chooses: 3 K or 5 °F between heating and cooling.
+- The AI says which values the engineer must set, and never says that a program complies with ASHRAE.
+- Tests: heating and cooling never run together between their setpoints, also when the BMS asks for a smaller deadband;
+  the BMS can change the limits; the unit runs before the schedule has been written.
+
+**Result:** 29 of 30 test requests right with DeepSeek V4.1 Flash, metric and imperial. The miss was a plan that did not ask
+about the fan speed; three repeats were right.
+
+### Phase 2: supervisor link
+
+Firmware and AI. The schedule itself stays in the supervisor.
+
+- **SupervisorOK** object: true while the supervisor keeps writing. When nothing was written for a set time, it raises
+  an alarm and the program uses a value that the user chose.
+- Occupied modes from the supervisor in one value: occupied, unoccupied, warm-up and cool-down. Outdoor air stays
+  closed during warm-up.
+- After-hours button: a local contact that asks for two more hours. It needs no time of day.
+- A guide for setting up the Schedule object of the supervisor.
+
+**Done when:** a lost supervisor, a controller restart and a changed schedule all give the right result, in tests and on
+an ESP32-S3.
+
+### Phase 3: ventilation by 62.1
+
+- **Ventilation** object: floor area, people, the two rates of the space type and the zone effectiveness go in; the
+  required outdoor airflow comes out: `(Rp × people + Ra × area) / Ez` [2].
+- The minimum damper follows an airflow sensor, or a position measured by the balancing contractor. The page shows a
+  warning until someone has entered that value.
+- CO2 ventilation works between the airflow for the area alone and the full design airflow.
+- The rates are typed in from the standard. We do not copy its table, because it is copyrighted.
+
+**Done when:** worked examples checked by an engineer give the same airflow, and the sensor-failure tests pass.
+
+### Phase 4: sequences after Guideline 36
+
+- Three recipes: cooling-only and reheat VAV box, single-zone variable-volume AHU, and multiple-zone AHU.
+- **TrimRespond** object: lowers a setpoint step by step while few zones ask for more, and raises it when they do [3].
+  It serves supply temperature and duct pressure.
+- VAV boxes on other ESP_Engine units send their requests over the network with the remote objects. A lost box counts
+  as no request and raises an alarm.
+- Size check first: the AHU recipe uses 74 of 128 objects today, so these functions must be single objects.
+
+**Done when:** each recipe is compared line by line with the guideline, every difference is written down, and an
+AHU with four boxes runs in simulation.
+
+### Phase 5: fault detection and an ASHRAE check
+
+- Alarms for a valve that leaks or does not open, heating and cooling at the same time, a supply temperature that
+  does not follow, and an economizer that does not work.
+- An **ASHRAE check** button lists each item as met, not met, or for the engineer to decide. It works without the AI.
+
+**Done when:** each fault is found in simulation, and a healthy unit gives no false alarm in a simulated week.
+
+### Phase 6: BACnet certification, later
+
+Until then the BACnet code keeps to ASHRAE 135, so that no redesign is needed.
+
+- Get a vendor ID from ASHRAE.
+- BTL certification needs a test by a recognized independent laboratory and covers all BACnet functions of the product
+  [4]. Ask for a price before any work.
+
+## What stays with people
+
+- **Engineer:** the edition that applies, climate zone, airflows, exceptions, and the final review.
+- **Balancing contractor:** measured airflow at the minimum damper position.
+- **Electrician:** smoke, freeze, gas and high-limit safeties wired in hardware.
+
+## Decisions needed
+
+| Question | Recommendation |
+| --- | --- |
+| Which editions? | The ones in your local code. If there are none, the newest. |
+| Which phase next? | 2: today a lost supervisor is not noticed. |
+| What should a unit do without its supervisor? | Run as occupied, with an alarm. |
+| Who reviews the numbers? | Name an engineer before phase 3. |
+
+## What must be checked in the published standards
+
+This plan was written without access to the standards themselves; they are sold by ASHRAE. Someone must check these
+in the edition that applies before they become defaults:
+
+- 90.1: deadband and its exceptions, setback temperatures, when optimum start is required, economizer limits by climate
+  zone, supply temperature and duct pressure reset, and when CO2 ventilation is required.
+- 62.1: rates, zone effectiveness, and the rules for CO2 control and for spaces that are empty for a short time.
+- Guideline 36: all setpoints, delays, and trim and respond values.
+
+## Sources
+
+These were read as search extracts, not in full.
+
+1. ASHRAE, [interpretation IC 90.1-2013-12](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20intepretations/ic-90.1-2013-12.pdf): the 5 °F deadband is for thermostats that control a zone, not for equipment controlled by supply air temperature.
+2. ASHRAE, [addendum s to 62.1-2016](https://www.ashrae.org/File%20Library/Technical%20Resources/Standards%20and%20Guidelines/Standards%20Addenda/62.1-2016/62_1_2016_s_20190726.pdf): the breathing-zone formula. The division by the zone effectiveness Ez is from general knowledge.
+3. ASHRAE, [addendum s to Guideline 36-2021](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/g36_2021_s_20240229.pdf): trim and respond.
+4. BACnet International, [BTL certification program](https://btl.org/btl-certification-program/).

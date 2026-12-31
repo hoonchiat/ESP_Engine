@@ -6,7 +6,18 @@ import { needsPlan } from "./plan.js";
 
 let know;                                                     // {rules, scripts, scriptRules, examples:{fcu,rtu,ahu}}
 export const setKnowledge = k => { know = k; };
-export const example = name => structuredClone(know.examples[name]);
+// The recipes are metric. "imperial" holds what differs: slots by object, scales of the sensors in the tests as [factor,
+// offset], and tests that need values of their own.
+export function example(name, units) {
+  const { imperial: im, ...ex } = structuredClone(know.examples[name]);
+  if (units !== "imperial") return ex;
+  for (const e of ex.edits) Object.assign(e.set, im.set[e.name]);
+  ex.tests = ex.tests.map(t => im.tests[t.name] || { ...t, steps: t.steps.map(s => ({ ...s, set: Object.fromEntries(Object.entries(s.set).map(([k, v]) => {
+    const [f, add] = im.scale[k] || [1, 0];
+    return [k, im.scale[k] && typeof v === "number" ? +(v * f + add).toFixed(1) : v];
+  })) })) });
+  return ex;
+}
 
 const WORDS = [
   ["ahu", /\bahu\b|air[- ]handl/i],
@@ -29,8 +40,8 @@ function catalogText() {
 
 const lines = list => list.map(x => JSON.stringify(x)).join("\n");
 
-export function systemText(request) {
-  const name = pickExample(request), ex = example(name);
+export function systemText(request, units) {
+  const name = pickExample(request), ex = example(name, units);
   return [know.rules.trim(), catalogText(),
     `# Worked example: ${ex.summary}\nIt passes every check. Adapt it to the request; do not copy parts the user does not need.\nedits:\n${lines(ex.edits)}\nOne of its tests:\n${JSON.stringify(ex.tests[0])}`,
   ].join("\n\n");
@@ -39,7 +50,7 @@ export function systemText(request) {
 // For the planning step: how to plan, the board and what a good application includes. Building needs far more.
 const section = title => { const t = know.rules.split(/^(?=# )/m).find(s => s.startsWith(`# ${title}\n`)); if (!t) throw new Error(`the rules have no section "${title}"`); return t.trim(); };
 export function planText() {
-  return [know.rules.split(/^# /m)[0].trim(), ...["Reply format", "Board", "What a good application includes"].map(section)].join("\n\n");
+  return [know.rules.split(/^# /m)[0].trim(), ...["Reply format", "Units", "Board", "What a good application includes"].map(section)].join("\n\n");
 }
 
 export function requestText(request, base) {

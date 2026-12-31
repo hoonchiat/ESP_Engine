@@ -2,20 +2,22 @@
 import "../src/node.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { applyEdits, emptyDraft } from "../src/draft.js";
 import { checkDraft } from "../src/check.js";
 import { runScenario } from "../src/simulate.js";
+import { example } from "../src/prompt.js";
+import { unitMistakes } from "../src/plan.js";
 import { layout, nodeHeight, NODE_W } from "../src/layout.js";
 
-for (const name of ["fcu", "rtu", "ahu"]) {
-  const ex = JSON.parse(readFileSync(new URL(`../knowledge/examples/${name}.json`, import.meta.url)));
+for (const units of ["metric", "imperial"]) for (const recipe of ["fcu", "rtu", "ahu"]) {
+  const ex = example(recipe, units), name = `${recipe} ${units}`;
   const { draft, errors } = applyEdits(emptyDraft(), ex.edits);
   test(`${name}: edits and checks are clean`, () => {
     assert.deepEqual(errors, []);
     const c = checkDraft(draft);
     assert.deepEqual(c.errors, []);
     assert.deepEqual(c.warnings, []);
+    assert.deepEqual(unitMistakes(draft, units), {});
   });
   test(`${name}: layout has no overlaps`, () => {
     const d = layout(structuredClone(draft));
