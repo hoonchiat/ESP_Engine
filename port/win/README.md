@@ -66,7 +66,7 @@ To check a build, with [Node.js](https://nodejs.org) installed:
 node port/win/tools/smoke.mjs build-win/web_engine.exe
 ```
 
-It uses its own empty data folder, so your saved program is not touched.
+It uses its own empty data folder, so your saved program is not touched. TCP port 8099 and UDP port 47899 must be free.
 
 After changing a file of the web page, run `python port/win/tools/gen_assets.py`.
 
@@ -132,7 +132,7 @@ until Ctrl+C.
 1. Start the program and open `http://127.0.0.1:8080/`.
 2. Press **AI**, open **Settings**, choose the AI service and enter your key.
    [OpenCode](../../docs/v2/AI_GUIDE.md#opencode-windows-version-only) is shown only at `127.0.0.1` or `localhost`.
-3. Ask for an application, such as "fan coil unit", choose the options and press **Build it**.
+3. Ask for an application, such as "fan coil unit", choose metric or imperial and the options and press **Build it**.
 4. Read the changes and the tests, then press **Put it live**.
 5. For a script, click **+ New script** and use the **AI** tab in the editor.
 6. Type terminal readings into the input blocks on the sheet and watch the outputs respond.

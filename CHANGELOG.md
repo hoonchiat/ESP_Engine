@@ -5,6 +5,29 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+- **Metric or imperial:** the page asks for every new AI application, before the AI starts. The recipes, setpoints, tests
+  and BACnet units follow the choice. See the [AI User Guide](docs/v2/AI_GUIDE.md#units).
+- **Psychrometric** object: dew point, wet bulb, enthalpy, humidity ratio and density from temperature and relative
+  humidity, metric or imperial, with the altitude of the site. See the
+  [Object Guide](docs/v2/OBJECT_GUIDE.md#psychrometric--moist-air).
+- BACnet unit kJ/kg dry air (149) in the `units` list.
+- [ASHRAE plan](docs/v2/ASHRAE_PLAN.md): what the recipes follow today and what is missing.
+
+### Changed
+- **A temperature sensor (`UniversalInput`) with `units` °F now reads °F.** Before, °F was only a label and the value stayed
+  in °C. If your program converts it itself, remove that conversion.
+- **AI applications take occupancy from the schedule of the BMS** through a BACnet value, unless you ask for a contact. They
+  include the `BACnetServer` object, and the page warns when it is missing.
+- AI applications keep heating and cooling 3 K (5 °F) apart. The deadband, the minimum outdoor air and the economizer limit
+  are BACnet values that an engineer can change.
+
+### Fixed
+- Applications built by the AI could not be reached by a BMS, because the `BACnetServer` object was missing.
+- Percentage setpoints in AI applications were labelled °C on BACnet.
+
 ## [2.4.1] — 2026-12-31
 
 ### Added

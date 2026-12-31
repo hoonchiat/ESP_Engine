@@ -1,6 +1,6 @@
 # Plan: bringing ESP_Engine closer to the ASHRAE standards
 
-**Status:** 2026-12-31. Phase 1 is built. The other phases are proposals.
+**Status:** 2026-12-31. Phase 1 is built and comes with the next release after 2.4.1. The other phases are proposals.
 
 **Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
 by default, and the page says clearly what is met and what is not.
@@ -17,7 +17,7 @@ the local authority can confirm it. The product will say "follows the control it
 | --- | --- | --- |
 | Heating and cooling apart (90.1) | 3 K in the fan coil and rooftop recipes, `Deadband` | Met; 90.1 asks for 5 °F, about 3 K [1] |
 | Off when unoccupied (90.1) | By the schedule of the supervisor, with setback | Schedule, holidays and optimum start must be set up in the supervisor. A lost supervisor is not noticed. |
-| Economizer (90.1) | Rooftop: off above 18 °C outdoors, `EconLimit`. AHU: only when outdoor air is 2 K cooler than return air. | The engineer must set the limit for the climate zone |
+| Economizer (90.1) | Rooftop: off above 18 °C outdoors, `EconLimit`. AHU: only when outdoor air is 2 K cooler than return air, or by enthalpy on request. | The engineer must set the limit for the climate zone |
 | Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air | Not driven by the zones |
 | Fresh air (62.1) | Damper at least 20 %, `MinOutdoorAir`, a starting value | No airflow calculation, no measured airflow |
 | CO2 ventilation (62.1) | Works from a clear request | Limits are typed in, not derived |
@@ -30,19 +30,20 @@ Each phase can be released by itself. The order puts the largest gain for the le
 
 ### Phase 1: better defaults in the recipes (built)
 
-No firmware change.
+The recipes need no new firmware; °F readings and the Psychrometric object do.
 
 - 3 K between heating and cooling in the fan coil and rooftop recipes, and in the AI's rules for new applications.
 - `Occupied` is a BACnet value that the supervisor writes. A contact is still possible.
 - The AI adds the `BACnetServer` object, without which the BMS cannot reach the controller, and warns when it is missing.
 - Deadband, economizer limit and minimum outdoor air are BACnet values.
 - Every new application is metric or imperial, as the user chooses: 3 K or 5 °F between heating and cooling.
+- The `Psychrometric` object makes an economizer by enthalpy possible, on request. The recipes compare temperatures.
 - The AI says which values the engineer must set, and never says that a program complies with ASHRAE.
 - Tests: heating and cooling never run together between their setpoints, also when the BMS asks for a smaller deadband;
   the BMS can change the limits; the unit runs before the schedule has been written.
 
 **Result:** 29 of 30 test requests right with DeepSeek V4.1 Flash, metric and imperial. The miss was a plan that did not ask
-about the fan speed; three repeats were right.
+about the fan speed; three repeats were right. The enthalpy economizer, added later, was right 3 times out of 3.
 
 ### Phase 2: supervisor link
 

@@ -17,7 +17,7 @@ New in 2.4: the AI [uses fewer tokens](docs/v2/AI_GUIDE.md#use-fewer-tokens) and
 with its own inputs, outputs and saved settings, in an editor beside the wiresheet, or let the [AI in that editor](docs/v2/SCRIPT_GUIDE.md#10-let-the-ai-write-it) write it.
 
 Describe an HVAC application or a change in plain words, and the
-**[AI builds it on the wiresheet](agent/README.md)**. You read the changes and the tests,
+**[AI builds it on the wiresheet](agent/README.md)**, in metric or imperial units. You read the changes and the tests,
 then put it live without restarting the engine.
 
 The same engine and web page also run on a Windows PC, with no hardware.
@@ -48,6 +48,7 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[Security](docs/v2/SECURITY.md)** — trust model, hardening, and deployment guidance.
 - **[Device Token Guide](docs/v2/DEVICE_TOKEN_GUIDE.md)** — plain-language, step-by-step
   setup for locking a unit with a shared token.
+- **[ASHRAE plan](docs/v2/ASHRAE_PLAN.md)** — what the AI's applications follow today, and what is planned.
 - **[Changelog](CHANGELOG.md)** — version history.
 - **[AI_wiresheet](agent/README.md)** — describe an application and the AI builds it.
 - **[Windows program](port/win/README.md)** — run it on a PC, or build it.
