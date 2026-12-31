@@ -355,13 +355,71 @@ static void ev_curve(obj_inst_t *o, float dt) {
     #undef CY
     o->slots[1].v.f = out;
 }
+static float not_neg(float v) { return v > 0.0f && v < 1e9f ? v : 0.0f; }      // 0 for NaN too
+// ---- Trim and respond (Guideline 36): a setpoint moves in steps by the requests of the zones ----
+// slots: enable,requests,start,min,max,delayMin,stepMin,ignore,trim,respond,respondMax,out
+// state: setpoint, seconds in this wait, 0 = off, 1 = first delay, 2 = stepping
+static void ev_trim(obj_inst_t *o, float dt) {
+    float lo = o->slots[3].v.f, hi = o->slots[4].v.f, req = o->slots[1].v.f;
+    if (!o->slots[0].v.b || !(o->state[2] > 0.5f)) {
+        o->state[0] = o->slots[2].v.f; o->state[1] = 0; o->state[2] = o->slots[0].v.b ? 1.0f : 0.0f;
+    } else {
+        o->state[1] += dt;
+        float wait = (o->state[2] < 1.5f ? o->slots[5].v.f : o->slots[6].v.f) * 60.0f;
+        if (!(wait >= 1.0f)) wait = 1.0f;                       // also for NaN
+        if (o->state[1] >= wait) {
+            float step = o->slots[8].v.f, over = req - o->slots[7].v.f, most = fabsf(o->slots[10].v.f);
+            if (over > 0.0f) {
+                float add = o->slots[9].v.f * over;
+                if (most > 0.0f && fabsf(add) > most) add = add < 0.0f ? -most : most;
+                step += add;
+            }
+            o->state[0] += step; o->state[1] = 0; o->state[2] = 2.0f;
+        }
+    }
+    float v = o->state[0];
+    if (!(v >= lo)) v = lo;
+    if (v > hi) v = hi;
+    o->state[0] = v;                                            // it never runs on beyond a limit
+    o->slots[11].v.f = v;
+}
+// What a VAV box asks of its air handler: colder air and more duct pressure (Guideline 36).
+// slots: enable,temp,coolSP,coolLoop,flow,flowOK,flowSP,damper,importance,high,medium,tempSec,pressSec,tempReq,pressReq
+// state: seconds above medium, above high, short of air (70 %), very short (50 %), bits: 1 = loop full, 2 = damper open
+static void ev_zonereq(obj_inst_t *o, float dt) {
+    if (!o->slots[0].v.b) { memset(o->state, 0, sizeof o->state); o->slots[13].v.f = o->slots[14].v.f = 0; return; }
+    float over = o->slots[1].v.f - o->slots[2].v.f, loop = o->slots[3].v.f, open = o->slots[7].v.f;
+    float flow = o->slots[4].v.f, want = o->slots[6].v.f, k = not_neg(o->slots[8].v.f);
+    int bits = whole(o->state[4]);
+    if (loop > 95.0f) bits |= 1; else if (!(loop >= 85.0f)) bits &= ~1;
+    if (open > 95.0f) bits |= 2; else if (!(open >= 85.0f)) bits &= ~2;
+    o->state[4] = (float)bits;
+    bool air = o->slots[5].v.b && want > 0.0f && open > 95.0f;  // a failed flow sensor leaves the damper to judge by
+    const bool on[4] = { loop > 95.0f && over >= o->slots[10].v.f, loop > 95.0f && over >= o->slots[9].v.f,
+                         air && flow < 0.7f * want, air && flow < 0.5f * want };
+    for (int i = 0; i < 4; i++) o->state[i] = !on[i] ? 0.0f : o->state[i] < 1e6f ? o->state[i] + dt : o->state[i];
+    float ts = o->slots[11].v.f, ps = o->slots[12].v.f;
+    o->slots[13].v.f = k * (on[1] && o->state[1] >= ts ? 3.0f : on[0] && o->state[0] >= ts ? 2.0f : (bits & 1) ? 1.0f : 0.0f);
+    o->slots[14].v.f = k * (on[3] && o->state[3] >= ps ? 3.0f : on[2] && o->state[2] >= ps ? 2.0f : (bits & 2) ? 1.0f : 0.0f);
+}
+// The requests of up to four boxes, added up. A box that is not reachable counts as none, and is reported after lostSec.
+// slots: temp1,press1,ok1 .. temp4,press4,ok4,tempMore,pressMore,lostMore,lostSec,tempReq,pressReq,lost
+static void ev_reqtotal(obj_inst_t *o, float dt) {
+    float t = not_neg(o->slots[12].v.f), p = not_neg(o->slots[13].v.f);
+    bool lost = o->slots[14].v.b;
+    for (int i = 0; i < 4; i++) {
+        if (o->slots[3 * i + 2].v.b) { t += not_neg(o->slots[3 * i].v.f); p += not_neg(o->slots[3 * i + 1].v.f); o->state[i] = 0; continue; }
+        if (o->state[i] < 1e6f) o->state[i] += dt;
+        if (!(o->state[i] < o->slots[15].v.f)) lost = true;
+    }
+    o->slots[16].v.f = t; o->slots[17].v.f = p; o->slots[18].v.b = lost;
+}
 // ---- Ventilation: outdoor airflow of one zone and the damper position for it (the method of ASHRAE 62.1) ----
 // (perPerson * people + perArea * area) / ez, or givenFlow when an engineer calculated it. With CO2 limits the flow
 // moves between the part for the area alone and the full flow; anything doubtful gives the full flow. The damper
 // positions are measured on site. Units are those of the rates: L/s and m2, or CFM and ft2.
 // slots: occupied,designPos,co2,co2OK,area,people,perPerson,perArea,ez,givenFlow,imperial,measured,areaPos,co2Low,co2High,
 //        flow,ready,position,designFlow,areaFlow
-static float not_neg(float v) { return v > 0.0f && v < 1e9f ? v : 0.0f; }      // 0 for NaN too
 static void ev_vent(obj_inst_t *o, float dt) { (void)dt;
     float ez = o->slots[8].v.f, given = not_neg(o->slots[9].v.f), co2 = o->slots[2].v.f, lo = o->slots[13].v.f, hi = o->slots[14].v.f;
     if (!(ez > 0.0f)) ez = 1.0f;
@@ -734,6 +792,25 @@ static const slot_def_t sd_vent[]  = {{"occupied",DIR_IN,VT_BOOL,1},{"designPos"
                                       {"flow",DIR_OUT,VT_FLOAT,0},{"ready",DIR_OUT,VT_BOOL,0},
                                       {"position",DIR_OUT,VT_FLOAT,0},{"designFlow",DIR_OUT,VT_FLOAT,0},
                                       {"areaFlow",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_trim[]  = {{"enable",DIR_IN,VT_BOOL,1},{"requests",DIR_IN,VT_FLOAT,0},
+                                      {"start",DIR_CONFIG,VT_FLOAT,0},{"min",DIR_CONFIG,VT_FLOAT,0},{"max",DIR_CONFIG,VT_FLOAT,100},
+                                      {"delayMin",DIR_CONFIG,VT_FLOAT,10},{"stepMin",DIR_CONFIG,VT_FLOAT,2},
+                                      {"ignore",DIR_CONFIG,VT_FLOAT,2},{"trim",DIR_CONFIG,VT_FLOAT,0},
+                                      {"respond",DIR_CONFIG,VT_FLOAT,0},{"respondMax",DIR_CONFIG,VT_FLOAT,0},
+                                      {"out",DIR_OUT,VT_FLOAT,0}};
+static const slot_def_t sd_zonereq[]={{"enable",DIR_IN,VT_BOOL,1},{"temp",DIR_IN,VT_FLOAT,0},{"coolSP",DIR_IN,VT_FLOAT,0},
+                                      {"coolLoop",DIR_IN,VT_FLOAT,0},{"flow",DIR_IN,VT_FLOAT,0},{"flowOK",DIR_IN,VT_BOOL,1},
+                                      {"flowSP",DIR_IN,VT_FLOAT,0},{"damper",DIR_IN,VT_FLOAT,0},
+                                      {"importance",DIR_CONFIG,VT_FLOAT,1},{"high",DIR_CONFIG,VT_FLOAT,3},
+                                      {"medium",DIR_CONFIG,VT_FLOAT,2},{"tempSec",DIR_CONFIG,VT_FLOAT,120},
+                                      {"pressSec",DIR_CONFIG,VT_FLOAT,60},
+                                      {"tempReq",DIR_OUT,VT_FLOAT,0},{"pressReq",DIR_OUT,VT_FLOAT,0}};
+#define BOX(n) {"temp" n,DIR_IN,VT_FLOAT,0},{"press" n,DIR_IN,VT_FLOAT,0},{"ok" n,DIR_IN,VT_BOOL,1}
+static const slot_def_t sd_reqtotal[]={BOX("1"),BOX("2"),BOX("3"),BOX("4"),
+                                      {"tempMore",DIR_IN,VT_FLOAT,0},{"pressMore",DIR_IN,VT_FLOAT,0},{"lostMore",DIR_IN,VT_BOOL,0},
+                                      {"lostSec",DIR_CONFIG,VT_FLOAT,60},
+                                      {"tempReq",DIR_OUT,VT_FLOAT,0},{"pressReq",DIR_OUT,VT_FLOAT,0},{"lost",DIR_OUT,VT_BOOL,0}};
+#undef BOX
 static const slot_def_t sd_psychro[] = {{"temp",DIR_IN,VT_FLOAT,0},{"rh",DIR_IN,VT_FLOAT,50},
                                       {"imperial",DIR_CONFIG,VT_BOOL,0},{"altitude",DIR_CONFIG,VT_FLOAT,0},
                                       {"dewPoint",DIR_OUT,VT_FLOAT,0},{"wetBulb",DIR_OUT,VT_FLOAT,0},
@@ -889,6 +966,9 @@ static const obj_type_t TYPES[] = {
     {"CurveFit",     CAT_CONTROL,33, sd_curve,  ev_curve,  NULL,      NULL  },
     {"Psychrometric",CAT_CONTROL,10, sd_psychro,ev_psychro,NULL,      NULL  },
     {"Ventilation",  CAT_CONTROL,20, sd_vent,   ev_vent,   NULL,      NULL  },
+    {"ZoneRequests", CAT_CONTROL,15, sd_zonereq,ev_zonereq,NULL,      NULL  },
+    {"RequestTotal", CAT_CONTROL,19, sd_reqtotal,ev_reqtotal,NULL,    NULL  },
+    {"TrimRespond",  CAT_CONTROL,12, sd_trim,   ev_trim,   NULL,      NULL  },
     // -- Loop & dynamics (kept) --
     {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },

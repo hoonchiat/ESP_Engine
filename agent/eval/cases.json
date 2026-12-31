@@ -5927,5 +5927,1255 @@
     }
    }
   ]
+ },
+ {
+  "id": "create-vav-reheat",
+  "from": "vav",
+  "request": "VAV box with electric reheat, build it. Room temperature 10k type 2 on UI1, discharge air temperature 10k type 2 on UI2, airflow sensor 0-10 V = 0-500 L/s on UI3. Damper on AO1, reheat 0-100 % on AO2. Minimum airflow 60 L/s, cooling airflow 300 L/s, heating airflow 150 L/s. Room setpoint 22 C at AV0, 3 K between heating and cooling. Occupancy from the BMS on multi-state value MSV0. The damper controls the airflow. Reheat only while the measured airflow is above 40 L/s, and never when the discharge sensor has failed. Damper closed when unoccupied. Any failed sensor raises the alarm on DO1. The air handler is another ESP_Engine and reads the requests of this box from an object named Requests. Metric.",
+  "tests": [
+   {
+    "name": "hot",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 28,
+       "UI2": 14,
+       "UI3": 100,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 1800,
+      "is": {
+       "AO1": ">90",
+       "AO2": 0,
+       "Requests.tempReq": 3,
+       "Requests.pressReq": 3,
+       "DO1": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "satisfied",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 22,
+       "UI2": 14,
+       "UI3": 60,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 400,
+      "is": {
+       "AO1": "<20",
+       "AO2": 0,
+       "Requests.tempReq": 0,
+       "Requests.pressReq": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "cold",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 17,
+       "UI2": 14,
+       "UI3": 60,
+       "MSV0": 1
+      }
+     },
+     {
+      "t": 1800,
+      "set": {
+       "UI3": 10
+      }
+     },
+     {
+      "t": 2100,
+      "set": {
+       "UI3": 60
+      }
+     },
+     {
+      "t": 3900,
+      "set": {
+       "UI2": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 1790,
+      "is": {
+       "AO2": ">50"
+      }
+     },
+     {
+      "t": 2090,
+      "is": {
+       "AO2": 0
+      }
+     },
+     {
+      "t": 3890,
+      "is": {
+       "AO2": ">50"
+      }
+     },
+     {
+      "t": 4000,
+      "is": {
+       "AO2": 0,
+       "DO1": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "unoccupied",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 22,
+       "UI2": 14,
+       "UI3": 0,
+       "MSV0": 2
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "AO1": 0,
+       "AO2": 0,
+       "Requests.tempReq": 0
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "update",
+    "name": "RoomSetpoint",
+    "set": {
+     "relinqDef": 22
+    }
+   },
+   {
+    "op": "update",
+    "name": "MinFlow",
+    "set": {
+     "relinqDef": 60
+    }
+   },
+   {
+    "op": "update",
+    "name": "FlowSP",
+    "set": {
+     "a": 300,
+     "b": 150
+    }
+   },
+   {
+    "op": "add",
+    "name": "AlarmOutput",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "in16": "@AnyAlarm"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-ahu-vav",
+  "from": "vavahu",
+  "request": "Variable volume AHU for two VAV boxes, build it. Supply air UI1, mixed air UI3, outdoor air UI4, return air UI2, all 10k type 2. Duct pressure 0-10 V = 0-500 Pa on UI5. Supply fan status UI6 (closed = running), freezestat UI7 and smoke UI8 (normally closed). Chilled water valve AO1, hot water valve AO2, outdoor damper AO3, supply fan speed AO4, supply fan start DO1, alarm DO2. No return fan. Occupancy from the BMS on MSV0. The boxes are other ESP_Engine controllers and send their requests: name the remote inputs Box1Temp, Box1Press, Box2Temp and Box2Press. Trim and respond: duct pressure setpoint at AV1, starts at 100 Pa, 25 to 200 Pa, trim 10 Pa, respond 15 Pa per request, at most 30 Pa, ignore 1 request. Supply air setpoint at AV0, starts at 18 C, 13 to 18 C, trim 0.1 K, respond 0.2 K per request, at most 0.6 K, ignore no request; no reset by outdoor temperature. Wait 10 minutes after the fan start, then a step every 2 minutes. A box that is lost counts as no request and raises the alarm. If the duct pressure sensor fails, run the fan at 50 %. Free cooling when outdoor air is 2 K colder than return air, minimum outdoor damper 20 %. Metric.",
+  "tests": [
+   {
+    "name": "no requests",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 10,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 500,
+      "is": {
+       "AV1": 100,
+       "AV0": 18,
+       "DO1": true,
+       "DO2": false
+      }
+     },
+     {
+      "t": 4000,
+      "is": {
+       "AV1": 25,
+       "AV0": 18
+      }
+     }
+    ]
+   },
+   {
+    "name": "requests",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 10,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "MSV0": 1,
+       "Box1Temp": 3,
+       "Box1Press": 3,
+       "Box2Press": 2
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 660,
+      "is": {
+       "AV1": "118..122",
+       "AV0": "17.4..17.6"
+      }
+     },
+     {
+      "t": 6000,
+      "is": {
+       "AV1": 200,
+       "AV0": 13
+      }
+     }
+    ]
+   },
+   {
+    "name": "lost box",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 10,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "MSV0": 1,
+       "Box1Temp": 3,
+       "Box1Press": 3
+      }
+     },
+     {
+      "t": 1500,
+      "set": {
+       "Box1Temp": "lost",
+       "Box1Press": "lost"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 1490,
+      "is": {
+       "DO2": false,
+       "AV1": ">120"
+      }
+     },
+     {
+      "t": 1900,
+      "is": {
+       "DO2": true,
+       "DO1": true
+      }
+     },
+     {
+      "t": 9000,
+      "is": {
+       "AV1": 25,
+       "AV0": 18
+      }
+     }
+    ]
+   },
+   {
+    "name": "fan speed",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 10,
+       "UI5": 20,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "MSV0": 1
+      }
+     },
+     {
+      "t": 300,
+      "set": {
+       "UI5": 300
+      }
+     },
+     {
+      "t": 900,
+      "set": {
+       "UI5": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 290,
+      "is": {
+       "AO4": ">60"
+      }
+     },
+     {
+      "t": 890,
+      "is": {
+       "AO4": "<30"
+      }
+     },
+     {
+      "t": 960,
+      "is": {
+       "AO4": 50,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "safeties",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 10,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "MSV0": 1
+      }
+     },
+     {
+      "t": 100,
+      "set": {
+       "UI7": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 150,
+      "is": {
+       "DO1": false,
+       "AO3": 0,
+       "AO2": 100,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "unoccupied",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 16,
+       "UI2": 23,
+       "UI3": 20,
+       "UI4": 10,
+       "UI5": 100,
+       "UI6": true,
+       "UI7": true,
+       "UI8": true,
+       "MSV0": 2
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 200,
+      "is": {
+       "DO1": false,
+       "AO1": 0,
+       "AO2": 0,
+       "AO3": 0,
+       "AO4": 0
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "remove",
+    "name": "DuctOK"
+   },
+   {
+    "op": "remove",
+    "name": "DuctHigh"
+   },
+   {
+    "op": "remove",
+    "name": "DuctTrip"
+   },
+   {
+    "op": "remove",
+    "name": "DuctClear"
+   },
+   {
+    "op": "remove",
+    "name": "AirSafe"
+   },
+   {
+    "op": "remove",
+    "name": "OutdoorFlow"
+   },
+   {
+    "op": "remove",
+    "name": "FlowOn"
+   },
+   {
+    "op": "remove",
+    "name": "FlowPID"
+   },
+   {
+    "op": "remove",
+    "name": "FixedMinimum"
+   },
+   {
+    "op": "remove",
+    "name": "NotReady"
+   },
+   {
+    "op": "remove",
+    "name": "MinPosition"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnFanStatus"
+   },
+   {
+    "op": "remove",
+    "name": "NoReturnFlow"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnNotProven"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnFanFail"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnRatio"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnTrack"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnSpeedCmd"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnFanSpeed"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnFanStart"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnDamper"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnDamperCmd"
+   },
+   {
+    "op": "remove",
+    "name": "FilterPressure"
+   },
+   {
+    "op": "remove",
+    "name": "FilterDirty"
+   },
+   {
+    "op": "remove",
+    "name": "FilterAlarm"
+   },
+   {
+    "op": "remove",
+    "name": "Box3Temp"
+   },
+   {
+    "op": "remove",
+    "name": "Box3Press"
+   },
+   {
+    "op": "remove",
+    "name": "Box4Temp"
+   },
+   {
+    "op": "remove",
+    "name": "Box4Press"
+   },
+   {
+    "op": "remove",
+    "name": "FlowSensorBad"
+   },
+   {
+    "op": "remove",
+    "name": "OutdoorReset"
+   },
+   {
+    "op": "remove",
+    "name": "FanAlarm"
+   },
+   {
+    "op": "remove",
+    "name": "Alarm2"
+   },
+   {
+    "op": "update",
+    "name": "DuctPressure",
+    "set": {
+     "ch": 5,
+     "aiInst": 4,
+     "scaleHigh": 500
+    }
+   },
+   {
+    "op": "update",
+    "name": "SupplyFanStatus",
+    "set": {
+     "ch": 6
+    }
+   },
+   {
+    "op": "update",
+    "name": "FreezeOK",
+    "set": {
+     "ch": 7,
+     "biInst": 6
+    }
+   },
+   {
+    "op": "update",
+    "name": "SmokeOK",
+    "set": {
+     "ch": 8,
+     "biInst": 7
+    }
+   },
+   {
+    "op": "update",
+    "name": "SafetyOK",
+    "set": {
+     "a": "@SmokeOK"
+    }
+   },
+   {
+    "op": "update",
+    "name": "AirTrip",
+    "set": {
+     "a": "@SmokeOK"
+    }
+   },
+   {
+    "op": "update",
+    "name": "SupplyTarget",
+    "set": {
+     "whenFalse": "@TempReset"
+    }
+   },
+   {
+    "op": "update",
+    "name": "SupplySetpoint",
+    "set": {
+     "relinqDef": 18
+    }
+   },
+   {
+    "op": "update",
+    "name": "DamperRun",
+    "set": {
+     "b": "@Ventilation.position"
+    }
+   },
+   {
+    "op": "update",
+    "name": "PressReset",
+    "set": {
+     "start": 100,
+     "max": 200,
+     "trim": -10,
+     "respondMax": 30
+    }
+   },
+   {
+    "op": "update",
+    "name": "FanSpeed",
+    "set": {
+     "whenTrue": 50
+    }
+   },
+   {
+    "op": "update",
+    "name": "SupplyFanSpeed",
+    "set": {
+     "ch": 4,
+     "aoInst": 3
+    }
+   },
+   {
+    "op": "update",
+    "name": "AlarmOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1
+    }
+   },
+   {
+    "op": "update",
+    "name": "LinkAlarm",
+    "set": {
+     "b": "@DuctPressure.fault"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Alarm1",
+    "set": {
+     "b": "@FanFail"
+    }
+   },
+   {
+    "op": "update",
+    "name": "UnitAlarm",
+    "set": {
+     "b": "@SensorAlarm"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Requests",
+    "set": {
+     "temp3": null,
+     "temp4": null,
+     "press3": null,
+     "press4": null,
+     "ok3": null,
+     "ok4": null
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-vavahu-boxes",
+  "base": "vavahu",
+  "keep": [
+   "Requests: colder supply air and more duct pressure",
+   "High duct pressure stops the fans and latches",
+   "Unoccupied is off"
+  ],
+  "request": "Two more VAV boxes were added, 5 and 6. Read their requests too: name the remote inputs Box5Temp, Box5Press, Box6Temp and Box6Press.",
+  "tests": [
+   {
+    "name": "new boxes count",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "SupplyTemp": 16,
+       "ReturnTemp": 23,
+       "MixedTemp": 20,
+       "OutdoorTemp": 10,
+       "FilterPressure": 100,
+       "SupplyFanStatus": true,
+       "ReturnFanStatus": true,
+       "FreezeOK": true,
+       "SmokeOK": true,
+       "DuctOK": true,
+       "DuctPressure": 60,
+       "OutdoorFlow": 800,
+       "Box5Press": 3,
+       "Box6Temp": 3
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 3000,
+      "is": {
+       "PressSetpoint": ">200",
+       "TempReset": 13
+      }
+     }
+    ]
+   },
+   {
+    "name": "old boxes still count",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "SupplyTemp": 16,
+       "ReturnTemp": 23,
+       "MixedTemp": 20,
+       "OutdoorTemp": 10,
+       "FilterPressure": 100,
+       "SupplyFanStatus": true,
+       "ReturnFanStatus": true,
+       "FreezeOK": true,
+       "SmokeOK": true,
+       "DuctOK": true,
+       "DuctPressure": 60,
+       "OutdoorFlow": 800,
+       "Box4Press": 3,
+       "Box1Temp": 3
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 3000,
+      "is": {
+       "PressSetpoint": ">200",
+       "TempReset": 13
+      }
+     }
+    ]
+   },
+   {
+    "name": "a lost new box",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "SupplyTemp": 16,
+       "ReturnTemp": 23,
+       "MixedTemp": 20,
+       "OutdoorTemp": 10,
+       "FilterPressure": 100,
+       "SupplyFanStatus": true,
+       "ReturnFanStatus": true,
+       "FreezeOK": true,
+       "SmokeOK": true,
+       "DuctOK": true,
+       "DuctPressure": 60,
+       "OutdoorFlow": 800,
+       "Box6Press": 3
+      }
+     },
+     {
+      "t": 900,
+      "set": {
+       "Box6Temp": "lost",
+       "Box6Press": "lost"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 890,
+      "is": {
+       "AlarmOutput": false
+      }
+     },
+     {
+      "t": 1100,
+      "is": {
+       "AlarmOutput": true
+      }
+     },
+     {
+      "t": 5000,
+      "is": {
+       "PressSetpoint": 25
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "Box5Temp",
+    "type": "RemoteAnalogInput"
+   },
+   {
+    "op": "add",
+    "name": "Box5Press",
+    "type": "RemoteAnalogInput"
+   },
+   {
+    "op": "add",
+    "name": "Box6Temp",
+    "type": "RemoteAnalogInput"
+   },
+   {
+    "op": "add",
+    "name": "Box6Press",
+    "type": "RemoteAnalogInput"
+   },
+   {
+    "op": "add",
+    "name": "MoreRequests",
+    "type": "RequestTotal",
+    "set": {
+     "temp1": "@Box5Temp",
+     "press1": "@Box5Press",
+     "ok1": "@Box5Temp.online",
+     "temp2": "@Box6Temp",
+     "press2": "@Box6Press",
+     "ok2": "@Box6Temp.online"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Requests",
+    "set": {
+     "tempMore": "@MoreRequests.tempReq",
+     "pressMore": "@MoreRequests.pressReq",
+     "lostMore": "@MoreRequests.lost"
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-ahu-single-zone",
+  "from": "szvav",
+  "request": "Single zone AHU with a variable speed fan, no outdoor air, build it. Supply air UI1 and room UI2, both 10k type 2, supply fan status UI3 (closed = running). Fan start DO1, fan speed AO1, chilled water valve AO2, hot water valve AO3, alarm DO2. Occupancy from the BMS on MSV0. Cool above 24.5 C, heat below 21.5 C. More cooling first lowers the supply air setpoint from 23 C to 13 C at the lowest fan speed of 40 %, and then raises the fan speed to 100 %. Heating the same way: supply air up to 32 C first, then the fan up to 80 %. Fan failure after 30 s without status. When the room or the supply sensor fails, close both valves and raise the alarm. Metric.",
+  "tests": [
+   {
+    "name": "cooling",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 20,
+       "UI2": 27.5,
+       "UI3": true,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 3000,
+      "is": {
+       "AO1": 100,
+       "AO2": ">80",
+       "AO3": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "heating",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 20,
+       "UI2": 18.5,
+       "UI3": true,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 3000,
+      "is": {
+       "AO1": 80,
+       "AO3": ">80",
+       "AO2": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "satisfied",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 22.8,
+       "UI2": 23,
+       "UI3": true,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 600,
+      "is": {
+       "AO1": 40,
+       "DO1": true,
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "room sensor",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 20,
+       "UI2": 27.5,
+       "UI3": true,
+       "MSV0": 1
+      }
+     },
+     {
+      "t": 1000,
+      "set": {
+       "UI2": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 1100,
+      "is": {
+       "AO2": 0,
+       "AO3": 0,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "fan failure",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 20,
+       "UI2": 27.5,
+       "UI3": false,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 60,
+      "is": {
+       "DO1": false,
+       "AO2": 0,
+       "DO2": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "unoccupied",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 20,
+       "UI2": 27.5,
+       "UI3": true,
+       "MSV0": 2
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 300,
+      "is": {
+       "DO1": false,
+       "AO1": 0,
+       "AO2": 0,
+       "AO3": 0
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "remove",
+    "name": "MixedTemp"
+   },
+   {
+    "op": "remove",
+    "name": "OutdoorTemp"
+   },
+   {
+    "op": "remove",
+    "name": "FilterPressure"
+   },
+   {
+    "op": "remove",
+    "name": "FreezeOK"
+   },
+   {
+    "op": "remove",
+    "name": "SmokeOK"
+   },
+   {
+    "op": "remove",
+    "name": "FreezeNow"
+   },
+   {
+    "op": "remove",
+    "name": "FreezeTrip"
+   },
+   {
+    "op": "remove",
+    "name": "FreezeClear"
+   },
+   {
+    "op": "remove",
+    "name": "SafetyOK"
+   },
+   {
+    "op": "remove",
+    "name": "RunCall"
+   },
+   {
+    "op": "remove",
+    "name": "MinPosLowSpeed"
+   },
+   {
+    "op": "remove",
+    "name": "MinPosHighSpeed"
+   },
+   {
+    "op": "remove",
+    "name": "MinPosition"
+   },
+   {
+    "op": "remove",
+    "name": "OutdoorMargin"
+   },
+   {
+    "op": "remove",
+    "name": "OutdoorCooler"
+   },
+   {
+    "op": "remove",
+    "name": "EconSensorBad"
+   },
+   {
+    "op": "remove",
+    "name": "EconBlocked"
+   },
+   {
+    "op": "remove",
+    "name": "EconAllowed"
+   },
+   {
+    "op": "remove",
+    "name": "EconOK"
+   },
+   {
+    "op": "remove",
+    "name": "EconLocked"
+   },
+   {
+    "op": "remove",
+    "name": "EconEnable"
+   },
+   {
+    "op": "remove",
+    "name": "EconPID"
+   },
+   {
+    "op": "remove",
+    "name": "MixedLowLimit"
+   },
+   {
+    "op": "remove",
+    "name": "EconLimited"
+   },
+   {
+    "op": "remove",
+    "name": "Ventilation"
+   },
+   {
+    "op": "remove",
+    "name": "DamperRun"
+   },
+   {
+    "op": "remove",
+    "name": "DamperCmd"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnDamperCmd"
+   },
+   {
+    "op": "remove",
+    "name": "EconFull"
+   },
+   {
+    "op": "remove",
+    "name": "CoolAllowed"
+   },
+   {
+    "op": "remove",
+    "name": "CoolEnable"
+   },
+   {
+    "op": "remove",
+    "name": "HeatCmd"
+   },
+   {
+    "op": "remove",
+    "name": "FilterDirty"
+   },
+   {
+    "op": "remove",
+    "name": "OutdoorDamper"
+   },
+   {
+    "op": "remove",
+    "name": "ReturnDamper"
+   },
+   {
+    "op": "remove",
+    "name": "SmokeTrip"
+   },
+   {
+    "op": "remove",
+    "name": "TripAlarm"
+   },
+   {
+    "op": "remove",
+    "name": "SensorAlarm"
+   },
+   {
+    "op": "remove",
+    "name": "FilterAlarm"
+   },
+   {
+    "op": "remove",
+    "name": "Alarm2"
+   },
+   {
+    "op": "update",
+    "name": "SupplyFanStatus",
+    "set": {
+     "ch": 3,
+     "biInst": 2
+    }
+   },
+   {
+    "op": "update",
+    "name": "FanCmd",
+    "set": {
+     "a": "@Schedule.run"
+    }
+   },
+   {
+    "op": "update",
+    "name": "CoolPID",
+    "set": {
+     "enable": "@ControlOK"
+    }
+   },
+   {
+    "op": "update",
+    "name": "ChilledWaterValve",
+    "set": {
+     "ch": 2
+    }
+   },
+   {
+    "op": "update",
+    "name": "HotWaterValve",
+    "set": {
+     "ch": 3,
+     "in16": "@HeatPID"
+    }
+   },
+   {
+    "op": "update",
+    "name": "SupplyFanSpeed",
+    "set": {
+     "ch": 1
+    }
+   },
+   {
+    "op": "update",
+    "name": "AirSensorBad",
+    "set": {
+     "b": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "update",
+    "name": "Alarm1",
+    "set": {
+     "a": "@AirSensorBad"
+    }
+   },
+   {
+    "op": "update",
+    "name": "UnitAlarm",
+    "set": {
+     "b": "@FanFail"
+    }
+   }
+  ]
  }
 ]

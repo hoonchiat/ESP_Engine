@@ -373,6 +373,16 @@ Constant volume AHU with return fan and economizer. Supply air temp UI1, return 
 
 ### VAV box and ventilation
 
+How VAV boxes and their air handler work together, and how to connect them, is in the [VAV Guide](VAV_GUIDE.md).
+
+```text
+AHU for four VAV boxes on other ESP_Engine controllers. Duct pressure 0-10 V = 0-750 Pa on UI10. You choose the rest.
+```
+
+```text
+Two more VAV boxes were added. Read their requests too.
+```
+
 ✔ Cooling-only VAV box:
 
 ```text
@@ -630,6 +640,7 @@ change them without editing the program:
 | Unoccupied setback (90.1) | Cooling 4 to 5 K (7 to 9 °F) higher, heating 5 K (9 °F) lower | Engineer |
 | Economizer limit (90.1) | Rooftop unit: 18 °C (65 °F) outdoors, `EconLimit`. AHU: outdoor air cooler than return air. | Engineer, by climate zone |
 | Minimum outdoor air (62.1) | Damper at 20 %, `MinOutdoorAir`, a starting value. **⚠ Outdoor air** stays on until the real values are entered. | Engineer and balancing contractor, see the [Ventilation Guide](VENTILATION_GUIDE.md) |
+| Duct pressure and supply temperature reset | By the requests of the VAV boxes, with starting values | Engineer, see the [VAV Guide](VAV_GUIDE.md) |
 
 **This does not make a building comply with ASHRAE.** Only the responsible engineer can confirm that, for the edition
 your code uses. The [ASHRAE plan](ASHRAE_PLAN.md) lists what is still missing.

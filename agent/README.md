@@ -1,6 +1,6 @@
 # AI_wiresheet
 
-Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controller's own web page. The AI writes it, the page checks it and simulates it with the firmware's own engine code, and it goes live on the wiresheet when you approve it. Nothing needs installing.
+Describe an HVAC application (FCU, RTU, AHU, VAV) or a change to one, in the controller's own web page. The AI writes it, the page checks it and simulates it with the firmware's own engine code, and it goes live on the wiresheet when you approve it. Nothing needs installing.
 
 ## Use it
 
@@ -68,8 +68,8 @@ npm run dev 8080 knowledge/examples/fcu.json
 | `src/scriptagent.js` | Compiles and tests what the script AI writes |
 | `src/plan.js` | Checks the AI's plan, lists the terminals a program uses, and settles metric or imperial |
 | `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
-| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and the FCU, RTU and AHU recipes. They are metric; `imperial` in each holds what differs |
-| `eval/` | 26 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
+| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and six recipes: FCU, RTU, AHU, VAV box, single-zone AHU and AHU for VAV boxes. They are metric; `imperial` in each holds what differs |
+| `eval/` | 30 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
 
 In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` puts a change on whatever the controller runs at that moment, and `engine_update_json` in `engine.c` makes it without a restart (`POST /api/program?keep=1&rev=N`).
 

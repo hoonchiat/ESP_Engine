@@ -22,7 +22,7 @@ With any chat website, no key:
   ai-wiresheet load reply.txt [--sheet s.json]        checks the saved answer
 
 Without an AI:
-  ai-wiresheet example fcu|rtu|ahu     write a ready-made application
+  ai-wiresheet example NAME            write a ready-made application: fcu, rtu, ahu, vav, szvav or vavahu
   ai-wiresheet check sheet.json        check a program
   ai-wiresheet preview sheet.json      draw a program
   ai-wiresheet models                  list the Gemini models your key can use
@@ -108,7 +108,7 @@ async function main() {
     report(r, opt.out);
     if (r.problems.length) { writeFileSync("fix.txt", fixText(r.problems) + "\n"); console.log("\nWrote fix.txt. Paste it into the same chat and load the new answer."); }
   } else if (cmd === "example") {
-    if (!["fcu", "rtu", "ahu"].includes(arg)) throw new Error("Choose fcu, rtu or ahu");
+    if (!["fcu", "rtu", "ahu", "vav", "szvav", "vavahu"].includes(arg)) throw new Error("Choose fcu, rtu, ahu, vav, szvav or vavahu");
     const ex = example(arg);
     report(evaluateReply(emptyDraft(), JSON.stringify(ex)), opt.out);
   } else if (cmd === "check") {

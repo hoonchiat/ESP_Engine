@@ -14,6 +14,10 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - **Ventilation** object: the outdoor airflow of a zone after the method of ASHRAE 62.1, and the damper position for it, fixed,
   by CO2 or with an airflow sensor. The page warns until the engineer's airflow and the measured damper position are
   entered. See the [Ventilation Guide](docs/v2/VENTILATION_GUIDE.md).
+- **Variable air volume** after ideas of ASHRAE Guideline 36: the AI has recipes for a VAV box, a single-zone air handler with a
+  variable-speed fan, and an air handler for several VAV boxes. New objects **ZoneRequests**, **RequestTotal** and
+  **TrimRespond**. The AI can use the remote inputs, and the simulation can lose a remote controller. See the
+  [VAV Guide](docs/v2/VAV_GUIDE.md) for what an engineer must check.
 - BACnet: eight Multi-state Value objects (MSV-0 to MSV-7) with the names of the modes in State_Text.
 
 ### Changed

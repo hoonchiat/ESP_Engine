@@ -1,6 +1,6 @@
 # Plan: bringing ESP_Engine closer to the ASHRAE standards
 
-**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phases 2 and 3 are built and not yet released. The other phases are proposals.
+**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phases 2, 3 and 4 are built and not yet released. The other phases are proposals.
 
 **Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
 by default, and the page says clearly what is met and what is not.
@@ -18,10 +18,10 @@ the local authority can confirm it. The product will say "follows the control it
 | Heating and cooling apart (90.1) | 3 K in the fan coil and rooftop recipes, `Deadband` | Met; 90.1 asks for 5 °F, about 3 K [1] |
 | Off when unoccupied (90.1) | By the schedule of the supervisor, with setback. A lost supervisor raises an alarm. | Schedule, holidays and optimum start must be set up in the supervisor |
 | Economizer (90.1) | Rooftop: off above 18 °C outdoors, `EconLimit`. AHU: only when outdoor air is 2 K cooler than return air, or by enthalpy on request. | The engineer must set the limit for the climate zone |
-| Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air | Not driven by the zones |
+| Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air. AHU for VAV boxes: by the requests of the zones. | Starting values must be checked |
 | Fresh air (62.1) | The airflow is calculated, and the damper follows a measured position, CO2 or an airflow sensor. The page warns until that is entered. | The engineer enters the rates; units with several zones need a calculated airflow |
 | CO2 ventilation (62.1) | Between the airflow for the area and the full airflow | Limits are typed in, not derived |
-| Sequences (Guideline 36) | Simple PID and thermostat logic | No zone requests, no trim and respond, no fault detection |
+| Sequences (Guideline 36) | Zone requests, trim and respond, single-zone variable volume, see the [VAV Guide](VAV_GUIDE.md) | Not compared with the text of the guideline; no fault detection |
 | BACnet (135) | BACnet/IP, profile B-ASC, see [PICS](PICS.md) | Not BTL tested; vendor ID 0 is a placeholder |
 
 ## Phases
@@ -74,17 +74,19 @@ real supervisor.
 [worked examples](VENTILATION_GUIDE.md#6-worked-examples-to-check). It does one zone; for a unit with several zones the engineer enters
 the airflow.
 
-### Phase 4: sequences after Guideline 36
+### Phase 4: sequences after Guideline 36 (built)
 
 - Three recipes: cooling-only and reheat VAV box, single-zone variable-volume AHU, and multiple-zone AHU.
 - **TrimRespond** object: lowers a setpoint step by step while few zones ask for more, and raises it when they do [3].
   It serves supply temperature and duct pressure.
 - VAV boxes on other ESP_Engine units send their requests over the network with the remote objects. A lost box counts
   as no request and raises an alarm.
-- Size check first: the AHU recipe uses 81 of 128 objects today, so these functions must be single objects.
+- The air handler for four boxes uses 110 of 128 objects. At most 8 boxes can be read.
 
-**Done when:** each recipe is compared line by line with the guideline, every difference is written down, and an
-AHU with four boxes runs in simulation.
+**Result:** an air handler with four boxes runs in simulation: five controllers with the firmware's own code, and a simple
+model of rooms, duct and coils. Quiet rooms bring the duct pressure down, hot rooms bring colder air, and a lost box raises the alarm.
+The known differences are written down in the [VAV Guide](VAV_GUIDE.md#7-compared-with-guideline-36). **Still open:** someone who has the
+guideline must do the line-by-line comparison and check the values, and nothing has run on real controllers.
 
 ### Phase 5: fault detection and an ASHRAE check
 
@@ -113,9 +115,9 @@ Until then the BACnet code keeps to ASHRAE 135, so that no redesign is needed.
 | Question | Recommendation |
 | --- | --- |
 | Which editions? | The ones in your local code. If there are none, the newest. |
-| Which phase next? | 4, once an engineer has checked phase 3. |
+| Which phase next? | 5, once an engineer has checked phases 3 and 4. |
 | What should a unit do without its supervisor? | Run as occupied, with an alarm. This is the default; `fallback` changes it. |
-| Who reviews the numbers? | Name an engineer. The examples of phase 3 are waiting for a check. |
+| Who reviews the numbers? | Name an engineer. Phases 3 and 4 are waiting for a check. |
 
 ## What must be checked in the published standards
 

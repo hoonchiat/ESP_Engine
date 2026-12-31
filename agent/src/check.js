@@ -1,5 +1,5 @@
 // Checks the engine does not make itself. Errors block the draft; warnings are shown.
-import { catalog, slotOf, slotsOf, typeOf, BOARD, valuePoint, NOT_FOR_BOARD, callEngine, useScripts, isScript } from "./catalog.js";
+import { catalog, slotOf, slotsOf, typeOf, BOARD, valuePoint, NOT_FOR_BOARD, callEngine, useScripts, isScript, REMOTE_IN } from "./catalog.js";
 import { toProgram } from "./draft.js";
 
 // known: messages the sheet already had before the change. They are not the change's fault,
@@ -30,7 +30,7 @@ export function checkDraft(d, known = new Set()) {
       if (!sd) errors.push(`${o.name}: ${o.type} has no slot "${k}"`);
       else if (sd.type === "float" && typeof v !== "number") errors.push(`${o.name}.${k} must be a number`);
     }
-    if (NOT_FOR_BOARD.has(o.type)) warnings.push(`${o.name}: ${o.type} uses ESP32 pins or another controller, not the UI/AO/DO terminals`);
+    if (NOT_FOR_BOARD.has(o.type)) warnings.push(`${o.name}: ${o.type} uses ESP32 pins or writes into another controller, not the UI/AO/DO terminals`);
 
     const b = BOARD[o.type];
     if (b) {
@@ -65,10 +65,10 @@ export function checkDraft(d, known = new Set()) {
     }
     if (o.type === "BoardAnalogOutput" || o.type === "BoardBinaryOutput") {
       if (!["in1", "in5", "in16"].some(p => wired(o, p))) warnings.push(`${o.name}: nothing controls this output`);
-    } else if (t.category === "control" && !used(o)) warnings.push(`${o.name}: its result is not used`);
+    } else if (t.category === "control" && !used(o) && o.type !== "ZoneRequests") warnings.push(`${o.name}: its result is not used`);
     else if (t.category === "input" && !used(o) && val(o, b?.inst) === -1) warnings.push(`${o.name}: this input is not used`);
 
-    if (t.category === "control" && !["Formula", "Ventilation"].includes(o.type)) {
+    if (t.category === "control" && !["Formula", "Ventilation", "RequestTotal", "ZoneRequests"].includes(o.type)) {
       const loose = slotsOf(o.type, "in").filter(s => !wired(o, s.name) && o.slots[s.name] === undefined && s.name !== "enable" && !(o.type === "Select") && s.name !== "reset");
       if (loose.length) warnings.push(`${o.name}: ${loose.map(s => s.name).join(", ")} not wired and left at the default`);
     }
@@ -116,6 +116,30 @@ export function checkDraft(d, known = new Set()) {
       if (!val(o, "measured")) todo.push("the balancing contractor must measure the damper position (designPos) and tick measured");
       if (todo.length) warnings.push(`${o.name}: outdoor air is not set up yet: ${todo.join("; ")}`);
     }
+    if (REMOTE_IN.has(o.type)) {
+      if (used(o, "out") && !d.links.some(l => l.srcSlot === "online" && REMOTE_IN.has(d.objects.find(x => x.name === l.src)?.type) && d.links.some(m => m.src === o.name && m.srcSlot === "out" && m.dst === l.dst))) warnings.push(`${o.name}: what uses it does not know when the other controller is lost; use its online signal`);
+    }
+    if (o.type === "TrimRespond") {
+      const [lo, hi, start, trim, respond] = ["min", "max", "start", "trim", "respond"].map(s => val(o, s));
+      if (!(lo < hi)) errors.push(`${o.name}: min must be below max`);
+      else if (!(start >= lo && start <= hi)) errors.push(`${o.name}: start must be between min and max`);
+      if (!(trim * respond < 0)) errors.push(`${o.name}: trim and respond must have opposite signs`);
+      if (val(o, "respondMax") * respond < 0) errors.push(`${o.name}: respondMax must have the sign of respond`);
+      if (!(val(o, "stepMin") > 0 && val(o, "delayMin") >= 0 && val(o, "ignore") >= 0)) errors.push(`${o.name}: stepMin must be above 0; delayMin and ignore must not be negative`);
+      if (!wired(o, "enable")) warnings.push(`${o.name}: enable is not wired; wire it to the proven fan, so that every start begins at "start"`);
+    }
+    if (o.type === "ZoneRequests") {
+      if (!(val(o, "high") > val(o, "medium") && val(o, "medium") > 0)) errors.push(`${o.name}: high must be above medium, and medium above 0`);
+      if (!(val(o, "importance") >= 0 && val(o, "tempSec") >= 0 && val(o, "pressSec") >= 0)) errors.push(`${o.name}: importance and times must not be negative`);
+      for (const s of ["temp", "coolSP", "coolLoop", "damper"]) if (!wired(o, s)) errors.push(`${o.name}: ${s} is not wired`);
+      if (wired(o, "flow") !== wired(o, "flowSP")) errors.push(`${o.name}: wire flow and flowSP together`);
+      if (!wired(o, "enable")) warnings.push(`${o.name}: enable is not wired; without occupancy an empty zone also asks for air`);
+    }
+    if (o.type === "RequestTotal") {
+      for (const n of [1, 2, 3, 4]) if ((wired(o, "temp" + n) || wired(o, "press" + n)) && !wired(o, "ok" + n)) errors.push(`${o.name}: ok${n} is not wired; use the online output of that box, so that a lost box counts as no request`);
+      if (!used(o, "lost")) warnings.push(`${o.name}: nothing uses its lost signal, so a lost box raises no alarm`);
+      if (!(val(o, "lostSec") >= 0)) errors.push(`${o.name}: lostSec must not be negative`);
+    }
     if (o.type === "Formula") {
       if (!o.expr) errors.push(`${o.name}: Formula has no expression`);
       else if (o.expr.length > cat.maxExpr) errors.push(`${o.name}: expression is ${o.expr.length} characters; the limit is ${cat.maxExpr}`);
@@ -127,6 +151,8 @@ export function checkDraft(d, known = new Set()) {
     }
   }
 
+  const open = d.objects.filter(o => REMOTE_IN.has(o.type) && !(val(o, "remId") >= 0 && val(o, "remIdx") >= 0 && val(o, "ip1") > 0)).map(o => o.name);
+  if (open.length) warnings.push(`Not connected yet: ${open.join(", ")}. Choose the other controller, its object and the slot in the properties of each`);
   const points = d.objects.filter(o => valuePoint(o)).map(o => o.name);
   if (points.length && !d.objects.some(o => o.type === "BACnetServer")) warnings.push(`There is no BACnetServer object, so the BMS cannot reach ${points.slice(0, 3).join(", ")}${points.length > 3 ? " and others" : ""}`);
 

@@ -1,10 +1,10 @@
 // Builds what the AI reads. Everything goes in one message pair, so a free account with
 // a small daily request limit can still finish an application.
-import { catalog, compileScript, NOT_FOR_BOARD } from "./catalog.js";
+import { catalog, compileScript, NOT_FOR_BOARD, REMOTE_IN, REMOTE_BIND } from "./catalog.js";
 import { describeAll } from "./draft.js";
 import { needsPlan } from "./plan.js";
 
-let know;                                                     // {rules, scripts, scriptRules, examples:{fcu,rtu,ahu}}
+let know;                                                     // {rules, scripts, scriptRules, examples:{fcu,rtu,ahu,vav,szvav,vavahu}}
 export const setKnowledge = k => { know = k; };
 // The recipes are metric. "imperial" holds what differs: slots by object, scales of the sensors in the tests as [factor,
 // offset], and tests that need values of their own.
@@ -19,16 +19,21 @@ export function example(name, units) {
   return ex;
 }
 
+// The first that fits. An air handler is of the variable-volume kind when it serves boxes or holds a duct pressure.
+const AHU = /\bahu\b|air[- ]handl/i;
 const WORDS = [
-  ["ahu", /\bahu\b|air[- ]handl/i],
+  ["szvav", { test: r => AHU.test(r) && /single[- ]zone|one (large )?(room|zone|hall)/i.test(r) }],
+  ["vavahu", { test: r => AHU.test(r) && /\bvav\b|variable[- ]air|(duct|static) pressure|multi(ple)?[- ]?zone|trim|guideline 36/i.test(r) }],
+  ["ahu", AHU],
   ["rtu", /\brtu\b|roof ?top|packaged unit|compressor|\bdx\b|economi[sz]er/i],
+  ["vav", /\bvav\b|terminal unit|reheat|variable[- ]air/i],
   ["fcu", /\bfcu\b|fan[- ]coil/i],
 ];
 export const pickExample = request => (WORDS.find(([, re]) => re.test(request)) || ["fcu"])[0];
 
 function typeLine(t) {
   const slot = s => `${s.name}${s.type === "bool" ? "?" : ""}${s.dir === "out" ? "" : "=" + (s.type === "bool" ? !!s.def : s.def)}${s.doc ? ` (${s.doc})` : ""}`;
-  const part = dir => t.slots.filter(s => s.dir === dir).map(slot).join(", ");
+  const part = dir => t.slots.filter(s => s.dir === dir && !(REMOTE_IN.has(t.name) && REMOTE_BIND.has(s.name))).map(slot).join(", ");
   return [t.name, ...["in", "config", "out"].map(d => part(d) && `${d}: ${part(d)}`).filter(Boolean)].join(" | ");
 }
 

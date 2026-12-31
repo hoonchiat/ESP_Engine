@@ -9,14 +9,14 @@ import { example } from "../src/prompt.js";
 import { unitMistakes } from "../src/plan.js";
 import { layout, nodeHeight, NODE_W } from "../src/layout.js";
 
-for (const units of ["metric", "imperial"]) for (const recipe of ["fcu", "rtu", "ahu"]) {
+for (const units of ["metric", "imperial"]) for (const recipe of ["fcu", "rtu", "ahu", "vav", "szvav", "vavahu"]) {
   const ex = example(recipe, units), name = `${recipe} ${units}`;
   const { draft, errors } = applyEdits(emptyDraft(), ex.edits);
   test(`${name}: edits and checks are clean`, () => {
     assert.deepEqual(errors, []);
     const c = checkDraft(draft);
     assert.deepEqual(c.errors, []);
-    assert.deepEqual(c.warnings.filter(w => !w.startsWith("Ventilation: outdoor air is not set up yet")), []);      // that is for the engineer
+    assert.deepEqual(c.warnings.filter(w => !/^Ventilation: outdoor air is not set up yet|^Not connected yet/.test(w)), []);      // that is for the engineer
     assert.deepEqual(unitMistakes(draft, units), {});
   });
   test(`${name}: layout has no overlaps`, () => {
