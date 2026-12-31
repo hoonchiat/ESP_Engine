@@ -1593,6 +1593,7 @@ function loadAi(then) {
   document.body.appendChild(aiLoad);
 }
 if ($("btnAI")) $("btnAI").addEventListener("click", openAi);
+if ($("btnAshrae")) $("btnAshrae").addEventListener("click", () => loadAi(() => window.AI.ashrae()));
 
 // ---------- undo / redo (wiresheet; depth 2. The dashboard keeps its own buffer.) ----------
 // A snapshot is the whole serialized sheet; undo/redo restore one with a single atomic
@@ -2104,6 +2105,11 @@ window.ENG = {
   scripts:     () => scripts,
   links:       () => links,
   loadAi,
+  showObject:  (name) => {
+    const n = nodes.find(x => x.name === name); if (!n) return;
+    selLink = null; selectOnly(n.id); renderProps();
+    stage.scrollTo({ left: Math.max(0, n.x * zoom() - 120), top: Math.max(0, n.y * zoom() - 120), behavior: "smooth" });
+  },
   askScript:   (name, ask) => (name ? openScript(name, 0, ask) : newScriptHere(ask)),
   scanMs:      () => Number($("scanMs").value) || 50,
   saveScript:  (name, src, rename) => saveScript(name, src, rename),
@@ -2123,7 +2129,7 @@ async function fetchJSON(url, tries) {
 }
 async function finishInit() {
   const ver = $("ver"); if (ver) ver.textContent = META.version ? "v" + META.version : "";
-  if ($("btnAI")) $("btnAI").hidden = !META.ai;            // firmware built with the AI panel
+  for (const b of ["btnAI", "btnAshrae"]) if ($(b)) $(b).hidden = !META.ai;            // firmware built with the AI panel
   renderLibrary();
   initLibSplit();
   initMinimap();

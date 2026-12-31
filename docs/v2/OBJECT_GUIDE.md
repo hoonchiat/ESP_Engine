@@ -79,6 +79,7 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **ZoneRequests** | Control | `enable`,`flowOK` bool,`temp`,`coolSP`,`coolLoop`,`flow`,`flowSP`,`damper` float | `tempReq`,`pressReq` float | What a VAV box asks of its air handler |
 | **RequestTotal** | Control | `temp1`,`press1`,`ok1` … `temp4`,`press4`,`ok4`, `tempMore`,`pressMore`,`lostMore` | `tempReq`,`pressReq` float,`lost` bool | Requests of up to four boxes, added up |
 | **TrimRespond** | Control | `enable` bool,`requests` float | `out` float | A setpoint that moves in steps by requests |
+| **AirFaults** | Control | `enable`,`econOK`,`sensorBad`,`reset` bool,`supply`,`mixed`,`ret`,`outdoor`,`supplySP`,`heat`,`cool`,`damper`,`mode` float | 8 faults and `any` bool,`code` float | Finds faults of an air handler |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
 | **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
@@ -334,6 +335,30 @@ New after 2.5.0. How they work together is in the [VAV Guide](VAV_GUIDE.md).
 | `out` | out | float | – | The setpoint |
 
 After a restart, `out` begins at `start` again.
+
+### AirFaults — faults of an air handler
+New after 2.5.0. What each fault means and how it is recognized is in the [Fault Guide](FAULT_GUIDE.md).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `enable` | in | bool | true | False: nothing is judged. Wire it to the proven fan |
+| `supply`, `mixed`, `ret`, `outdoor` | in | float | 0 | The four air temperatures |
+| `supplySP` | in | float | 0 | Supply temperature setpoint |
+| `heat`, `cool`, `damper` | in | float | 0 | Commands, 0 to 100 % |
+| `econOK` | in | bool | false | The economizer may cool |
+| `sensorBad` | in | bool | false | A sensor has failed: nothing is judged |
+| `mode` | in | float | 1 | A change starts the wait of `modeMin` again |
+| `reset` | in | bool | false | Clears all alarms |
+| `fanRise`, `supplyErr`, `mixedErr`, `outdoorErr` | config | float | 1, 1, 3, 1 | Warming by the fan, and errors of the sensors. Use 2, 2, 5, 2 for °F |
+| `minDiff`, `flowErr` | config | float | 6, 30 | For the outdoor air: smallest difference in degrees (10 for °F), and allowed error in % |
+| `follow` | config | float | 3 | Allowed distance from `supplySP` (5 for °F); 0 = no setpoint |
+| `modeMin`, `delayMin` | config | float | 30, 30 | Minutes before the first check, and before an alarm |
+| `ignore` | config | float | 0 | Codes to leave out, for example 27 for 2 and 7 |
+| `sensors`, `coolLeak`, `heatLeak`, `noHeat`, `noCool`, `both`, `offSetpoint`, `economizer` | out | bool | – | The faults, codes 1 to 8 |
+| `any` | out | bool | – | At least one of them |
+| `code` | out | float | – | Number of the first fault, 0 = none |
+
+A restart of the controller clears the alarms and starts the wait again.
 
 ### PID — proportional-integral-derivative controller
 Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in

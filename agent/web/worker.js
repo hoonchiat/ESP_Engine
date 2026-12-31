@@ -4,9 +4,10 @@ import { loadEngine } from "../src/engine.js";
 import { setKnowledge } from "../src/prompt.js";
 import { local } from "../src/agent.js";
 import { scriptLocal } from "../src/scriptagent.js";
+import { ashraeCheck } from "../src/ashrae.js";
 import { knowledge } from "./knowledge.js";
 
-const ops = { ...local, openScript: scriptLocal.open, evaluateScript: scriptLocal.evaluate };
+const ops = { ...local, openScript: scriptLocal.open, evaluateScript: scriptLocal.evaluate, ashrae: ashraeCheck };
 export function startWorker(scope) {
   let ready;
   scope.onmessage = async ({ data: { id, op, args } }) => {
@@ -40,6 +41,6 @@ export function workerTools(url, limit = 90000) {
     waiting.set(id, { resolve: v => { clearTimeout(timer); resolve(v); }, reject: e => { clearTimeout(timer); reject(e); } });
     w.postMessage({ id, op, args });
   });
-  return { sheet: { open: (...a) => call("open", ...a), evaluate: (...a) => call("evaluate", ...a) },
+  return { ashrae: p => call("ashrae", p), sheet: { open: (...a) => call("open", ...a), evaluate: (...a) => call("evaluate", ...a) },
     script: { open: (...a) => call("openScript", ...a), evaluate: (...a) => call("evaluateScript", ...a) } };
 }

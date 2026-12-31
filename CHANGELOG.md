@@ -18,6 +18,11 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
   variable-speed fan, and an air handler for several VAV boxes. New objects **ZoneRequests**, **RequestTotal** and
   **TrimRespond**. The AI can use the remote inputs, and the simulation can lose a remote controller. See the
   [VAV Guide](docs/v2/VAV_GUIDE.md) for what an engineer must check.
+- **Fault detection for air handlers:** the **AirFaults** object finds leaking or stuck valves, a stuck damper, heating and cooling
+  together, and wrong sensors. The AI's air handlers include it, with an alarm and the fault number on AV7. See the
+  [Fault Guide](docs/v2/FAULT_GUIDE.md).
+- **ASHRAE** button: lists which control items the program has, which are missing, and which the engineer decides. It needs no AI
+  service, and it does not certify anything.
 - BACnet: eight Multi-state Value objects (MSV-0 to MSV-7) with the names of the modes in State_Text.
 
 ### Changed

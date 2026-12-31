@@ -6,9 +6,9 @@ import { applyEdits } from "../src/draft.js";
 import { checkDraft } from "../src/check.js";
 import { cases, scriptCases, baseOf, judge, judgeScript } from "../eval/judge.js";
 
-test("there are 30 cases: 16 create, 14 modify", () => {
-  assert.equal(cases.length, 30);
-  assert.equal(cases.filter(c => c.base).length, 14);
+test("there are 32 cases: 16 create, 16 modify", () => {
+  assert.equal(cases.length, 32);
+  assert.equal(cases.filter(c => c.base).length, 16);
 });
 for (const c of cases) test(c.id, () => {
   // "from": the reference answer is this recipe with the changes in "reference".

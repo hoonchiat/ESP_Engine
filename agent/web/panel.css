@@ -37,3 +37,14 @@
 :is(#aiPanel,#ide .ai-chat) fieldset>input{margin-top:4px}
 @media (max-width:900px){#aiPanel{position:fixed;inset:49px 0 0 auto;width:min(calc(340px*var(--fs)),100vw);z-index:50}}
 #ide .ai-chat{display:flex;flex-direction:column;height:100%;min-height:0}
+#ashrae{width:min(calc(680px*var(--fs)),94vw);max-height:86vh;padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;font:calc(13px*var(--fs))/1.45 system-ui,sans-serif}
+#ashrae[open]{display:flex;flex-direction:column} #ashrae::backdrop{background:#0008}
+#ashrae .as-head{display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:700} #ashrae .as-head span{flex:1}
+#ashrae button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;font:600 calc(12px*var(--fs)) system-ui,sans-serif}
+#ashrae button:hover{border-color:var(--accent)} #ashrae button:disabled{opacity:.45}
+#ashrae .as-body{overflow:auto;padding:4px 14px 12px;overflow-wrap:anywhere} #ashrae h4{margin:12px 0 6px;font-size:calc(13px*var(--fs))}
+#ashrae .as-item{border:1px solid var(--line);border-left:3px solid var(--mut);border-radius:8px;padding:7px 10px;margin-bottom:6px}
+#ashrae .as-item.met{border-left-color:var(--good)} #ashrae .as-item.not-met{border-left-color:var(--bad)} #ashrae .as-item.engineer{border-left-color:var(--out)}
+#ashrae .as-item i{color:var(--mut);font-style:normal;margin-left:8px} #ashrae .as-item p{margin:3px 0 0}
+#ashrae .as-obj{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px} #ashrae .as-obj button{padding:2px 7px;font-weight:400}
+#ashrae .as-foot{margin:0;padding:9px 14px;border-top:1px solid var(--line);color:var(--mut)} #ashrae .as-bad{color:var(--bad)}

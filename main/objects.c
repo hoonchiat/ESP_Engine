@@ -414,6 +414,74 @@ static void ev_reqtotal(obj_inst_t *o, float dt) {
     }
     o->slots[16].v.f = t; o->slots[17].v.f = p; o->slots[18].v.b = lost;
 }
+// ---- AirFaults: faults of an air handler, found by its temperatures (after the fault conditions of Guideline 36) ----
+// A condition must last delayMin, measured in seconds that count up while it is there and six times as fast down while
+// it is not, so noise neither starts nor ends an alarm. Nothing is judged while the unit is off, for modeMin after a
+// start or a change of mode, or with a failed sensor; the alarms then stay as they are.
+// slots: enable,supply,mixed,ret,outdoor,supplySP,heat,cool,damper,econOK,sensorBad,mode,reset,
+//        fanRise,supplyErr,mixedErr,outdoorErr,minDiff,flowErr,follow,modeMin,delayMin,ignore,
+//        sensors,coolLeak,heatLeak,noHeat,noCool,both,offSetpoint,economizer,any,code
+// state: 16-bit numbers: seconds of each fault (8), seconds since the start, milliseconds + 1024 * mode
+#define AF_FAULTS 8
+#define AF_OUT    23
+static void ev_airfaults(obj_inst_t *o, float dt) {
+    uint16_t c[10];
+    _Static_assert(sizeof c == sizeof o->state, "AirFaults keeps its counters in the state words");
+    memcpy(c, o->state, sizeof c);
+    #define F(i) (o->slots[i].v.f)
+    #define B(i) (o->slots[i].v.b)
+    int ms = (c[9] & 1023) + whole(dt * 1000.0f + 0.5f), n = ms / 1000, mode = whole(F(11));
+    if (n > 60000) n = 60000;
+    if (mode < 0 || mode > 63) mode = 63;
+    if (!B(0) || mode != c[9] >> 10) {                          // a fault not yet reported starts again
+        c[8] = 0;
+        for (int i = 0; i < AF_FAULTS; i++) if (!B(AF_OUT + i)) c[i] = 0;
+    } else c[8] = (uint16_t)(c[8] + n > 60000 ? 60000 : c[8] + n);
+    c[9] = (uint16_t)(ms % 1000 + 1024 * mode);
+    if (B(12)) {
+        memset(c, 0, AF_FAULTS * sizeof c[0]);
+        for (int i = 0; i < AF_FAULTS; i++) B(AF_OUT + i) = false;
+    } else if (B(0) && !B(10) && (float)c[8] >= 60.0f * F(20)) {
+        float sup = F(1), mix = F(2), ret = F(3), out = F(4), sp = F(5), heat = F(6), cool = F(7), pos = F(8);
+        float rise = F(13), es = F(14), em = F(15), eo = F(16), diff = out - ret, follow = F(19);
+        bool heating = heat >= 5.0f && cool <= 1.0f, cooling = cool >= 5.0f && heat <= 1.0f, idle = heat <= 1.0f && cool <= 1.0f;
+        bool track = follow > 0.0f, on[AF_FAULTS];
+        on[0] = mix + em < fminf(ret - es, out - eo) || mix - em > fmaxf(ret + es, out + eo);
+        bool ok = !on[0];                                       // the mixed air sensor can be believed
+        float both = sqrtf(es * es + em * em), off = fabsf(mix - (ret + diff * pos / 100.0f));
+        on[1] = ok && idle && sup - rise < mix - both;
+        on[2] = ok && idle && sup - rise > mix + both;
+        // Without a setpoint (stages), full heating or cooling must change the air by more than the sensor error.
+        on[3] = heating && ((ok && sup + es <= mix - em + rise) || (heat >= 99.0f && (track ? sup < sp - es : ok && sup - rise < mix + em)));
+        on[4] = cooling && ((ok && sup - es - rise >= mix + em) || (cool >= 99.0f && (track ? sup > sp + es : ok && sup - rise > mix - em)));
+        on[5] = heat >= 5.0f && cool >= 5.0f;
+        on[6] = track && fabsf(sup - sp) > follow && heat < 99.0f && cool < 99.0f;
+        on[7] = ok && ((fabsf(diff) >= F(17) && off > em && off > fabsf(diff) * (F(18) + (pos > 50.0f ? 20.0f : 0.0f)) / 100.0f)   // dampers are not linear
+             || (pos >= 99.0f && fabsf(mix - out) > sqrtf(em * em + eo * eo))
+             || (pos >= 99.0f && cooling && track && out + eo < sp - rise - es)
+             || (B(9) && cooling && pos < 90.0f && -diff >= F(17)));
+        float need = 60.0f * F(21);
+        if (!(need > 0.0f)) need = 0.0f;
+        if (need > 60000.0f) need = 60000.0f;
+        for (int k = whole(F(22)); k > 0; k /= 10) if (k % 10 >= 1 && k % 10 <= AF_FAULTS) on[k % 10 - 1] = false;
+        for (int i = 0; i < AF_FAULTS; i++) {
+            if (on[i]) {
+                c[i] = (uint16_t)(c[i] + n > 60000 ? 60000 : c[i] + n);
+                if ((float)c[i] >= need) { c[i] = (uint16_t)need; B(AF_OUT + i) = true; }
+            } else {
+                c[i] = (uint16_t)(c[i] > 6 * n ? c[i] - 6 * n : 0);
+                if (!c[i]) B(AF_OUT + i) = false;
+            }
+        }
+    }
+    int first = 0;
+    for (int i = AF_FAULTS; i-- > 0;) if (B(AF_OUT + i)) first = i + 1;
+    B(AF_OUT + 8) = first > 0;
+    F(AF_OUT + 9) = (float)first;
+    #undef F
+    #undef B
+    memcpy(o->state, c, sizeof c);
+}
 // ---- Ventilation: outdoor airflow of one zone and the damper position for it (the method of ASHRAE 62.1) ----
 // (perPerson * people + perArea * area) / ez, or givenFlow when an engineer calculated it. With CO2 limits the flow
 // moves between the part for the area alone and the full flow; anything doubtful gives the full flow. The damper
@@ -811,6 +879,20 @@ static const slot_def_t sd_reqtotal[]={BOX("1"),BOX("2"),BOX("3"),BOX("4"),
                                       {"lostSec",DIR_CONFIG,VT_FLOAT,60},
                                       {"tempReq",DIR_OUT,VT_FLOAT,0},{"pressReq",DIR_OUT,VT_FLOAT,0},{"lost",DIR_OUT,VT_BOOL,0}};
 #undef BOX
+static const slot_def_t sd_airfaults[]={{"enable",DIR_IN,VT_BOOL,1},{"supply",DIR_IN,VT_FLOAT,0},{"mixed",DIR_IN,VT_FLOAT,0},
+                                      {"ret",DIR_IN,VT_FLOAT,0},{"outdoor",DIR_IN,VT_FLOAT,0},{"supplySP",DIR_IN,VT_FLOAT,0},
+                                      {"heat",DIR_IN,VT_FLOAT,0},{"cool",DIR_IN,VT_FLOAT,0},{"damper",DIR_IN,VT_FLOAT,0},
+                                      {"econOK",DIR_IN,VT_BOOL,0},{"sensorBad",DIR_IN,VT_BOOL,0},{"mode",DIR_IN,VT_FLOAT,1},
+                                      {"reset",DIR_IN,VT_BOOL,0},
+                                      {"fanRise",DIR_CONFIG,VT_FLOAT,1},{"supplyErr",DIR_CONFIG,VT_FLOAT,1},
+                                      {"mixedErr",DIR_CONFIG,VT_FLOAT,3},{"outdoorErr",DIR_CONFIG,VT_FLOAT,1},
+                                      {"minDiff",DIR_CONFIG,VT_FLOAT,6},{"flowErr",DIR_CONFIG,VT_FLOAT,30},
+                                      {"follow",DIR_CONFIG,VT_FLOAT,3},{"modeMin",DIR_CONFIG,VT_FLOAT,30},
+                                      {"delayMin",DIR_CONFIG,VT_FLOAT,30},{"ignore",DIR_CONFIG,VT_FLOAT,0},
+                                      {"sensors",DIR_OUT,VT_BOOL,0},{"coolLeak",DIR_OUT,VT_BOOL,0},{"heatLeak",DIR_OUT,VT_BOOL,0},
+                                      {"noHeat",DIR_OUT,VT_BOOL,0},{"noCool",DIR_OUT,VT_BOOL,0},{"both",DIR_OUT,VT_BOOL,0},
+                                      {"offSetpoint",DIR_OUT,VT_BOOL,0},{"economizer",DIR_OUT,VT_BOOL,0},
+                                      {"any",DIR_OUT,VT_BOOL,0},{"code",DIR_OUT,VT_FLOAT,0}};
 static const slot_def_t sd_psychro[] = {{"temp",DIR_IN,VT_FLOAT,0},{"rh",DIR_IN,VT_FLOAT,50},
                                       {"imperial",DIR_CONFIG,VT_BOOL,0},{"altitude",DIR_CONFIG,VT_FLOAT,0},
                                       {"dewPoint",DIR_OUT,VT_FLOAT,0},{"wetBulb",DIR_OUT,VT_FLOAT,0},
@@ -969,6 +1051,7 @@ static const obj_type_t TYPES[] = {
     {"ZoneRequests", CAT_CONTROL,15, sd_zonereq,ev_zonereq,NULL,      NULL  },
     {"RequestTotal", CAT_CONTROL,19, sd_reqtotal,ev_reqtotal,NULL,    NULL  },
     {"TrimRespond",  CAT_CONTROL,12, sd_trim,   ev_trim,   NULL,      NULL  },
+    {"AirFaults",    CAT_CONTROL,33, sd_airfaults,ev_airfaults,NULL,  NULL  },
     // -- Loop & dynamics (kept) --
     {"PID",          CAT_CONTROL, 9, sd_pid,    ev_pid,    NULL,      NULL  },
     {"Multivibrator",CAT_CONTROL, 4, sd_mv,     ev_mv,     NULL,      NULL  },

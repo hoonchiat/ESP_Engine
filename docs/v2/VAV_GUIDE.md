@@ -3,8 +3,8 @@
 Three ready-made applications and three objects for variable air volume. They use ideas of ASHRAE Guideline 36: each zone
 asks for what it needs, and the air handler gives no more than that.
 
-**Read first:** this was written without access to the text of Guideline 36, which ASHRAE sells. The numbers are commonly published
-starting values. [Section 7](#7-compared-with-guideline-36) lists what follows the guideline, what differs, and what an engineer must
+**Read first:** we have read published ASHRAE addenda to Guideline 36, not the whole guideline, which ASHRAE sells. Some numbers are
+commonly published starting values. [Section 7](#7-compared-with-guideline-36) lists what follows the guideline, what differs, and what an engineer must
 check. **Nothing here has run on a real air handler yet.**
 
 1. [The three applications](#1-the-three-applications)
@@ -25,8 +25,8 @@ The AI starts from one of these. Each works in metric and imperial.
 | --- | --- | --- |
 | `VAV box with hot water reheat, you choose the rest` | One box: airflow control, reheat, requests to the air handler | 42 of 128 |
 | `Cooling-only VAV box with airflow sensor, you choose the rest` | The same without reheat | fewer |
-| `Single zone AHU with variable speed fan, you choose the rest` | Supply temperature first, then fan speed, by one room | 82 of 128 |
-| `AHU for four VAV boxes, you choose the rest` | Duct pressure and supply temperature by the requests of the boxes | 110 of 128 |
+| `Single zone AHU with variable speed fan, you choose the rest` | Supply temperature first, then fan speed, by one room | 85 of 128 |
+| `AHU for four VAV boxes, you choose the rest` | Duct pressure and supply temperature by the requests of the boxes | 113 of 128 |
 
 **VAV box.** The room temperature sets an airflow between the minimum and the cooling airflow, and the damper follows the airflow
 sensor. For heating, the reheat valve comes first. More air comes only when the discharge air is warm. Reheat needs a measured
@@ -134,15 +134,16 @@ Reheat at night works only when the air handler runs. Let the BMS write *warm-up
 
 ## 7. Compared with Guideline 36
 
-*Confirmed* means that we found it in a published ASHRAE addendum, as a search extract. *To check* means that it comes from general
+*Confirmed* means that we read it in a published ASHRAE addendum. *To check* means that it comes from general
 knowledge.
 
 | Topic | Here | Source |
 | --- | --- | --- |
 | Trim and respond: start, delay, step, ignored requests, limit per step | Same method | Confirmed [1] |
-| Values of trim and respond | As in section 4. The example in the addendum uses 10, 15 and 37 Pa. | To check |
+| Values of trim and respond, supply air | As in section 4, but the addendum ignores 2 requests | Confirmed [1] |
+| Values of trim and respond, duct pressure | As in section 4. The example in the addendum uses 10, 15 and 37 Pa. | To check |
 | Requests for colder supply air | 3, 2, 1 as in section 2 | Confirmed [2] |
-| Requests for duct pressure | 3, 2, 1 as in section 2 | To check |
+| Requests for duct pressure | 3, 2, 1 as in section 2 | Confirmed [2] |
 | Ignored requests | 1 for pressure and 0 for temperature | Chosen for a few boxes. The guideline has them set for each application [1] |
 | Supply temperature by outdoor temperature, 16 to 21 °C | Same idea | To check |
 | Reheat first, then more air | Same idea, at half of the heating loop | To check |
@@ -157,7 +158,7 @@ knowledge.
 - The minimum airflow of a box is a fixed value. It does not change with CO2, people or windows.
 - The return fan follows the speed of the supply fan. It does not control the building pressure.
 - The single-zone air handler has one supply temperature setpoint for heating, economizer and cooling, with 1 K between heating and cooling.
-- No alarms that tell the cause of a fault. That is planned as phase 5.
+- Fault detection for the air handler only, see the [Fault Guide](FAULT_GUIDE.md). None for the boxes.
 - No fan-powered, dual-duct or parallel boxes.
 
 **This does not make a building comply with an ASHRAE standard.** Only the responsible engineer can confirm that.
@@ -165,8 +166,8 @@ knowledge.
 ### Sources
 
 1. ASHRAE, [addendum s to Guideline 36-2021](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/g36_2021_s_20240229.pdf) and [addendum b to Guideline 36-2018](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/g36_2018_b_20190827.pdf): trim and respond.
-2. ASHRAE, [addendum h to Guideline 36-2021](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/g36_2021_h_20240229.pdf): requests for supply air temperature.
+2. ASHRAE, [addendum h to Guideline 36-2021](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/g36_2021_h_20240229.pdf): requests for supply air temperature and duct pressure.
 
 ---
 
-*Companion docs: [AI User Guide](AI_GUIDE.md) · [Ventilation Guide](VENTILATION_GUIDE.md) · [Supervisor Guide](SUPERVISOR_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [ASHRAE plan](ASHRAE_PLAN.md) · [User Guide](USER_GUIDE.md)*
+*Companion docs: [AI User Guide](AI_GUIDE.md) · [Ventilation Guide](VENTILATION_GUIDE.md) · [Supervisor Guide](SUPERVISOR_GUIDE.md) · [Fault Guide](FAULT_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [ASHRAE plan](ASHRAE_PLAN.md) · [User Guide](USER_GUIDE.md)*

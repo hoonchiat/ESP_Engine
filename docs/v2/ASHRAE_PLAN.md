@@ -1,6 +1,6 @@
 # Plan: bringing ESP_Engine closer to the ASHRAE standards
 
-**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phases 2, 3 and 4 are built and not yet released. The other phases are proposals.
+**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phases 2 to 5 are built and not yet released. Phase 6 is a proposal.
 
 **Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
 by default, and the page says clearly what is met and what is not.
@@ -21,7 +21,8 @@ the local authority can confirm it. The product will say "follows the control it
 | Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air. AHU for VAV boxes: by the requests of the zones. | Starting values must be checked |
 | Fresh air (62.1) | The airflow is calculated, and the damper follows a measured position, CO2 or an airflow sensor. The page warns until that is entered. | The engineer enters the rates; units with several zones need a calculated airflow |
 | CO2 ventilation (62.1) | Between the airflow for the area and the full airflow | Limits are typed in, not derived |
-| Sequences (Guideline 36) | Zone requests, trim and respond, single-zone variable volume, see the [VAV Guide](VAV_GUIDE.md) | Not compared with the text of the guideline; no fault detection |
+| Sequences (Guideline 36) | Zone requests, trim and respond, single-zone variable volume, see the [VAV Guide](VAV_GUIDE.md) | Compared with some published addenda, not with the whole guideline |
+| Fault detection (Guideline 36) | Air handlers: valves, damper, sensors, see the [Fault Guide](FAULT_GUIDE.md) | None for rooftop units, fan coils and VAV boxes |
 | BACnet (135) | BACnet/IP, profile B-ASC, see [PICS](PICS.md) | Not BTL tested; vendor ID 0 is a placeholder |
 
 ## Phases
@@ -81,20 +82,22 @@ the airflow.
   It serves supply temperature and duct pressure.
 - VAV boxes on other ESP_Engine units send their requests over the network with the remote objects. A lost box counts
   as no request and raises an alarm.
-- The air handler for four boxes uses 110 of 128 objects. At most 8 boxes can be read.
+- The air handler for four boxes uses 113 of 128 objects. At most 8 boxes can be read.
 
 **Result:** an air handler with four boxes runs in simulation: five controllers with the firmware's own code, and a simple
 model of rooms, duct and coils. Quiet rooms bring the duct pressure down, hot rooms bring colder air, and a lost box raises the alarm.
 The known differences are written down in the [VAV Guide](VAV_GUIDE.md#7-compared-with-guideline-36). **Still open:** someone who has the
 guideline must do the line-by-line comparison and check the values, and nothing has run on real controllers.
 
-### Phase 5: fault detection and an ASHRAE check
+### Phase 5: fault detection and an ASHRAE check (built)
 
-- Alarms for a valve that leaks or does not open, heating and cooling at the same time, a supply temperature that
+- **AirFaults** object: alarms for a valve that leaks or does not open, heating and cooling at the same time, a supply temperature that
   does not follow, and an economizer that does not work.
-- An **ASHRAE check** button lists each item as met, not met, or for the engineer to decide. It works without the AI.
+- An **ASHRAE** button lists each item as met, not met, or for the engineer to decide. It works without the AI.
 
-**Done when:** each fault is found in simulation, and a healthy unit gives no false alarm in a simulated week.
+**Result:** in simulation each of eight faults raises the alarm in all three air handler applications, and a healthy unit gives no alarm in a
+week. A leaking valve is sometimes reported as the other valve. **Still open:** a trial on a real air handler. The rules and the known differences are
+in the [Fault Guide](FAULT_GUIDE.md).
 
 ### Phase 6: BACnet certification, later
 
@@ -115,13 +118,13 @@ Until then the BACnet code keeps to ASHRAE 135, so that no redesign is needed.
 | Question | Recommendation |
 | --- | --- |
 | Which editions? | The ones in your local code. If there are none, the newest. |
-| Which phase next? | 5, once an engineer has checked phases 3 and 4. |
+| Which phase next? | None until an engineer has checked phases 3 to 5 and they have run on a real unit. Phase 6 needs a decision about money. |
 | What should a unit do without its supervisor? | Run as occupied, with an alarm. This is the default; `fallback` changes it. |
-| Who reviews the numbers? | Name an engineer. Phases 3 and 4 are waiting for a check. |
+| Who reviews the numbers? | Name an engineer. Phases 3 to 5 are waiting for a check. |
 
 ## What must be checked in the published standards
 
-This plan was written without access to the standards themselves; they are sold by ASHRAE. Someone must check these
+We have read some published addenda, but not the standards themselves; they are sold by ASHRAE. Someone must check these
 in the edition that applies before they become defaults:
 
 - 90.1: deadband and its exceptions, setback temperatures, when optimum start is required, economizer limits by climate
@@ -131,9 +134,10 @@ in the edition that applies before they become defaults:
 
 ## Sources
 
-These were read as search extracts, not in full.
+Sources 3 and 5 were read; the others only as search extracts.
 
 1. ASHRAE, [interpretation IC 90.1-2013-12](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20intepretations/ic-90.1-2013-12.pdf): the 5 °F deadband is for thermostats that control a zone, not for equipment controlled by supply air temperature.
 2. ASHRAE, [addendum s to 62.1-2016](https://www.ashrae.org/File%20Library/Technical%20Resources/Standards%20and%20Guidelines/Standards%20Addenda/62.1-2016/62_1_2016_s_20190726.pdf): the breathing-zone formula. The division by the zone effectiveness Ez is from general knowledge.
 3. ASHRAE, [addendum s to Guideline 36-2021](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/g36_2021_s_20240229.pdf): trim and respond.
 4. BACnet International, [BTL certification program](https://btl.org/btl-certification-program/).
+5. ASHRAE, [addendum u to Guideline 36-2018](https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/g36_2018_u_20210330.pdf): fault conditions of air handlers.

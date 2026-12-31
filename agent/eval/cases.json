@@ -6953,6 +6953,25 @@
   "reference": [
    {
     "op": "remove",
+    "name": "FaultCode"
+   },
+   {
+    "op": "update",
+    "name": "AnyAlarm",
+    "set": {
+     "a": "@UnitAlarm"
+    }
+   },
+   {
+    "op": "remove",
+    "name": "FaultAlarm"
+   },
+   {
+    "op": "remove",
+    "name": "Faults"
+   },
+   {
+    "op": "remove",
     "name": "MixedTemp"
    },
    {
@@ -7174,6 +7193,403 @@
     "name": "UnitAlarm",
     "set": {
      "b": "@FanFail"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-ahu-fault-times",
+  "base": "ahu",
+  "keep": [
+   "Freezestat stops the fans, opens heating and latches",
+   "Smoke stops both fans",
+   "Unoccupied is off"
+  ],
+  "request": "Change the fault detection: start checking 10 minutes after the fan starts, and report a fault after 15 minutes. Do not report economizer or damper faults for now, because the damper is being repaired. Faults found this way must no longer raise the common alarm; publish them as their own binary value BV2 instead.",
+  "tests": [
+   {
+    "name": "warm supply air at full cooling is reported on BV2 only",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "SupplyTemp": 24,
+       "ReturnTemp": 24,
+       "MixedTemp": 25,
+       "OutdoorTemp": 30,
+       "FilterPressure": 100,
+       "SupplyFanStatus": true,
+       "ReturnFanStatus": true,
+       "FreezeOK": true,
+       "SmokeOK": true,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 1300,
+      "is": {
+       "BV2": false
+      }
+     },
+     {
+      "t": 1700,
+      "is": {
+       "BV2": true,
+       "BV0": false,
+       "DO3": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "a damper fault is not reported",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "SupplyTemp": 14.25,
+       "ReturnTemp": 24,
+       "MixedTemp": 13,
+       "OutdoorTemp": 10,
+       "FilterPressure": 100,
+       "SupplyFanStatus": true,
+       "ReturnFanStatus": true,
+       "FreezeOK": true,
+       "SmokeOK": true,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 4000,
+      "is": {
+       "BV2": false,
+       "BV0": false
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "update",
+    "name": "Faults",
+    "set": {
+     "modeMin": 10,
+     "delayMin": 15,
+     "ignore": 8
+    }
+   },
+   {
+    "op": "update",
+    "name": "AnyAlarm",
+    "set": {
+     "a": "@UnitAlarm"
+    }
+   },
+   {
+    "op": "remove",
+    "name": "FaultAlarm"
+   },
+   {
+    "op": "add",
+    "name": "FaultFound",
+    "type": "BACnetBV",
+    "set": {
+     "inst": 2,
+     "in16": "@Faults.any"
+    }
+   }
+  ]
+ },
+ {
+  "id": "modify-rtu-faults",
+  "base": "rtu",
+  "keep": [
+   "Two cooling stages after the minimum off time",
+   "Smoke stops everything",
+   "Unoccupied stays off from power-up"
+  ],
+  "request": "Add fault detection. New sensors, all 10k type 2: supply air UI5, mixed air UI6, return air UI7. The unit has no supply temperature setpoint. Raise the common alarm when compressor cooling or heating gives no result, when it cools or heats while it should not, or when the outdoor damper does not work. Start checking 5 minutes after the fan starts and report after 10 minutes. Publish the number of the fault as AV4. A failed new sensor also raises the common alarm.",
+  "tests": [
+   {
+    "name": "compressors run and nothing gets cold",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "RoomTemp": 27,
+       "OutdoorTemp": 30,
+       "MSV0": 1,
+       "FanStatus": true,
+       "SmokeOK": true,
+       "UI5": 26,
+       "UI6": 25.4,
+       "UI7": 25
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 500,
+      "is": {
+       "BV0": false
+      }
+     },
+     {
+      "t": 2000,
+      "is": {
+       "BV0": true,
+       "AV4": 5
+      }
+     }
+    ]
+   },
+   {
+    "name": "normal cooling",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "RoomTemp": 27,
+       "OutdoorTemp": 30,
+       "MSV0": 1,
+       "FanStatus": true,
+       "SmokeOK": true,
+       "UI5": 14,
+       "UI6": 25.4,
+       "UI7": 25
+      }
+     },
+     {
+      "t": 4000,
+      "set": {
+       "UI6": "fault"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 3990,
+      "is": {
+       "BV0": false,
+       "AV4": 0
+      }
+     },
+     {
+      "t": 4100,
+      "is": {
+       "BV0": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "heating gives nothing",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "RoomTemp": 19,
+       "OutdoorTemp": 10,
+       "MSV0": 1,
+       "FanStatus": true,
+       "SmokeOK": true,
+       "UI5": 17.5,
+       "UI6": 17,
+       "UI7": 19
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 2000,
+      "is": {
+       "BV0": true,
+       "AV4": 4
+      }
+     }
+    ]
+   },
+   {
+    "name": "damper stuck open",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "RoomTemp": 23,
+       "OutdoorTemp": 2,
+       "MSV0": 1,
+       "FanStatus": true,
+       "SmokeOK": true,
+       "UI5": 4,
+       "UI6": 3,
+       "UI7": 23
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 2000,
+      "is": {
+       "BV0": true,
+       "AV4": 8
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "SupplyTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 5,
+     "aiInst": 4
+    }
+   },
+   {
+    "op": "add",
+    "name": "MixedTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 6,
+     "aiInst": 5
+    }
+   },
+   {
+    "op": "add",
+    "name": "ReturnTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 7,
+     "aiInst": 6
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyCool",
+    "type": "Or",
+    "set": {
+     "a": "@Comp1Run",
+     "b": "@Comp2Run"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyHeat",
+    "type": "Or",
+    "set": {
+     "a": "@Heat1Run",
+     "b": "@Heat2Run"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolPercent",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@AnyCool",
+     "whenTrue": 100,
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatPercent",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@AnyHeat",
+     "whenTrue": 100,
+     "whenFalse": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "AirBad1",
+    "type": "Or",
+    "set": {
+     "a": "@SupplyTemp.fault",
+     "b": "@MixedTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AirBad2",
+    "type": "Or",
+    "set": {
+     "a": "@AirBad1",
+     "b": "@ReturnTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AirBad",
+    "type": "Or",
+    "set": {
+     "a": "@AirBad2",
+     "b": "@OutdoorTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Faults",
+    "type": "AirFaults",
+    "set": {
+     "enable": "@FanProven",
+     "supply": "@SupplyTemp",
+     "mixed": "@MixedTemp",
+     "ret": "@ReturnTemp",
+     "outdoor": "@OutdoorTemp",
+     "heat": "@HeatPercent",
+     "cool": "@CoolPercent",
+     "damper": "@DamperCmd",
+     "econOK": "@EconOK",
+     "sensorBad": "@AirBad",
+     "mode": "@Schedule.mode",
+     "reset": "@AlarmReset",
+     "follow": 0,
+     "modeMin": 5,
+     "delayMin": 10
+    }
+   },
+   {
+    "op": "add",
+    "name": "FaultCode",
+    "type": "BACnetAV",
+    "set": {
+     "inst": 4,
+     "units": 95,
+     "in16": "@Faults.code"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AirAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@Faults.any",
+     "b": "@AirBad"
+    }
+   },
+   {
+    "op": "add",
+    "name": "UnitOrAir",
+    "type": "Or",
+    "set": {
+     "a": "@UnitAlarm",
+     "b": "@AirAlarm"
+    }
+   },
+   {
+    "op": "update",
+    "name": "AnyAlarm",
+    "set": {
+     "a": "@UnitOrAir"
     }
    }
   ]

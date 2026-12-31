@@ -68,7 +68,7 @@ export function checkDraft(d, known = new Set()) {
     } else if (t.category === "control" && !used(o) && o.type !== "ZoneRequests") warnings.push(`${o.name}: its result is not used`);
     else if (t.category === "input" && !used(o) && val(o, b?.inst) === -1) warnings.push(`${o.name}: this input is not used`);
 
-    if (t.category === "control" && !["Formula", "Ventilation", "RequestTotal", "ZoneRequests"].includes(o.type)) {
+    if (t.category === "control" && !["Formula", "Ventilation", "RequestTotal", "ZoneRequests", "AirFaults"].includes(o.type)) {
       const loose = slotsOf(o.type, "in").filter(s => !wired(o, s.name) && o.slots[s.name] === undefined && s.name !== "enable" && !(o.type === "Select") && s.name !== "reset");
       if (loose.length) warnings.push(`${o.name}: ${loose.map(s => s.name).join(", ")} not wired and left at the default`);
     }
@@ -118,6 +118,17 @@ export function checkDraft(d, known = new Set()) {
     }
     if (REMOTE_IN.has(o.type)) {
       if (used(o, "out") && !d.links.some(l => l.srcSlot === "online" && REMOTE_IN.has(d.objects.find(x => x.name === l.src)?.type) && d.links.some(m => m.src === o.name && m.srcSlot === "out" && m.dst === l.dst))) warnings.push(`${o.name}: what uses it does not know when the other controller is lost; use its online signal`);
+    }
+    if (o.type === "AirFaults") {
+      const need = ["supply", "mixed", "ret", "outdoor", "heat", "cool", "damper"].filter(s => !wired(o, s)), v = s => val(o, s);
+      if (need.some(s => !["heat", "cool", "damper"].includes(s))) errors.push(`${o.name}: wire ${need.join(", ")}; it finds faults by comparing these temperatures and commands`);
+      else if (need.length) warnings.push(`${o.name}: ${need.join(", ")} not wired; right only if the unit has no such part`);
+      if (!wired(o, "supplySP") && v("follow") > 0) errors.push(`${o.name}: supplySP is not wired; wire the supply temperature setpoint, or set follow to 0 when there is none`);
+      if (!(v("delayMin") >= 0 && v("delayMin") <= 600 && v("modeMin") >= 0 && v("modeMin") <= 600)) errors.push(`${o.name}: delayMin and modeMin must be 0 to 600 minutes`);
+      for (const s of ["fanRise", "supplyErr", "mixedErr", "outdoorErr", "minDiff", "flowErr", "follow"]) if (!(v(s) >= 0)) errors.push(`${o.name}: ${s} must not be negative`);
+      if (!wired(o, "enable")) warnings.push(`${o.name}: enable is not wired; wire it to the proven fan`);
+      if (!wired(o, "sensorBad")) warnings.push(`${o.name}: sensorBad is not wired; wire the alarm of failed temperature sensors to it, or a failed sensor looks like another fault`);
+      if (!used(o, "any")) warnings.push(`${o.name}: nothing uses any, so its faults raise no alarm`);
     }
     if (o.type === "TrimRespond") {
       const [lo, hi, start, trim, respond] = ["min", "max", "start", "trim", "respond"].map(s => val(o, s));
