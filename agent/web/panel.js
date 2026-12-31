@@ -161,7 +161,10 @@ export function startPanel(workerUrl) {
     // What this request has cost so far, below the latest card.
     function used({ input, output, cached }) {
       const n = x => x.toLocaleString("en-US");
-      if (input + output) log.lastElementChild?.append(el("p", { className: "ai-wait ai-used", textContent: `${n(input + output)} tokens for this request so far: ${n(input)} read${cached ? ` (${n(cached)} of them repeated, at a lower price)` : ""}, ${n(output)} written.` }));
+      const card = log.lastElementChild;
+      if (!card || !(input + output)) return;
+      card.append(el("p", { className: "ai-wait ai-used", textContent: `${n(input + output)} tokens for this request so far: ${n(input)} read${cached ? ` (${n(cached)} of them repeated, at a lower price)` : ""}, ${n(output)} written.` }));
+      log.scrollTop = card.offsetTop - log.offsetTop - 8;
     }
 
     // The conversation stays open, so "Try again" goes on with the plan and the choices.

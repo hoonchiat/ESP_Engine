@@ -125,7 +125,7 @@
   const supported = 'serial' in navigator;
   if(!supported) $('#unsupported').classList.remove('hide');
 
-  // FW = { versions: ["2.3.0", ...newest first], builds: { "2.3.0": [{addr, md5, b64}, ...] } }: ESP32-S3 only
+  // FW = { versions: ["2.4.0", ...newest first], builds: { "2.4.0": [{addr, md5, b64}, ...] } }: ESP32-S3 only
   const FW = window.FW || { versions:[], builds:{} };
   const VERSIONS = FW.versions, CHIP = 'ESP32-S3', AT_TABLE = 0x8000, AT_APP = 0x30000;
   // Releases whose image carries a commit instead of its version

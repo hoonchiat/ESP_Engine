@@ -9,8 +9,8 @@ The device sources under `main/` and `components/` are **unchanged**. Everything
 Windows-specific lives here, in a *shim layer* that maps the ESP-IDF / FreeRTOS APIs
 onto Win32 / Winsock.
 
-**Just want to run it?** Download **`ESP_Engine-win64-2.3.0.zip`** from the
-[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.3.0), unzip it and start
+**Just want to run it?** Download **`ESP_Engine-win64-2.4.0.zip`** from the
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.4.0), unzip it and start
 `ESP_Engine.exe`. Then follow [Try AI_wiresheet](#try-ai_wiresheet). The program is not signed,
 so Windows may warn you before the first start.
 

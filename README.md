@@ -9,9 +9,9 @@ flash, with no PC or browser needed after. Points are also exposed over
 change-of-value (COV)** updates, and a unit can share live values with **other
 ESP_Engine units** on the same network.
 
-New in 2.3: the AI also works with **[OpenRouter](docs/v2/AI_GUIDE.md#openrouter)**, one key for models of many makers,
-and repairs its mistakes faster. Since 2.2 it works with **[DeepSeek](docs/v2/AI_GUIDE.md#deepseek)**, and in the Windows program with
-**[OpenCode](docs/v2/AI_GUIDE.md#opencode-windows-version-only)**.
+New in 2.4: the AI [uses fewer tokens](docs/v2/AI_GUIDE.md#use-fewer-tokens) and shows how many. Since 2.3 it works with
+**[OpenRouter](docs/v2/AI_GUIDE.md#openrouter)**, one key for models of many makers, since 2.2 with
+**[DeepSeek](docs/v2/AI_GUIDE.md#deepseek)**, and in the Windows program with **[OpenCode](docs/v2/AI_GUIDE.md#opencode-windows-version-only)**.
 
 **[Scripts](docs/v2/SCRIPT_GUIDE.md)**, since 2.1: write your own object in a small C-like language,
 with its own inputs, outputs and saved settings, in an editor beside the wiresheet, or let the [AI in that editor](docs/v2/SCRIPT_GUIDE.md#10-let-the-ai-write-it) write it.
@@ -22,7 +22,7 @@ then put it live without restarting the engine.
 
 The same engine and web page also run on a Windows PC, with no hardware.
 
-**[Download 2.3.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.3.0)**: a web flasher for the ESP32-S3, and the Windows
+**[Download 2.4.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.4.0)**: a web flasher for the ESP32-S3, and the Windows
 program. What changed is in the [changelog](CHANGELOG.md).
 
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
@@ -180,7 +180,7 @@ idf.py -p COM7 flash monitor     # your board's COM port
 ```
 
 Or flash a prebuilt image from the browser: download **`ESP_Engine-flasher.html`** from the
-[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.3.0) and open it in desktop Chrome or
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.4.0) and open it in desktop Chrome or
 Edge. It works offline, and can update a board that runs 2.x without losing its program. [How it is made](tools/flasher/README.md).
 
 For the Windows program, see [port/win](port/win/README.md).

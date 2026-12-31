@@ -14,7 +14,7 @@
 :is(#aiPanel,#ide .ai-chat) .ai-it h4{margin:9px 0 3px;font-size:calc(12px*var(--fs))} :is(#aiPanel,#ide .ai-chat) .ai-it ul{margin:0;padding-left:17px}
 :is(#aiPanel,#ide .ai-chat) .ai-it summary{cursor:pointer;margin-top:8px;color:var(--mut)}
 :is(#aiPanel,#ide .ai-chat) .ai-it .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
-:is(#aiPanel,#ide .ai-chat) .ai-wait{color:var(--mut)}
+:is(#aiPanel,#ide .ai-chat) .ai-wait{color:var(--mut)} :is(#aiPanel,#ide .ai-chat) .ai-it p.ai-used{margin-top:9px}
 :is(#aiPanel,#ide .ai-chat) .ai-busy{display:flex;align-items:center;gap:8px}
 :is(#aiPanel,#ide .ai-chat) .ai-clock{margin-left:auto;font-variant-numeric:tabular-nums}
 :is(#aiPanel,#ide .ai-chat) .ai-spin{flex:none;width:12px;height:12px;border:2px solid var(--mut);border-top-color:transparent;border-radius:50%;animation:ai-spin 1s linear infinite}
