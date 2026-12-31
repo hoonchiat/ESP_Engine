@@ -27,6 +27,7 @@ ASSET(route_js_gz);
 ASSET(dashboard_js_gz);
 ASSET(style_css_gz);
 ASSET(ide_js_gz);
+ASSET(favicon_ico_gz);
 ASSET(ai_sim_wasm_gz);        // the engine for the script editor and the AI
 #ifdef ESP_ENGINE_BOARD_IO
 ASSET(ai_js_gz);
@@ -87,6 +88,7 @@ ASSET_HANDLER(route_js_handler,     route_js_gz,     "application/javascript")
 ASSET_HANDLER(dashboard_js_handler, dashboard_js_gz, "application/javascript")
 ASSET_HANDLER(style_css_handler,    style_css_gz,    "text/css")
 ASSET_HANDLER(ide_js_handler,       ide_js_gz,       "application/javascript")
+ASSET_HANDLER(favicon_handler,      favicon_ico_gz,  "image/x-icon")
 ASSET_HANDLER(wasm_handler,         ai_sim_wasm_gz,  "application/wasm")
 #ifdef ESP_ENGINE_BOARD_IO
 ASSET_HANDLER(ai_js_handler,   ai_js_gz,       "application/javascript")
@@ -190,6 +192,9 @@ esp_err_t web_server_start(void)
         .uri = "/ai_sim.wasm", .method = HTTP_GET, .handler = wasm_handler };
     httpd_register_uri_handler(s_server, &ide);
     httpd_register_uri_handler(s_server, &wasm);
+    static const httpd_uri_t favicon = {
+        .uri = "/favicon.ico", .method = HTTP_GET, .handler = favicon_handler };
+    httpd_register_uri_handler(s_server, &favicon);
 #ifdef ESP_ENGINE_BOARD_IO
     static const httpd_uri_t aijs = {
         .uri = "/ai.js", .method = HTTP_GET, .handler = ai_js_handler };

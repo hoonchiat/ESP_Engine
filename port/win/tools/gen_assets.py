@@ -12,6 +12,7 @@ PAGE = [
     ("main/style.css",     "style_css"),
     ("main/ide.js",        "ide_js"),
     ("main/ai_sim.wasm",   "ai_sim_wasm"),
+    ("main/favicon.ico",   "favicon_ico"),
 ]
 AI = [
     ("main/ai.js",         "ai_js"),
@@ -29,7 +30,7 @@ def write(name, files):
     for path, sym in files:
         with open(os.path.join(root, path), "rb") as f:
             data = f.read()
-        if not path.endswith(".wasm"):
+        if not path.endswith((".wasm", ".ico")):
             data = data.replace(b"\r\n", b"\n")
         b = gzip.compress(data, 9, mtime=0)
         parts.append("const uint32_t %s_gz_length = %d;\n" % (sym, len(b)))

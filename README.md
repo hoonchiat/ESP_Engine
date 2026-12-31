@@ -221,7 +221,7 @@ Prompt `engine>` on UART0 (115200 baud):
 | `main/wifi_manager.c/.h` | Wi-Fi STA + credential storage |
 | `main/console_cmds.c/.h` | serial REPL commands |
 | `main/board_io.h`, `board_io_bench.c` | the board points, and the stand-in for the board |
-| `main/index.html`, `app.js`, `route.js`, `dashboard.js`, `style.css` | the wiresheet + dashboard UI (embedded in flash) |
+| `main/index.html`, `app.js`, `route.js`, `dashboard.js`, `style.css`, `favicon.ico` | the wiresheet + dashboard UI (embedded in flash) |
 | `main/ide.js` | the script editor, built from `agent/` |
 | `main/ai.js`, `ai_sim.wasm` | both AIs, and the simulator for their tests and the script test, built from `agent/` |
 | `main/auth_store.c/.h`, `dash_store.c/.h` | the device token, the stored dashboard |
