@@ -223,8 +223,8 @@ Compare blocks take floats `a`,`b` and output a bool; logic gates take bools.
 | `CurveFit` | `in` float, `nPts` + `x1..x15`/`y1..y15` cfg → `out` float | piecewise-linear lookup: set the first `nPts` (x,y) breakpoints with **x ascending**; `out` interpolates linearly between the two surrounding points and clamps to `y1`/`y_nPts` outside the range. Edit the points in the property panel (the node shows the first rows + "N more"). Non-finite results are forced to 0. |
 
 ### Psychrometric — moist air
-Calculates the state of moist air from a temperature and a relative humidity, metric or imperial. New in the version
-after 2.4.1. Typical uses: economizer by enthalpy, condensation protection of chilled ceilings, cooling tower setpoint,
+Calculates the state of moist air from a temperature and a relative humidity, metric or imperial. New in 2.5.0.
+Typical uses: economizer by enthalpy, condensation protection of chilled ceilings, cooling tower setpoint,
 dehumidification.
 
 | Slot | Dir | Type | Default | Metric | Imperial | Meaning |
