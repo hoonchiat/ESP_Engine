@@ -31,6 +31,11 @@ test("remove takes back an added object, but removes one of the user's sheet", (
   assert.deepEqual(fix([{ op: "remove", name: "Old" }]).edits.at(-1), { op: "remove", name: "Old" });
   assert.deepEqual(fix([], { drop: ["Old", "two"] }), { ...draft(), edits: draft().edits.slice(0, 2), tests: [{ name: "one", v: 1 }] });
 });
+test("an object of the user's sheet that was to go stays when a correction changes it", () => {
+  const last = { ...draft(), edits: [{ op: "remove", name: "Gone" }, ...draft().edits] };
+  const r = correct(last, { correction: true, edits: [{ op: "update", name: "Gone", set: { a: "@A" } }] });
+  assert.deepEqual(r.edits.filter(e => e.name === "Gone"), [{ op: "update", name: "Gone", set: { a: "@A" } }]);
+});
 test("a new object and a new test are added, a test of the same name is replaced", () => {
   const r = fix([{ op: "add", name: "C", type: "And" }], { tests: [{ name: "two", v: 2 }, { name: "three", v: 1 }] });
   assert.equal(r.edits.at(-1).name, "C");

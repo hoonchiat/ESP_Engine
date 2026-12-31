@@ -22,7 +22,7 @@ then put it live without restarting the engine.
 
 The same engine and web page also run on a Windows PC, with no hardware.
 
-**[Download 2.5.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.5.0)**: a web flasher for the ESP32-S3, and the Windows
+**[Download 2.6.0](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.6.0)**: a web flasher for the ESP32-S3, and the Windows
 program. What changed is in the [changelog](CHANGELOG.md).
 
 Wi-Fi credentials are entered over the serial console and stored in NVS, so the
@@ -185,7 +185,7 @@ idf.py -p COM7 flash monitor     # your board's COM port
 ```
 
 Or flash a prebuilt image from the browser: download **`ESP_Engine-flasher.html`** from the
-[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.5.0) and open it in desktop Chrome or
+[release](https://github.com/hoonchiat/ESP_Engine/releases/tag/v2.6.0) and open it in desktop Chrome or
 Edge. It works offline, and can update a board that runs 2.x without losing its program. [How it is made](tools/flasher/README.md).
 
 For the Windows program, see [port/win](port/win/README.md).

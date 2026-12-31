@@ -7271,6 +7271,35 @@
       }
      }
     ]
+   },
+   {
+    "name": "other faults still are: a mixed air sensor that reads wrong",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "SupplyTemp": 14.25,
+       "ReturnTemp": 24,
+       "MixedTemp": 2,
+       "OutdoorTemp": 10,
+       "FilterPressure": 100,
+       "SupplyFanStatus": true,
+       "ReturnFanStatus": true,
+       "FreezeOK": true,
+       "SmokeOK": true,
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 4000,
+      "is": {
+       "BV2": true,
+       "BV0": false
+      }
+     }
+    ]
    }
   ],
   "reference": [

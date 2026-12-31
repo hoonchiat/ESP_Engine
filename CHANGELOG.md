@@ -5,7 +5,7 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
-## [Unreleased]
+## [2.6.0] — 2026-12-31
 
 ### Added
 - **Supervisor** object: reads the mode (occupied, unoccupied, warm-up, cool-down) that the BMS writes, raises an alarm and
@@ -34,6 +34,8 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - **AI: compressor stopped before its minimum on time.** In some simple units with a fan that runs only on a call, the fan
   stopped with the cooling call, and that stopped the compressor at once. The AI is now told to keep the fan on. **Check
   programs that the AI made before this version:** the fan command must also be on while the compressor runs.
+- **AI: corrections that could not finish.** When the AI first removed an object and then wanted to keep it after all, every further
+  correction failed.
 - **AI: BACnet reset on the wrong number.** When a request named BV1 for the reset, the AI sometimes used BV0. **Check the
   BACnet numbers of programs that the AI made before this version.**
 

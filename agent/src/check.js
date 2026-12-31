@@ -126,6 +126,9 @@ export function checkDraft(d, known = new Set()) {
       if (!wired(o, "supplySP") && v("follow") > 0) errors.push(`${o.name}: supplySP is not wired; wire the supply temperature setpoint, or set follow to 0 when there is none`);
       if (!(v("delayMin") >= 0 && v("delayMin") <= 600 && v("modeMin") >= 0 && v("modeMin") <= 600)) errors.push(`${o.name}: delayMin and modeMin must be 0 to 600 minutes`);
       for (const s of ["fanRise", "supplyErr", "mixedErr", "outdoorErr", "minDiff", "flowErr", "follow"]) if (!(v(s) >= 0)) errors.push(`${o.name}: ${s} must not be negative`);
+      const skip = String(v("ignore")), CODES = ["sensors", "coolLeak", "heatLeak", "noHeat", "noCool", "both", "offSetpoint", "economizer"];
+      if (skip !== "0" && !(/^[1-8]+$/.test(skip) && [...skip].every((c, i) => !i || c > skip[i - 1]))) errors.push(`${o.name}: ignore lists the codes to leave out, 1 to 8 in rising order; 8 leaves out economizer, 27 leaves out coolLeak and offSetpoint; it is not a bit mask`);
+      else if (skip !== "0") warnings.push(`${o.name}: never reports ${[...skip].map(c => `${c} ${CODES[c - 1]}`).join(", ")}`);
       if (!wired(o, "enable")) warnings.push(`${o.name}: enable is not wired; wire it to the proven fan`);
       if (!wired(o, "sensorBad")) warnings.push(`${o.name}: sensorBad is not wired; wire the alarm of failed temperature sensors to it, or a failed sensor looks like another fault`);
       if (!used(o, "any")) warnings.push(`${o.name}: nothing uses any, so its faults raise no alarm`);

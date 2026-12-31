@@ -1,6 +1,6 @@
 # Plan: bringing ESP_Engine closer to the ASHRAE standards
 
-**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phases 2 to 5 are built and not yet released. Phase 6 is a proposal.
+**Status:** 2026-12-31. Phase 1 is in 2.5.0, phases 2 to 5 are in 2.6.0. Phase 6 is a proposal.
 
 **Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
 by default, and the page says clearly what is met and what is not.

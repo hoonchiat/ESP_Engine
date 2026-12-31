@@ -1,6 +1,6 @@
 # Fault Guide: fault detection and the ASHRAE check
 
-Two helpers, both new after 2.5.0:
+Two helpers, both new in 2.6.0:
 
 - The **`AirFaults`** object watches an air handler while it runs, and raises an alarm when a valve, a damper or a sensor does
   not work. The AI's three air handler applications include it.
