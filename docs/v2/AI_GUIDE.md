@@ -220,7 +220,8 @@ Until the I/O board exists, you play the part of the sensors.
    It is in °C or °F for a temperature sensor, as its **units** say, in V for a 0-10 V signal and in mA for a 4-20 mA signal.
    An empty value is a sensor fault.
 2. Click a contact, such as **CondensateHigh**, and tick **closed** under **bench contact**.
-3. **Occupied** comes from the BMS. Without one, change its **relinqDef** to try both states.
+3. **Schedule** comes from the BMS. Without one, change its **fallback** to try the modes. After 15 minutes the alarm comes on,
+   because no BMS writes; set **timeoutMin** to 0 while you test.
 4. Watch the outputs at the right end of the sheet.
 
 These steps, in this order, are for the fan coil unit in the picture above, in °C. Yours can have other
@@ -228,12 +229,12 @@ names and values.
 
 | Do this | Expect |
 | --- | --- |
-| RoomTemp 23, Occupied true | Fan on at 30 %, both valves at 0 |
+| RoomTemp 23, Schedule occupied | Fan on at 30 %, both valves at 0 |
 | RoomTemp 27 | Cooling valve and fan go up to 100 % |
 | CondensateHigh closed | Cooling valve closes, Alarm on, fan at 30 % |
 | CondensateHigh open, RoomTemp 19 | Heating valve opens, cooling valve at 0, Alarm off |
 | Empty the RoomTemp reading | Both valves close, Alarm on, fan keeps running |
-| RoomTemp 23, Occupied false | Fan stops after 2 minutes |
+| RoomTemp 23, Schedule unoccupied | Fan stops after 2 minutes |
 
 Do this for every application: normal running, each safety contact, and each sensor empty. A
 typed-in value does not react to the outputs, so this does not show how well the control is tuned.
@@ -532,7 +533,7 @@ same way. So read the result against your request, sentence by sentence:
 - **Changes**: for a small change, only a few objects should be listed. Is something changed or
   removed that you did not mention?
 - **I/O list**: does every terminal match your wiring, with the right signal and range?
-- **Tests**: `at 0 s RoomTemp 27, Occupied true → at 60 s CoolValve >50` means that with the room
+- **Tests**: `at 0 s RoomTemp 27, Schedule occupied → at 60 s CoolValve >50` means that with the room
   at 27 °C and occupied, the cooling valve is more than half open after a minute.
 
 Ask yourself:
@@ -602,19 +603,19 @@ start, and writes the result to one BACnet object in the controller:
 
 | Object | Value | In the program |
 | --- | --- | --- |
-| Binary Value, normally **BV2** | active = occupied, inactive = unoccupied | `Occupied` |
+| Multi-state Value, normally **MSV0** | 1 occupied, 2 unoccupied, 3 warm-up, 4 cool-down | `Schedule` |
 
-In the supervisor, add the Present_Value of this object to the list of points that its Schedule object writes.
-
+- **The supervisor must write at least every 5 minutes**, also when nothing changes. After 15 minutes without a write the
+  unit runs as occupied and raises the alarm. The [Supervisor Guide](SUPERVISOR_GUIDE.md) shows how to set this up.
+- During **warm-up** and **cool-down** the unit works toward the comfort setpoints without the minimum outdoor air.
 - BACnet works only while the sheet has a **BACnetServer** object. The AI adds one called `BACnet` with device
-  **instance** 100. Give every controller on the network its own number.
-- Programs that the AI built with 2.4.1 or older usually have none. Add one from the palette, or ask the AI: `add a
-  BACnetServer`. The page warns when it is missing.
-- The controller **keeps the last value** when the supervisor or the network stops. It does not know that the
-  schedule is no longer updated.
-- After a restart of the controller, and after the supervisor writes NULL, `Occupied` goes to its **relinqDef**. The AI
-  sets that to occupied, so the unit runs. Change it if the unit must stay off instead.
-- So let the supervisor write the value again every few minutes, not only when it changes.
+  **instance** 100. Give every controller on the network its own number. The page warns when it is missing.
+- After a restart of the controller the unit runs as occupied until the supervisor writes. To choose otherwise, say so: `stay
+  off when the supervisor is lost`.
+- For a supervisor with only on/off schedules, say `the BMS writes occupied to a Binary Value`.
+- For a button that asks for more time, say `add an after-hours button on UI5 for two more hours`.
+- Programs from 2.5.0 or older use a Binary Value called `Occupied`. They still work;
+  [this is how to change them](SUPERVISOR_GUIDE.md#6-older-programs).
 
 To use a contact instead, say so: `occupancy contact on UI2 (closed = occupied)`.
 

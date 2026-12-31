@@ -87,6 +87,7 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **BoardAnalogOutput** ‡ | Outputs | `in1/5/16`+`en1/5/16` | `out` float,`prio` | AO1–AO8 in percent (16-level priority) |
 | **BoardBinaryOutput** ‡ | Outputs | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | DO1–DO8 (16-level priority) |
 | **BACnetServer** | BACnet | — | `online` bool | Configure/enable BACnet/IP |
+| **Supervisor** | Inputs | `afterHours` bool | `mode` float,`occupied`,`run`,`warmUp`,`coolDown`,`fault` bool | Mode from the BMS, alarm when the BMS is lost, after-hours button |
 | **BACnetAV** | BACnet | `in1/5/16`+`en1/5/16` | `out` float,`prio` | Commandable Analog Value (priority array) |
 | **BACnetBV** | BACnet | `in1/5/16`+`en1/5/16` | `out` bool,`prio` | Commandable Binary Value (priority array) |
 | **RemoteAnalogInput** / **RemoteBinaryInput** | Remote | — | `out`,`online` | Read a slot on a peer unit (float / bool) |
@@ -503,7 +504,7 @@ logic and over BACnet, but drive no terminal until the board exists.
 ## BACnet
 
 ESP_Engine's BACnet/IP server is **off until a `BACnetServer` object is present**
-on the sheet. Point instances run **0–7** for AI/AV/BI/BO/BV, and **0–1** for
+on the sheet. Point instances run **0–7** for AI/AV/BI/BO/BV/MSV, and **0–1** for
 AO. See **[PICS.md](PICS.md)** for the full conformance statement.
 
 Clients can **subscribe to change-of-value (COV)** on any point and receive pushed
@@ -571,6 +572,30 @@ The boolean counterpart of `BACnetAV`.
 | `prio` | out | float | — | Active priority (1–16, or 0 = relinquished) |
 
 ---
+
+### Supervisor — mode from the BMS
+Reads the operating mode that a supervisor writes, and notices when it stops writing. It is in the palette under
+**Inputs**. New after 2.5.0. How to set up the supervisor is in the [Supervisor Guide](SUPERVISOR_GUIDE.md).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `inst` | config | float | 0 | Multi-state Value instance 0–7 (with `binary`: Binary Value instance) |
+| `binary` | config | bool | false | true: read a Binary Value, active = occupied, inactive = unoccupied |
+| `timeoutMin` | config | float | 15 | Minutes without a write until the supervisor counts as lost; 0 = never |
+| `fallback` | config | float | 1 | Mode while the supervisor is lost, before its first write, and after it writes NULL |
+| `afterMin` | config | float | 120 | Minutes of occupied after a press of the button |
+| `afterHours` | in | bool | false | Each change to true starts the after-hours time again |
+| `mode` | out | float | 1 | Mode in use: 1 occupied, 2 unoccupied, 3 warm-up, 4 cool-down |
+| `occupied` | out | bool | true | Mode 1: people are there. For the minimum outdoor air |
+| `run` | out | bool | true | Every mode but unoccupied. For the fan and the comfort setpoints |
+| `warmUp`, `coolDown` | out | bool | false | Mode 3, mode 4 |
+| `fault` | out | bool | false | The supervisor is lost |
+
+- **Every accepted write counts**, also of the same value, of NULL and at any priority. Reading does not count.
+- `fallback` is also the Relinquish_Default of the BACnet value. With `binary`, modes 3 and 4 count as occupied there.
+- The object never changes what the supervisor wrote: while it is lost, a BMS still reads the last mode.
+- A live change of the wiresheet keeps the mode and the times. A restart of the controller clears them.
+- Two objects cannot use the same instance. With `binary`, that includes `BACnetBV` objects.
 
 ## Publishing engine values to BACnet — summary
 

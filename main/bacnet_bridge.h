@@ -47,8 +47,9 @@ bool bacnet_read_av(int inst, float *v);
 bool bacnet_read_bv(int inst, float *v);
 
 // Commandable points the control engine can drive through the 16-level priority
-// array. AV/BV/BO take inst 0..7; AO takes inst 0..1 (two DAC channels).
-typedef enum { BAC_PT_AV = 0, BAC_PT_BV, BAC_PT_BO, BAC_PT_AO } bac_pt_t;
+// array. AV/BV/BO take inst 0..7; AO takes inst 0..1 (two DAC channels). MSV (0..7) holds
+// the mode a supervisor writes; the engine sets only its Relinquish_Default.
+typedef enum { BAC_PT_AV = 0, BAC_PT_BV, BAC_PT_BO, BAC_PT_AO, BAC_PT_MSV } bac_pt_t;
 
 // Command a priority slot (prio 1..16); relinquish=true nulls it. No-op on a bad
 // point/instance/priority.
@@ -62,6 +63,9 @@ bool bacnet_effective_pt(bac_pt_t pt, int inst, float *v);
 
 // Active priority (1..16) currently driving the point, or 0 if relinquished.
 int  bacnet_active_priority(bac_pt_t pt, int inst);
+
+// Present_Value writes and releases accepted from the network so far; it only ever counts up.
+uint32_t bacnet_client_writes(bac_pt_t pt, int inst);
 
 bool bacnet_bridge_running(void);
 

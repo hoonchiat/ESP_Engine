@@ -8,14 +8,15 @@
 
 #define UNIT_DEG_C   62
 #define UNIT_NO      95
-#define DEF_STATES   4
+#define DEF_STATES   BACNET_N_MODES
 
-/* ESP_Engine exposes AI, AO, AV, BI, BO, BV; no multistate. Counts in the header. */
+/* ESP_Engine exposes AI, AO, AV, BI, BO, BV, MSV. Counts in the header. */
 typedef struct { uint16_t type; uint8_t count; } bac_typedef_t;
 static const bac_typedef_t TYPEDEFS[] = {
     { BACNET_OBJ_ANALOG_INPUT,  BACNET_N_INPUTS }, { BACNET_OBJ_ANALOG_OUTPUT, BACNET_N_AO },
     { BACNET_OBJ_ANALOG_VALUE,  BACNET_N_OTHER },  { BACNET_OBJ_BINARY_INPUT,  BACNET_N_INPUTS },
     { BACNET_OBJ_BINARY_OUTPUT, BACNET_N_OTHER },  { BACNET_OBJ_BINARY_VALUE,  BACNET_N_OTHER },
+    { BACNET_OBJ_MULTISTATE_VALUE, BACNET_N_OTHER },
 };
 #define N_TYPEDEFS ((int)(sizeof(TYPEDEFS) / sizeof(TYPEDEFS[0])))
 #define N_OBJS     BACNET_N_OBJS
@@ -34,6 +35,7 @@ typedef struct {
     bool     prio_null[16];
     float    relinquish_default;
     float    cov_increment;      /* analog only: COV significant-change threshold */
+    volatile uint32_t client_writes;   /* accepted from the network; the scan task reads it */
 } obj_t;
 
 static obj_t g_objs[N_OBJS];
@@ -54,10 +56,10 @@ static bool cls_input(uint16_t t)
 static bool cls_value(uint16_t t)
 { return t == BACNET_OBJ_ANALOG_VALUE || t == BACNET_OBJ_BINARY_VALUE || t == BACNET_OBJ_MULTISTATE_VALUE; }
 /* Commandable = carries a 16-level priority array + Relinquish_Default. ESP_Engine
- * makes the outputs AND the Analog/Binary Value objects commandable so the control
+ * makes the outputs AND the value objects commandable so the control
  * engine can drive them at fixed priorities while a BMS writes at others. */
 static bool cls_commandable(uint16_t t)
-{ return cls_output(t) || t == BACNET_OBJ_ANALOG_VALUE || t == BACNET_OBJ_BINARY_VALUE; }
+{ return cls_output(t) || cls_value(t); }
 
 /* Notify the firmware layer that an output's effective value was refreshed.
  * o->pv holds the resolved effective value for outputs (see effective()). */
@@ -231,7 +233,7 @@ static bool io_get_relinquish_default(uint16_t type, uint32_t inst, float *val)
     return true;
 }
 
-static int io_set_priority(uint16_t type, uint32_t inst, float val, uint8_t prio, bool relinquish)
+static int set_priority(uint16_t type, uint32_t inst, float val, uint8_t prio, bool relinquish)
 {
     obj_t *o = find(type, inst);
     if (!o || !cls_commandable(type)) return 2;
@@ -241,13 +243,33 @@ static int io_set_priority(uint16_t type, uint32_t inst, float val, uint8_t prio
         o->prio_null[prio - 1] = true;
     } else {
         if (check_range(type, o->num_states, val)) return 1;
-        o->prio_val[prio - 1] = val;
+        o->prio_val[prio - 1] = cls_multistate(type) ? floorf(val + 0.5f) : val;
         o->prio_null[prio - 1] = false;
     }
     o->pv = effective(o);                           /* refresh cache */
     notify_output(o);                               /* drive hardware (LED, ...) */
     cov_track(o, eb, ob);
     return 0;
+}
+
+static int io_set_priority(uint16_t type, uint32_t inst, float val, uint8_t prio, bool relinquish)
+{
+    int r = set_priority(type, inst, val, prio, relinquish);
+    if (r == 0) find(type, inst)->client_writes++;
+    return r;
+}
+
+bool bacnet_objects_client_writes(uint16_t type, uint32_t inst, uint32_t *n)
+{
+    obj_t *o = find(type, inst);
+    if (o) *n = o->client_writes;
+    return o != NULL;
+}
+
+const char *bacnet_mode_text(uint32_t state)
+{
+    static const char *const T[BACNET_N_MODES] = { "Occupied", "Unoccupied", "Warm-up", "Cool-down" };
+    return state >= 1 && state <= BACNET_N_MODES ? T[state - 1] : "";
 }
 
 static bool io_get_cov_increment(uint16_t type, uint32_t inst, float *val)
@@ -311,7 +333,7 @@ bool bacnet_objects_effective(uint16_t type, uint32_t inst, float *out)
 
 int bacnet_objects_command(uint16_t type, uint32_t inst, uint8_t prio, float value, bool relinquish)
 {
-    return io_set_priority(type, inst, value, prio, relinquish);
+    return set_priority(type, inst, value, prio, relinquish);
 }
 
 bool bacnet_objects_active_priority(uint16_t type, uint32_t inst, int *prio)

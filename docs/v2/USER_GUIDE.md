@@ -476,6 +476,7 @@ Points exposed: **AI** and **BI** instances **0–15**, the others **0–7**:
 | **AO** Analog Output | `AnalogOutput.aoInst`, `BoardAnalogOutput.aoInst` | commandable (16-level priority) |
 | **AV** Analog Value | `BACnetAV` object | commandable (16-level priority) |
 | **BV** Binary Value | `BACnetBV` object | commandable (16-level priority) |
+| **MSV** Multi-state Value | read by a `Supervisor` object | the mode that the BMS writes, see the [Supervisor Guide](SUPERVISOR_GUIDE.md) |
 
 - The **`BACnetServer`** object sets the **device instance, UDP port** (default
   47808), and vendor id; these apply as soon as you edit them.
@@ -648,4 +649,4 @@ partition table at **0x8000**; app at
 
 ---
 
-*Companion docs: [AI User Guide](AI_GUIDE.md) · [Script Guide](SCRIPT_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*
+*Companion docs: [AI User Guide](AI_GUIDE.md) · [Supervisor Guide](SUPERVISOR_GUIDE.md) · [Script Guide](SCRIPT_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*

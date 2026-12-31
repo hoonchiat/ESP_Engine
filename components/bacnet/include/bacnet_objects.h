@@ -2,11 +2,11 @@
  * bacnet_objects — the device's object store and the
  * bacnet_object_io_t vtable the APDU layer reads/writes through.
  *
- * Pure C, host-testable. Holds AI, AO, AV, BI, BO and BV (counts below;
- * no multistate objects). The Device object is synthesised
+ * Pure C, host-testable. Holds AI, AO, AV, BI, BO, BV and MSV (counts below).
+ * The Device object is synthesised
  * by bacnet_apdu from the device-info struct + this store's object list.
  * Present_Value is carried as a float across classes; the outputs (AO/BO) and
- * the Analog/Binary Value objects (AV/BV) are commandable (16-level priority
+ * the Analog/Binary/Multi-state Value objects (AV/BV/MSV) are commandable (16-level priority
  * array + Relinquish_Default), and the inputs (AI/BI) are read-only unless
  * Out_Of_Service is set.
  *
@@ -31,8 +31,9 @@ extern "C" {
 #define BACNET_N_INPUTS  8
 #define BACNET_N_AO      2           /* as in 1.x */
 #endif
-#define BACNET_N_OTHER   8           /* AV, BO and BV */
-#define BACNET_N_OBJS    (2 * BACNET_N_INPUTS + BACNET_N_AO + 3 * BACNET_N_OTHER)
+#define BACNET_N_OTHER   8           /* AV, BO, BV and MSV */
+#define BACNET_N_OBJS    (2 * BACNET_N_INPUTS + BACNET_N_AO + 4 * BACNET_N_OTHER)
+#define BACNET_N_MODES   4           /* states of an MSV: the modes of the Supervisor object, bacnet_mode_text() */
 
 /* Initialise all application objects to defaults (idempotent). */
 void bacnet_objects_init(void);
@@ -62,6 +63,13 @@ int bacnet_objects_command(uint16_t type, uint32_t instance, uint8_t prio, float
  * driving the effective value, or 0 when relinquished to the default. Writes
  * *prio and returns false only for an unknown object. */
 bool bacnet_objects_active_priority(uint16_t type, uint32_t instance, int *prio);
+
+/* How many Present_Value writes and releases from the network this object has accepted. The
+ * engine's own commands do not count. A supervisor that repeats its value is thus seen alive. */
+bool bacnet_objects_client_writes(uint16_t type, uint32_t instance, uint32_t *n);
+
+/* State_Text of an MSV, state 1..BACNET_N_MODES. */
+const char *bacnet_mode_text(uint32_t state);
 
 /* Output-change observer: invoked whenever an output object (AO/BO/MSO) is
  * commanded and its effective Present_Value is refreshed, so firmware can drive

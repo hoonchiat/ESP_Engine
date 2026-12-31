@@ -22,6 +22,7 @@ bool bacnet_effective_pt(bac_pt_t pt, int inst, float *v) {
     return false;   // nothing commanded -> caller falls back to the relinquish default
 }
 int  bacnet_active_priority(bac_pt_t pt, int inst) { (void)pt; (void)inst; return 0; }
+uint32_t bacnet_client_writes(bac_pt_t pt, int inst) { (void)pt; (void)inst; return 0; }
 void bacnet_bridge_apply_from_program(program_t *p) { (void)p; }
 bool bacnet_bridge_running(void) { return false; }
 void bacnet_bridge_status(char *ip, size_t iplen, uint16_t *port,

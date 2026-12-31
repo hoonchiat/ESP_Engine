@@ -1,5 +1,5 @@
 // Checks the engine does not make itself. Errors block the draft; warnings are shown.
-import { catalog, slotOf, slotsOf, typeOf, BOARD, BACNET_VALUE, NOT_FOR_BOARD, callEngine, useScripts, isScript } from "./catalog.js";
+import { catalog, slotOf, slotsOf, typeOf, BOARD, valuePoint, NOT_FOR_BOARD, callEngine, useScripts, isScript } from "./catalog.js";
 import { toProgram } from "./draft.js";
 
 // known: messages the sheet already had before the change. They are not the change's fault,
@@ -44,10 +44,17 @@ export function checkDraft(d, known = new Set()) {
         else claim(`BACnet ${b.bac}${inst}`, o);
       }
     }
-    if (BACNET_VALUE[o.type]) {
+    if (valuePoint(o)) {
       const inst = val(o, "inst");
       if (!Number.isInteger(inst) || inst < 0 || inst > 7) errors.push(`${o.name}: inst must be 0-7`);
-      else claim(`BACnet ${BACNET_VALUE[o.type]}${inst}`, o);
+      else claim(`BACnet ${valuePoint(o)}${inst}`, o);
+    }
+    if (o.type === "Supervisor") {
+      if (![1, 2, 3, 4].includes(val(o, "fallback"))) errors.push(`${o.name}: fallback must be 1 (occupied), 2 (unoccupied), 3 (warm-up) or 4 (cool-down)`);
+      if (!(val(o, "timeoutMin") >= 0 && val(o, "timeoutMin") <= 1440)) errors.push(`${o.name}: timeoutMin must be 0 to 1440`);
+      else if (!val(o, "timeoutMin")) warnings.push(`${o.name}: timeoutMin is 0, so nobody notices when the BMS stops writing`);
+      else if (used(o) && !used(o, "fault")) warnings.push(`${o.name}: nothing uses its fault signal, so a lost BMS raises no alarm`);
+      if (!(val(o, "afterMin") >= 0 && val(o, "afterMin") <= 1440)) errors.push(`${o.name}: afterMin must be 0 to 1440`);
     }
 
     // Priority inputs only act when they are wired: a typed-in value does nothing.
@@ -103,7 +110,7 @@ export function checkDraft(d, known = new Set()) {
     }
   }
 
-  const points = d.objects.filter(o => BACNET_VALUE[o.type]).map(o => o.name);
+  const points = d.objects.filter(o => valuePoint(o)).map(o => o.name);
   if (points.length && !d.objects.some(o => o.type === "BACnetServer")) warnings.push(`There is no BACnetServer object, so the BMS cannot reach ${points.slice(0, 3).join(", ")}${points.length > 3 ? " and others" : ""}`);
 
   // The engine has the last word: load the draft into it.

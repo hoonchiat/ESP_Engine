@@ -6,8 +6,9 @@
 //   {"cmd":"meta"}   the object catalogue
 //   {"cmd":"run", "program":{..}, "duration":s, "every":s, "events":[..], "watch":[[id,"slot"],..]}
 //       events, sorted by t: {"t":s, "ui":[ch,value|null], "contact":[ch,bool], "pin":[gpio,bool],
-//         "bac":["AV"|"BV"|"AO"|"BO",inst,value|null], "slot":[id,"name",value], "update":{program}}
-//       ui null = sensor fault. bac = a BMS write at priority 8, null = release.
+//         "bac":["AV"|"BV"|"AO"|"BO"|"MSV",inst,value|null], "silent":["MSV"|"BV",inst], "slot":[id,"name",value], "update":{program}}
+//       ui null = sensor fault. bac = a BMS write at priority 8, null = release; the
+//       BMS then keeps repeating it until "silent" (the connection is lost).
 //       -> {"ok":true,"exec":{..},"every":s,"samples":[[v,..],..]} or {"ok":false,"error":".."}
 //   Stand-in controller: {"cmd":"init"}, "step" (seconds), "event", "apply", "update" (rev),
 //       "edit" (body), "expr", "program", "live", "exec", "io", "script" (body), "scripts", "scriptlive" (id)
@@ -53,8 +54,10 @@ void board_do_write(int ch, bool on)   { s_do[ch] = on; }
 
 // ---- simulated BACnet store: 16-level priority array, as in the firmware ----
 typedef struct { float val[17]; bool set[17]; float def; } sim_pt_t;
-static sim_pt_t s_pt[4][16];
-static bool pt_ok(int pt, int i) { return pt >= 0 && pt < 4 && i >= 0 && i < 16; }
+static sim_pt_t s_pt[5][16];
+static uint32_t s_writes[5][16];
+static bool     s_alive[5][16];                 // the BMS repeats its last write
+static bool pt_ok(int pt, int i) { return pt >= 0 && pt < 5 && i >= 0 && i < 16; }
 void bacnet_pub_ai(int i, float v) { (void)i; (void)v; }
 void bacnet_pub_bi(int i, bool b)  { (void)i; (void)b; }
 void bacnet_cmd(bac_pt_t pt, int i, int pr, float v, bool relinquish) {
@@ -72,6 +75,7 @@ bool bacnet_effective_pt(bac_pt_t pt, int i, float *v) {
     *v = p ? s_pt[pt][i].val[p] : s_pt[pt][i].def;
     return true;
 }
+uint32_t bacnet_client_writes(bac_pt_t pt, int i) { return !pt_ok(pt, i) ? 0 : s_alive[pt][i] ? ++s_writes[pt][i] : s_writes[pt][i]; }
 void bacnet_bridge_apply_from_program(program_t *p) { (void)p; }
 bool bacnet_bridge_running(void) { return true; }
 
@@ -111,6 +115,11 @@ static double num(const cJSON *o, const char *k, double d) {
 static long long clip(double v) { return v > -2e9 && v < 2e9 ? (long long)v : -1; }
 static double as_num(const cJSON *v) { return cJSON_IsBool(v) ? cJSON_IsTrue(v) : v ? v->valuedouble : 0; }
 
+static int point(const char *k) {
+    static const char *const N[] = { "AV", "BV", "BO", "AO", "MSV" };     // as bac_pt_t
+    for (int i = 0; k && i < 5; i++) if (!strcmp(k, N[i])) return i;
+    return -1;
+}
 static const char *apply_event(const cJSON *e) {
     static char err[160];
     const cJSON *a;
@@ -130,10 +139,15 @@ static const char *apply_event(const cJSON *e) {
     if ((a = cJSON_GetObjectItem(e, "bac"))) {
         const char *k = cJSON_GetStringValue(cJSON_GetArrayItem(a, 0));
         const cJSON *v = cJSON_GetArrayItem(a, 2);
-        int pt = !k ? -1 : !strcmp(k, "AV") ? BAC_PT_AV : !strcmp(k, "BV") ? BAC_PT_BV :
-                 !strcmp(k, "BO") ? BAC_PT_BO : !strcmp(k, "AO") ? BAC_PT_AO : -1;
-        if (pt < 0) return "event: bad BACnet point";
-        bacnet_cmd((bac_pt_t)pt, (int)clip(as_num(cJSON_GetArrayItem(a, 1))), 8, (float)as_num(v), cJSON_IsNull(v));
+        int pt = point(k), i = (int)clip(as_num(cJSON_GetArrayItem(a, 1)));
+        if (!pt_ok(pt, i)) return "event: bad BACnet point";
+        bacnet_cmd((bac_pt_t)pt, i, 8, (float)as_num(v), cJSON_IsNull(v));
+        s_alive[pt][i] = true; s_writes[pt][i]++;
+    }
+    if ((a = cJSON_GetObjectItem(e, "silent"))) {
+        int pt = point(cJSON_GetStringValue(cJSON_GetArrayItem(a, 0))), i = (int)clip(as_num(cJSON_GetArrayItem(a, 1)));
+        if (!pt_ok(pt, i)) return "event: bad BACnet point";
+        s_alive[pt][i] = false;
     }
     if ((a = cJSON_GetObjectItem(e, "slot"))) {
         const char *sl = cJSON_GetStringValue(cJSON_GetArrayItem(a, 1));

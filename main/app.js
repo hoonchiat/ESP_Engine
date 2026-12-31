@@ -842,6 +842,7 @@ const BACNET_UNITS = [
 ];
 
 // Psychrometric: what each slot is in, [metric, imperial]
+const MODES = ["occupied", "unoccupied", "warm-up", "cool-down"];   // of a Supervisor object, from 1
 const AIR_UNITS = { temp: ["°C", "°F"], rh: ["%", "%"], altitude: ["m", "ft"], dewPoint: ["°C", "°F"], wetBulb: ["°C", "°F"],
   enthalpy: ["kJ/kg", "BTU/lb"], humRatio: ["g/kg", "gr/lb"], density: ["kg/m³", "lb/ft³"] };
 
@@ -952,10 +953,17 @@ function renderProps() {
       selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); if (n.type === "UniversalInput") renderProps(); else redraw(); });
       p.appendChild(selEl); return;
     }
+    if (n.type === "Supervisor" && s.name === "fallback") {
+      const selEl = document.createElement("select");
+      MODES.forEach((m, i) => selEl.appendChild(Object.assign(document.createElement("option"), { value: i + 1, textContent: (i + 1) + " " + m })));
+      selEl.value = n.vals[s.name];
+      selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); redraw(); });
+      p.appendChild(selEl); return;
+    }
     if (s.type === "bool") {
       const wrap = document.createElement("div"); wrap.className = "chk";
       const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!n.vals[s.name];
-      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; liveSet(n.id, s.name, cb.checked); if (air) renderProps(); else redraw(); });
+      cb.addEventListener("change", () => { n.vals[s.name] = cb.checked; liveSet(n.id, s.name, cb.checked); if (air || n.type === "Supervisor") renderProps(); else redraw(); });
       const sp = document.createElement("span"); sp.textContent = s.name;
       wrap.appendChild(cb); wrap.appendChild(sp); p.appendChild(wrap);
     } else {
@@ -967,6 +975,11 @@ function renderProps() {
 
   if (air) p.appendChild(Object.assign(document.createElement("div"), { className: "hint",
     textContent: "Outputs: " + t.slots.filter(s => s.dir === "out" && air[s.name]).map(s => s.name + " " + air[s.name][+!!n.vals.imperial]).join(", ") + ". Enthalpy, humRatio: per kg or lb of dry air." }));
+
+  if (n.type === "Supervisor") p.appendChild(Object.assign(document.createElement("div"), { className: "hint",
+    textContent: "The BMS writes " + (n.vals.binary ? "Binary Value BV" + n.vals.inst + ": active = occupied, inactive = unoccupied"
+      : "Multi-state Value MSV" + n.vals.inst + ": " + MODES.map((m, i) => (i + 1) + " " + m).join(", ")) +
+      ". It has to write again within timeoutMin minutes, also without a change (0 = not watched). If it does not, fault is on and fallback is used. afterMin: minutes of occupied after each press on afterHours." }));
 
   // No board yet: say what this terminal reads.
   if (META.bench && (n.type === "UniversalInput" || n.type === "UniversalContact")) {
