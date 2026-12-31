@@ -103,3 +103,9 @@ test("a change may not cut off an existing alarm or interlock in silence", () =>
   assert.deepEqual(r.problems, []);
   assert.match(r.check.warnings[0], /C\.out no longer controls anything/);
 });
+
+test("BMS points without a BACnetServer get a warning", () => {
+  const sheet = applyEdits(emptyDraft(), [add("Occupied", "BACnetBV", { inst: 2 })]).draft;
+  assert.match(checkDraft(sheet).warnings.join(), /no BACnetServer object, so the BMS cannot reach Occupied/);
+  assert.doesNotMatch(checkDraft(applyEdits(sheet, [add("BACnet", "BACnetServer", {})]).draft).warnings.join(), /BACnetServer/);
+});

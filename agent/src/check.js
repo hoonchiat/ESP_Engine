@@ -98,6 +98,9 @@ export function checkDraft(d, known = new Set()) {
     }
   }
 
+  const points = d.objects.filter(o => BACNET_VALUE[o.type]).map(o => o.name);
+  if (points.length && !d.objects.some(o => o.type === "BACnetServer")) warnings.push(`There is no BACnetServer object, so the BMS cannot reach ${points.slice(0, 3).join(", ")}${points.length > 3 ? " and others" : ""}`);
+
   // The engine has the last word: load the draft into it.
   let feedback = [];
   warnings.push(...errors.filter(e => known.has(e)));

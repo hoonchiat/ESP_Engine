@@ -1,9 +1,12 @@
 # Plan: bringing ESP_Engine closer to the ASHRAE standards
 
-**Status:** proposal, 2026-12-31. Nothing in this plan is built yet.
+**Status:** 2026-12-31. Phase 1 is built. The other phases are proposals.
 
 **Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
 by default, and the page says clearly what is met and what is not.
+
+**Decided:** the controller has no clock. A BMS supervisor keeps the time and the schedules and writes them to a BACnet
+object. BACnet certification comes later.
 
 **Not the goal:** a claim of compliance. That covers the whole building design, and only the responsible engineer and
 the local authority can confirm it. The product will say "follows the control items below", never "ASHRAE compliant".
@@ -12,11 +15,11 @@ the local authority can confirm it. The product will say "follows the control it
 
 | Item | Today | Gap |
 | --- | --- | --- |
-| Heating and cooling apart (90.1) | Fan coil recipe: 1 K between the setpoints. Rooftop recipe: 2 K. | 90.1 asks for 5 °F, about 3 K [1] |
-| Off when unoccupied (90.1) | By a contact or the BMS, with setback | No clock, weekly schedule, holidays or optimum start |
-| Economizer (90.1) | Rooftop: off above 18 °C outdoors. AHU: only when outdoor air is 2 K cooler than return air. | The limit is not chosen for the climate zone |
+| Heating and cooling apart (90.1) | 3 K in the fan coil and rooftop recipes, `Deadband` | Met; 90.1 asks for 5 °F, about 3 K [1] |
+| Off when unoccupied (90.1) | By the schedule of the supervisor, with setback | Schedule, holidays and optimum start must be set up in the supervisor. A lost supervisor is not noticed. |
+| Economizer (90.1) | Rooftop: off above 18 °C outdoors, `EconLimit`. AHU: only when outdoor air is 2 K cooler than return air. | The engineer must set the limit for the climate zone |
 | Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air | Not driven by the zones |
-| Fresh air (62.1) | Damper at least 20 %, a starting value | No airflow calculation, no measured airflow |
+| Fresh air (62.1) | Damper at least 20 %, `MinOutdoorAir`, a starting value | No airflow calculation, no measured airflow |
 | CO2 ventilation (62.1) | Works from a clear request | Limits are typed in, not derived |
 | Sequences (Guideline 36) | Simple PID and thermostat logic | No zone requests, no trim and respond, no fault detection |
 | BACnet (135) | BACnet/IP, profile B-ASC, see [PICS](PICS.md) | Not BTL tested; vendor ID 0 is a placeholder |
@@ -25,31 +28,34 @@ the local authority can confirm it. The product will say "follows the control it
 
 Each phase can be released by itself. The order puts the largest gain for the least work first.
 
-### Phase 1: better defaults in the recipes
+### Phase 1: better defaults in the recipes (built)
 
 No firmware change.
 
 - 3 K between heating and cooling in the fan coil and rooftop recipes, and in the AI's rules for new applications.
-- Economizer limit, minimum fresh air, setback and deadband become BACnet values with clear names, so an engineer can
-  set them without editing the program.
-- The AI asks for the climate zone when there is an economizer, and lists the limit it chose under "Assumed".
-- New test in every recipe: heating and cooling are never on together, also while the setpoint changes.
+- `Occupied` is a BACnet value that the supervisor writes. A contact is still possible.
+- The AI adds the `BACnetServer` object, without which the BMS cannot reach the controller, and warns when it is missing.
+- Deadband, economizer limit and minimum outdoor air are BACnet values.
+- The AI says which values the engineer must set, and never says that a program complies with ASHRAE.
+- Tests: heating and cooling never run together between their setpoints, also when the BMS asks for a smaller deadband;
+  the BMS can change the limits; the unit runs before the schedule has been written.
 
-**Done when:** all recipes pass, and the AI still gets at least 27 of its 28 test requests right, with no more than
-10 % more tokens.
+**Result:** 27 of 28 test requests right with DeepSeek V4.1 Flash. The miss was a compressor minimum on time, which
+the same AI also got wrong once before these changes.
 
-### Phase 2: clock and weekly schedule
+### Phase 2: supervisor link
 
-Firmware, page and AI.
+Firmware and AI. The schedule itself stays in the supervisor.
 
-- Time from the network (NTP) or from the BMS. The BACnet server already receives time synchronization but does not
-  use it. The board has no battery for its clock, so after a power cut the time is unknown until it is set again.
-- Objects: **Schedule** (seven days, several periods a day, holidays), **OptimumStart** and **TimedOverride**.
-- While the time is unknown a schedule gives a value that the user chooses, and an alarm.
-- A page to edit schedules, and the AI learns to use them.
+- **SupervisorOK** object: true while the supervisor keeps writing. When nothing was written for a set time, it raises
+  an alarm and the program uses a value that the user chose.
+- Occupied modes from the supervisor in one value: occupied, unoccupied, warm-up and cool-down. Outdoor air stays
+  closed during warm-up.
+- After-hours button: a local contact that asks for two more hours. It needs no time of day.
+- A guide for setting up the Schedule object of the supervisor.
 
-**Done when:** schedules are right across midnight, daylight saving, holidays, a power cut and a lost network, in tests
-and on an ESP32-S3.
+**Done when:** a lost supervisor, a controller restart and a changed schedule all give the right result, in tests and on
+an ESP32-S3.
 
 ### Phase 3: ventilation by 62.1
 
@@ -82,7 +88,9 @@ AHU with four boxes runs in simulation.
 
 **Done when:** each fault is found in simulation, and a healthy unit gives no false alarm in a simulated week.
 
-### Phase 6: BACnet certification, only if you sell it
+### Phase 6: BACnet certification, later
+
+Until then the BACnet code keeps to ASHRAE 135, so that no redesign is needed.
 
 - Get a vendor ID from ASHRAE.
 - BTL certification needs a test by a recognized independent laboratory and covers all BACnet functions of the product
@@ -99,8 +107,8 @@ AHU with four boxes runs in simulation.
 | Question | Recommendation |
 | --- | --- |
 | Which editions? | The ones in your local code. If there are none, the newest. |
-| Which phases first? | 1, then 2. Together they close the 90.1 gaps that affect every building. |
-| Where does the time come from? | NTP, with BACnet time synchronization as the second source. |
+| Which phase next? | 2: today a lost supervisor is not noticed. |
+| What should a unit do without its supervisor? | Run as occupied, with an alarm. |
 | Who reviews the numbers? | Name an engineer before phase 3. |
 
 ## What must be checked in the published standards
