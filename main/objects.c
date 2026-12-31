@@ -355,7 +355,7 @@ static void ev_binout(obj_inst_t *o, float dt) { (void)dt; // slots: pin,boInst,
 #ifdef ESP_ENGINE_BOARD_IO
 // ---- Board points (UI1..16, AO1..8, DO1..8; see board_io.h) ----
 // UniversalInput: ch,sigType,scaleLow,scaleHigh,offset,aiInst,units,out,fault.
-// Temperature types read in degC; 0-10 V and 4-20 mA scale to scaleLow..scaleHigh.
+// Temperature types read in degC, or in degF when units is 64 (BACnet degrees-fahrenheit); 0-10 V and 4-20 mA scale to scaleLow..scaleHigh.
 // On a fault, out holds the last good value and `fault` goes true so logic can react.
 static void ev_uniin(obj_inst_t *o, float dt) { (void)dt;
     int ch = whole(o->slots[0].v.f), sig = whole(o->slots[1].v.f);
@@ -364,6 +364,7 @@ static void ev_uniin(obj_inst_t *o, float dt) { (void)dt;
     if (ok) {
         if      (sig == UI_SIG_0_10V)  v = lo + (hi - lo) * v / 10.0f;
         else if (sig == UI_SIG_4_20MA) v = lo + (hi - lo) * (v - 4.0f) / 16.0f;
+        else if (whole(o->slots[6].v.f) == 64) v = v * 1.8f + 32.0f;
         o->slots[7].v.f = v + o->slots[4].v.f;
     }
     o->slots[8].v.b = !ok;

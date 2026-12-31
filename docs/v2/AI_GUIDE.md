@@ -168,6 +168,10 @@ keep, press **Backup** first, then **Clear**.
 Fan coil unit for a meeting room
 ```
 
+The page first asks **Metric or imperial units?** and waits for your click. See [Units](#units).
+
+<img src="img/ai-units.png" alt="The question Metric or imperial units, with the buttons Metric, Imperial and Discard" width="340">
+
 While the AI works, a clock counts the time and the line beside it says what it is doing. Most answers take
 10 to 80 seconds, a large application a few minutes. You can go on using the wiresheet meanwhile.
 
@@ -246,6 +250,19 @@ You can be brief or exact:
 | Ask: `what I/O do I need for two duty/standby pumps?` | A plan with the I/O list |
 | Name the terminals and values: `room sensor on UI1, setpoint 23 C` | The result, without questions |
 | Add `use the usual choices, don't ask` | The result, with what it assumed |
+
+### Units
+
+Every new application is metric or imperial, and you decide which. The page asks before the AI starts, which costs no
+tokens. It does not ask when the request already says it: `imperial units`, or values such as `23 C`, `74 F` or
+`1.5 in. w.c.`
+
+- **Metric**: °C, Pa, L/s. **Imperial**: °F, in. w.c., CFM.
+- The choice covers sensors, setpoints, tests and the units that the BMS sees. A program that mixes °C and °F is sent
+  back to the AI.
+- A change keeps the units of the sheet. To convert a sheet, ask for it: `change everything to imperial units`.
+
+### What to say
 
 For an exact request, say:
 
@@ -592,9 +609,9 @@ change them without editing the program:
 
 | Item | Default | Who decides |
 | --- | --- | --- |
-| Heating and cooling of a room apart (90.1) | 3 K, `Deadband`. The recipes limit it to 3 to 10 K. | You can ask for less; the AI then tells you |
-| Unoccupied setback (90.1) | Cooling 4 to 5 K higher, heating 5 K lower | Engineer |
-| Economizer limit (90.1) | Rooftop unit: 18 °C outdoors, `EconLimit`. AHU: outdoor air cooler than return air. | Engineer, by climate zone |
+| Heating and cooling of a room apart (90.1) | 3 K (5 °F), `Deadband`. The recipes limit it to 3 to 10 K (5 to 18 °F). | You can ask for less; the AI then tells you |
+| Unoccupied setback (90.1) | Cooling 4 to 5 K (7 to 9 °F) higher, heating 5 K (9 °F) lower | Engineer |
+| Economizer limit (90.1) | Rooftop unit: 18 °C (65 °F) outdoors, `EconLimit`. AHU: outdoor air cooler than return air. | Engineer, by climate zone |
 | Minimum outdoor air (62.1) | Damper at 20 %, `MinOutdoorAir`, a starting value | Engineer and balancing contractor, by measured airflow |
 
 **This does not make a building comply with ASHRAE.** Only the responsible engineer can confirm that, for the edition

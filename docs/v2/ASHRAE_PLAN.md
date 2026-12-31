@@ -36,12 +36,13 @@ No firmware change.
 - `Occupied` is a BACnet value that the supervisor writes. A contact is still possible.
 - The AI adds the `BACnetServer` object, without which the BMS cannot reach the controller, and warns when it is missing.
 - Deadband, economizer limit and minimum outdoor air are BACnet values.
+- Every new application is metric or imperial, as the user chooses: 3 K or 5 °F between heating and cooling.
 - The AI says which values the engineer must set, and never says that a program complies with ASHRAE.
 - Tests: heating and cooling never run together between their setpoints, also when the BMS asks for a smaller deadband;
   the BMS can change the limits; the unit runs before the schedule has been written.
 
-**Result:** 27 of 28 test requests right with DeepSeek V4.1 Flash. The miss was a compressor minimum on time, which
-the same AI also got wrong once before these changes.
+**Result:** 29 of 30 test requests right with DeepSeek V4.1 Flash, metric and imperial. The miss was a plan that did not ask
+about the fan speed; three repeats were right.
 
 ### Phase 2: supervisor link
 

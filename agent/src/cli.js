@@ -8,7 +8,7 @@ import { checkDraft } from "./check.js";
 import { toSvg } from "./preview.js";
 import { systemText, requestText, fixText, example } from "./prompt.js";
 import { Session, evaluateReply } from "./agent.js";
-import { LIMITS } from "./plan.js";
+import { LIMITS, needsUnits, unitsLine, unitsOf } from "./plan.js";
 import { gemini, DEFAULT_MODEL } from "./providers/gemini.js";
 
 const HELP = `ai-wiresheet: describe an HVAC application, get a checked and simulated ESP_Engine program
@@ -29,6 +29,7 @@ Without an AI:
 
 Options:
   --sheet FILE    the current program (a wiresheet backup file works)
+  --units NAME    metric or imperial, for a new application (asked when missing)
   --out NAME      name for the result files (default: draft)
   --model NAME    Gemini model (default: ${DEFAULT_MODEL})
   --requests N    most AI requests per question (default: 5)
@@ -37,7 +38,7 @@ Results are files on this computer. Nothing is sent to a controller.`;
 
 const { values: opt, positionals: [cmd, arg] } = parseArgs({
   allowPositionals: true,
-  options: { sheet: { type: "string" }, out: { type: "string", default: "draft" }, model: { type: "string", default: DEFAULT_MODEL }, requests: { type: "string", default: "5" }, help: { type: "boolean" } },
+  options: { sheet: { type: "string" }, units: { type: "string" }, out: { type: "string", default: "draft" }, model: { type: "string", default: DEFAULT_MODEL }, requests: { type: "string", default: "5" }, help: { type: "boolean" } },
 });
 
 const readSheet = f => {
@@ -45,6 +46,18 @@ const readSheet = f => {
   return fromProgram(j.program || j);
 };
 const need = what => { if (!arg) throw new Error(`Missing ${what}. See ai-wiresheet --help`); return arg; };
+
+async function withUnits(request, base) {
+  if (opt.units && !["metric", "imperial"].includes(opt.units)) throw new Error("--units must be metric or imperial");
+  let units = opt.units;
+  if (!units && needsUnits(base, request)) {
+    if (!process.stdin.isTTY) throw new Error("Metric or imperial units? Add --units metric or --units imperial");
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    while (!units) { const a = (await rl.question("Metric or imperial units? [m/i] ")).trim().toLowerCase(); units = a.startsWith("m") ? "metric" : a.startsWith("i") ? "imperial" : ""; }
+    rl.close();
+  }
+  return units ? `${request}\n\n${unitsLine(units)}` : request;
+}
 
 function showPlan(r) {
   if (r.reply.summary) console.log("\n" + r.reply.summary);
@@ -74,7 +87,7 @@ async function main() {
   const base = opt.sheet ? readSheet(opt.sheet) : emptyDraft();
   if (cmd === "draft") {
     const s = new Session({ provider: gemini({ key: process.env.GEMINI_API_KEY, model: opt.model }), base, maxRequests: Math.max(1, +opt.requests || 5), log: m => console.log(m) });
-    let r = await s.ask(need("a description"));
+    let r = await s.ask(await withUnits(need("a description"), base));
     while (r.plan) {
       showPlan(r);
       if (!process.stdin.isTTY) { process.exitCode = 3; return; }
@@ -86,8 +99,8 @@ async function main() {
     report(r, opt.out);
     console.log(`${s.requests} AI request(s), ${s.usage.input} tokens in (${s.usage.cached} of them repeated), ${s.usage.output} out`);
   } else if (cmd === "prompt") {
-    const q = need("a description");
-    writeFileSync("prompt.txt", systemText(q + " " + base.objects.map(o => o.type + o.name).join(" ")) + "\n\n" + requestText(q, base) + "\n");
+    const q = await withUnits(need("a description"), base);
+    writeFileSync("prompt.txt", systemText(q + " " + base.objects.map(o => o.type + o.name).join(" "), unitsOf(base, q)) + "\n\n" + requestText(q, base) + "\n");
     console.log("Wrote prompt.txt. Paste it into the chat, save the answer as reply.txt, then run: ai-wiresheet load reply.txt" + (opt.sheet ? ` --sheet ${opt.sheet}` : ""));
   } else if (cmd === "load") {
     const r = evaluateReply(base, readFileSync(need("the answer file"), "utf8"));

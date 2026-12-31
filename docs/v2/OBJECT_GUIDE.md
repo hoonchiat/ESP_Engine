@@ -133,7 +133,7 @@ Reads an ADC1 channel each scan. Output is the **raw 12-bit code 0–4095** at
 
 ### UniversalInput — UI1–UI16 → float
 An analog input of the planned 16 UI / 8 AO / 8 DO board. Until the board exists, select the
-object and type what the terminal should read, in the signal's own unit (°C, V or mA).
+object and type what the terminal should read, in the signal's own unit (°C or °F, V or mA).
 
 | Slot | Dir | Type | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -143,9 +143,12 @@ object and type what the terminal should read, in the signal's own unit (°C, V 
 | `scaleHigh` | config | float | 100 | Value at 10 V or 20 mA (types 3 and 4) |
 | `offset` | config | float | 0 | Added to the result, for calibration |
 | `aiInst` | config | float | −1 | BACnet **AI** instance 0–15 (−1 = don't publish) |
-| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C) |
-| `out` | out | float | — | Temperature in °C, or the scaled value |
+| `units` | config | float | 62 | BACnet engineering **Units** (ASHRAE enum; default °C). With **°F (64)** a temperature sensor (types 0–2) reads in °F. Any other unit is only a label |
+| `out` | out | float | — | Temperature in °C, or in °F when `units` is °F; or the scaled value |
 | `fault` | out | bool | — | True when there is no valid reading, or below 3.6 mA on 4–20 mA |
+
+> Up to 2.4.1, `units` = °F was only a label and the value stayed in °C. If you converted it yourself, for example with
+> `X * 9/5 + 32`, remove that conversion when you update.
 
 > On a fault, `out` **holds its last good value**. Use `fault` in your logic to go to a safe
 > state. The input is faulted until it gets its first reading, also after a restart.

@@ -13,16 +13,16 @@ export const planCases = JSON.parse(readFileSync(new URL("plan-cases.json", impo
 // Requests for the AI of the script editor.
 export const scriptCases = JSON.parse(readFileSync(new URL("script-cases.json", import.meta.url))).map(c => ({ ...c, script: true, src: c.src ? c.src.join("\n") + "\n" : "loop() {\n}\n" }));
 export const judgeScript = (c, src) => evaluateScript({}, JSON.stringify({ src, tests: c.tests })).problems;
-export const baseOf = c => c.script ? { name: "Script1", src: c.src } : c.base ? applyEdits(emptyDraft(), example(c.base).edits).draft : emptyDraft();
+export const baseOf = c => c.script ? { name: "Script1", src: c.src } : c.base ? applyEdits(emptyDraft(), example(c.base, c.units).edits).draft : emptyDraft();
 
 export function judge(c, draft) {
-  const keep = !c.base ? [] : example(c.base).tests.filter(t => c.keep === "all" || c.keep.includes(t.name));
+  const keep = !c.base ? [] : example(c.base, c.units).tests.filter(t => c.keep === "all" || c.keep.includes(t.name));
   const out = [];
   for (const t of [...c.tests, ...keep]) {
     // A kept test does not know about sensors the change added: give those a normal value.
-    const first = structuredClone(t);
+    const first = structuredClone(t), warm = c.units === "imperial" ? 72 : 22;
     if (keep.includes(t)) for (const o of draft.objects)
-      if (o.type === "UniversalInput" && !(o.name in first.steps[0].set)) first.steps[0].set[o.name] = o.slots.scaleLow ?? 22;
+      if (o.type === "UniversalInput" && !(o.name in first.steps[0].set)) first.steps[0].set[o.name] = o.slots.scaleLow ?? warm;
     const r = runScenario(draft, first);
     if (!r.pass) out.push(`${t.name}: ${r.error || r.failures.join("; ")}`);
   }

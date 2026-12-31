@@ -9,7 +9,7 @@ import { deepseek, DEEPSEEK_MODEL } from "../src/providers/deepseek.js";
 import { opencode, OPENCODE_MODEL } from "../src/providers/opencode.js";
 import { openrouter, OPENROUTER_MODEL } from "../src/providers/openrouter.js";
 import { fromProgram } from "../src/draft.js";
-import { LIMITS, answerText } from "../src/plan.js";
+import { LIMITS, answerText, needsUnits, unitsLine, unitsOf } from "../src/plan.js";
 import { fixText, scriptFix, changeText, scriptChange } from "../src/prompt.js";
 import { workerTools } from "./worker.js";
 import css from "./panel.css";
@@ -137,15 +137,22 @@ export function startPanel(workerUrl) {
       return box;
     }
     // text null: go on with the open conversation after a failure.
-    async function request(text) {
+    async function request(text, shown = text) {
       if (busy) return;
       if (!ready()) { show(true); return; }
-      if (text !== null) add(el("div", { className: "ai-you", textContent: text }));
+      if (text !== null) add(el("div", { className: "ai-you", textContent: shown }));
       setBusy(true);
       const wait = working("Asking the AI...");
       try {
         open ||= { ...await o.start(), said: [] };
         if (text !== null) open.said.push(text);
+        if (text !== null && o.units && !open.begun) {          // a new application: the user says in which units, before the AI starts
+          if (open.card) open.card.inert = true;
+          text = open.said.join("\n\n");
+          if (needsUnits(open.base, text)) { wait.remove(); unitsCard(); setBusy(false); return; }
+          open.said = [text];
+        }
+        open.begun = true;
         if (cfg.service === "paste") await pasteRound(text + (text !== null && open.tail || ""), wait);      // tail: a correction to a change under review
         else {
           open.session ||= new Session({ provider: { send: m => provider().send(m) }, base: open.base, tools: o.tools, fix: o.fix, change: o.change, log: t => { step(t); } });
@@ -181,6 +188,15 @@ export function startPanel(workerUrl) {
       el("td", { textContent: p.terminal }), el("td", {}, p.name, p.optional && el("i", { textContent: " optional" })), el("td", { textContent: p.signal }))));
     // Tab-separated, so it pastes into a spreadsheet.
     const copyIo = io => el("button", { textContent: "Copy I/O list", onclick: e => copy(["Terminal\tPoint\tSignal\tNote", ...io.map(p => [p.terminal, p.name, p.signal, [p.optional && "optional", p.why, p.bacnet && "BACnet " + p.bacnet].filter(Boolean).join("; ")].join("\t"))].join("\n"), e.target) });
+
+    function unitsCard() {
+      const mine = open;
+      const pick = (label, units) => el("button", { className: "go", textContent: label, onclick: () => { if (busy || open !== mine) return; request(unitsLine(units), label); } });
+      const drop = el("button", { textContent: "Discard", onclick: () => { if (busy || open !== mine) return; open = null; mine.card.inert = true; say("", "Discarded. " + o.none + "."); } });
+      mine.card = card("plan", el("p", {}, el("b", { textContent: "Metric or imperial units?" })),
+        el("p", { className: "ai-wait", textContent: "Metric: \u00b0C, Pa, L/s. Imperial: \u00b0F, in. w.c., CFM. This sets the sensors, setpoints and BACnet units of the whole application." }),
+        el("div", { className: "row" }, pick("Metric", "metric"), pick("Imperial", "imperial"), drop));
+    }
 
     // The I/O the application needs, and the choices that are still open. Nothing is built yet.
     function planCard(r) {
@@ -257,7 +273,7 @@ export function startPanel(workerUrl) {
         if (open !== mine) { say("bad", "This request is closed. Send a new one."); return; }
         setBusy(true); use.disabled = true;
         try {
-          const r = await o.tools.evaluate(open.base, answer.value, mine.judged ? undefined : mine.said[0]);
+          const r = await o.tools.evaluate(open.base, answer.value, mine.judged ? undefined : mine.said[0], unitsOf(open.base, mine.said.join("\n")));
           mine.judged = true;
           if (r.problems.length) {
             card("bad", el("p", { textContent: o.none + ". The answer did not pass the checks:" }), list(r.problems));
@@ -296,7 +312,7 @@ export function startPanel(workerUrl) {
     return r.json();
   }
   const main = chat({
-    placeholder: "Describe an application or a change", build: "Build it", none: "Nothing was changed", tools: tools.sheet, fix: fixText, change: changeText,
+    placeholder: "Describe an application or a change", build: "Build it", none: "Nothing was changed", units: true, tools: tools.sheet, fix: fixText, change: changeText,
     intro: "Describe what you want, for example \u201c4-pipe fan coil with a room sensor on UI1 and an occupancy contact on UI2\u201d, or a change such as \u201cadd a window contact on UI6 that stops the heating and cooling\u201d.\n\nNot sure of the details? Say only \u201cair handling unit for an office\u201d or ask \u201cwhat I/O do I need for two duty/standby pumps?\u201d. You get the I/O list and the choices to make first.\n\nYou see every change and its tests before anything happens. It goes live when you press Put it live, and Undo puts it back.\n\nThis AI works with the objects on the wiresheet. For the text of a script, use the AI tab in the script editor.",
     start: async () => { const from = await sheet(); return { from, base: fromProgram(from) }; },
     review(r, answer, c) {

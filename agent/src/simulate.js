@@ -9,7 +9,8 @@
 import { callEngine, slotOf, slotsOf, mainOut, BOARD, BACNET_VALUE, useScripts } from "./catalog.js";
 import { find, toProgram } from "./draft.js";
 
-const TEMP_ONLY = 3;   // sigType below this reads degC directly
+const TEMP_ONLY = 3;   // sigType below this is a temperature: the terminal reads degC, the object degF when its units are 64
+const inF = get => get("sigType") < TEMP_ONLY && get("units") === 64;
 
 function resolve(d, key) {
   const m = /^(UI|AO|DO|AV|BV)(\d+)$/.exec(key);
@@ -40,6 +41,7 @@ function toEvent(d, t, key, v) {
     if (v === "fault") return { t, ui: [get("ch"), null] };
     if (typeof v !== "number") throw new Error(`${key}: needs a number or "fault"`);
     let raw = v - get("offset");
+    if (inF(get)) raw = (raw - 32) / 1.8;
     const span = get("scaleHigh") - get("scaleLow");
     if (get("sigType") === 3) raw = (raw - get("scaleLow")) / span * 10;
     if (get("sigType") === 4) raw = 4 + (raw - get("scaleLow")) / span * 16;
@@ -112,9 +114,9 @@ export function runScenario(d, sc) {
     }
     const missing = d.objects.filter(o => o.type === "UniversalInput" && o.slots.ch > 0 && !first.has(o.name) && d.links.some(l => l.src === o.name));
     // A sensor the test does not mention reads something ordinary, not a fault: 22 degrees
-    // C, or the middle of its scale.
+    // C or 72 degrees F, or the middle of its scale.
     const usual = missing.map(o => {
-      const get = s => o.slots[s] ?? slotOf(o.type, s).def, v = get("sigType") < TEMP_ONLY ? 22 : (get("scaleLow") + get("scaleHigh")) / 2;
+      const get = s => o.slots[s] ?? slotOf(o.type, s).def, v = inF(get) ? 72 : get("sigType") < TEMP_ONLY ? 22 : (get("scaleLow") + get("scaleHigh")) / 2;
       events.push(toEvent(d, 0, o.name, v + (get("sigType") < TEMP_ONLY ? get("offset") : 0)));
       return `${o.name} was not given in the test, so it read ${v}`;
     });

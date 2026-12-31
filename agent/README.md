@@ -78,7 +78,7 @@ In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` p
 The same agent without a controller. `GEMINI_API_KEY` holds the key.
 
 ```bash
-node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2" --out fcu
+node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2" --units metric --out fcu
 ```
 
 ```bash

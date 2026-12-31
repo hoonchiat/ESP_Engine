@@ -944,7 +944,7 @@ function renderProps() {
         og.appendChild(o); selEl.appendChild(og);
       }
       selEl.value = cur;
-      selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); redraw(); });
+      selEl.addEventListener("change", () => { n.vals[s.name] = Number(selEl.value); liveSet(n.id, s.name, Number(selEl.value)); if (n.type === "UniversalInput") renderProps(); else redraw(); });
       p.appendChild(selEl); return;
     }
     if (s.type === "bool") {
@@ -966,9 +966,11 @@ function renderProps() {
       .then(r => { if (!r.ok) setStatus("bench value rejected; check the terminal number", "err", 4000); }).catch(e => setStatus("bench value failed: " + e.message, "err", 4000));
     const lab = document.createElement("label"), i = document.createElement("input"), ch = () => Number(n.vals.ch);
     if (n.type === "UniversalInput") {
-      lab.textContent = "bench reading in " + (["°C", "°C", "°C", "V", "mA"][n.vals.sigType] || "°C") + " (empty = sensor fault)";
+      // The terminal itself reads °C; an object with units 64 (°F) shows and takes °F.
+      const inF = () => !(n.vals.sigType > 2) && Number(n.vals.units) === 64;
+      lab.textContent = "bench reading in " + (inF() ? "°F" : ["°C", "°C", "°C", "V", "mA"][n.vals.sigType] || "°C") + " (empty = sensor fault)";
       i.type = "number"; i.step = "any";
-      i.addEventListener("change", () => send({ ui: [ch(), i.value === "" ? null : Number(i.value)] }));
+      i.addEventListener("change", () => send({ ui: [ch(), i.value === "" ? null : inF() ? (Number(i.value) - 32) / 1.8 : Number(i.value)] }));
       p.append(lab, i);
     } else {
       const wrap = document.createElement("div"); wrap.className = "chk";
