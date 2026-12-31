@@ -5,9 +5,9 @@
 //   "expect":[{"t":200,"is":{"CoolValve":">50","FanStart":true}},
 //             {"from":310,"to":600,"is":{"CoolValve":0}}]}
 // A key is an object name, Object.slot, or a point such as UI1, AO2, DO3, AV0, BV1, MSV0.
-// "set" on a sensor is in its engineering units. On AV, BV, AO or DO it is a BMS write. On a Supervisor it is a mode by
+// A Remote...Input takes a value, or "lost". "set" on a sensor is in its engineering units. On AV, BV, AO or DO it is a BMS write. On a Supervisor it is a mode by
 // name; the BMS then repeats it until "lost".
-import { callEngine, slotOf, slotsOf, mainOut, BOARD, BACNET_VALUE, MODES, valuePoint, useScripts } from "./catalog.js";
+import { callEngine, slotOf, slotsOf, mainOut, BOARD, BACNET_VALUE, MODES, valuePoint, useScripts, REMOTE_IN } from "./catalog.js";
 import { find, toProgram } from "./draft.js";
 
 const TEMP_ONLY = 3;   // sigType below this is a temperature: the terminal reads degC, the object degF when its units are 64
@@ -56,6 +56,11 @@ function toEvent(d, t, key, v) {
   if (o.type === "BinaryInput" && get("pin") >= 0) {
     if (typeof v !== "boolean") throw new Error(`${key}: needs true or false`);
     return { t, pin: [get("pin"), get("invert") ? !v : v] };
+  }
+  if (REMOTE_IN.has(o.type)) {
+    if (v === "lost") return { t, remote: [o.id, null] };
+    if (typeof v !== (o.type === "RemoteBinaryInput" ? "boolean" : "number")) throw new Error(`${key}: needs ${o.type === "RemoteBinaryInput" ? "true, false" : "a number"} or "lost" (the other controller cannot be reached)`);
+    return { t, remote: [o.id, v] };
   }
   if (o.type === "Supervisor") {
     const inst = get("inst"), pt = valuePoint(o);
@@ -134,6 +139,8 @@ export function runScenario(d, sc) {
       events.push(toEvent(d, 0, o.name, "occupied"));
       usual.push(`${o.name} was not given in the test at t 0, so the BMS wrote "occupied"`);
     }
+    // Another controller the test does not mention is there and sends 0.
+    for (const o of d.objects) if (REMOTE_IN.has(o.type) && !first.has(o.name)) events.push(toEvent(d, 0, o.name, o.type === "RemoteBinaryInput" ? false : 0));
     events.sort((a, b) => a.t - b.t);
 
     const watch = [], index = new Map();

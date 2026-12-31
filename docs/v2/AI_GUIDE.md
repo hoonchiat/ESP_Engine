@@ -371,7 +371,20 @@ Simple rooftop unit: one compressor on DO2, one electric heat stage on DO3, supp
 Constant volume AHU with return fan and economizer. Supply air temp UI1, return air temp UI2, mixed air temp UI3, outdoor air temp UI4, all 10k type 2. Supply fan status UI5, return fan status UI6, freezestat UI7 (normally closed, opens on freeze), smoke detector UI8 (normally closed, opens on smoke), occupancy UI9. Chilled water valve AO1, hot water valve AO2, outdoor damper AO3, return damper AO4 (opposite to the outdoor damper), supply fan speed AO5, return fan speed AO6. Supply fan DO1, return fan DO2, common alarm DO3. Supply air setpoint 16 C, adjustable at AV0. Minimum outdoor damper 20 % while running. Use outdoor air for cooling first when it is cooler than return air. Freezestat trip stops the fans, closes the outdoor damper, opens the hot water valve fully and latches until BV1 is written true.
 ```
 
+The AI's air handlers also find leaking or stuck valves, a stuck damper and wrong sensors, and raise the common alarm. How that works, and
+examples for other units, are in the [Fault Guide](FAULT_GUIDE.md).
+
 ### VAV box and ventilation
+
+How VAV boxes and their air handler work together, and how to connect them, is in the [VAV Guide](VAV_GUIDE.md).
+
+```text
+AHU for four VAV boxes on other ESP_Engine controllers. Duct pressure 0-10 V = 0-750 Pa on UI10. You choose the rest.
+```
+
+```text
+Two more VAV boxes were added. Read their requests too.
+```
 
 ✔ Cooling-only VAV box:
 
@@ -629,7 +642,12 @@ change them without editing the program:
 | Heating and cooling of a room apart (90.1) | 3 K (5 °F), `Deadband`. The recipes limit it to 3 to 10 K (5 to 18 °F). | You can ask for less; the AI then tells you |
 | Unoccupied setback (90.1) | Cooling 4 to 5 K (7 to 9 °F) higher, heating 5 K (9 °F) lower | Engineer |
 | Economizer limit (90.1) | Rooftop unit: 18 °C (65 °F) outdoors, `EconLimit`. AHU: outdoor air cooler than return air. | Engineer, by climate zone |
-| Minimum outdoor air (62.1) | Damper at 20 %, `MinOutdoorAir`, a starting value | Engineer and balancing contractor, by measured airflow |
+| Minimum outdoor air (62.1) | Damper at 20 %, `MinOutdoorAir`, a starting value. **⚠ Outdoor air** stays on until the real values are entered. | Engineer and balancing contractor, see the [Ventilation Guide](VENTILATION_GUIDE.md) |
+| Duct pressure and supply temperature reset | By the requests of the VAV boxes, with starting values | Engineer, see the [VAV Guide](VAV_GUIDE.md) |
+| Fault detection (Guideline 36) | Air handlers with four air temperature sensors | Technician, see the [Fault Guide](FAULT_GUIDE.md) |
+
+To see what your program has and what is missing, press **ASHRAE** at the top of the wiresheet. It works for every program, also for one that
+you made by hand.
 
 **This does not make a building comply with ASHRAE.** Only the responsible engineer can confirm that, for the edition
 your code uses. The [ASHRAE plan](ASHRAE_PLAN.md) lists what is still missing.

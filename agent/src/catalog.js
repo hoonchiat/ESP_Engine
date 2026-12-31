@@ -45,6 +45,9 @@ export const BACNET_VALUE = { BACnetAV: "AV", BACnetBV: "BV" };
 // The BACnet value an object reads or commands, null when it has none. A Supervisor reads a Multi-state or a Binary Value.
 export const valuePoint = o => o.type === "Supervisor" ? ((o.slots.binary ?? slotOf(o.type, "binary").def) ? "BV" : "MSV") : BACNET_VALUE[o.type] || null;
 export const MODES = ["occupied", "unoccupied", "warm-up", "cool-down"];      // states 1 to 4
-// Objects tied to ESP32 pins or to another controller: the 16/8/8 board does not use them.
+// Values read from another controller. The user picks which controller, object and slot in the page.
+export const REMOTE_IN = new Set(["RemoteAnalogInput", "RemoteBinaryInput"]);
+export const REMOTE_BIND = new Set(["ip1", "ip2", "ip3", "ip4", "remId", "remIdx"]);
+// Objects tied to ESP32 pins, or that write into another controller: the AI does not use them.
 export const NOT_FOR_BOARD = new Set(["BinaryInput", "AnalogInput", "BinaryOutput", "AnalogOutput", "RgbLed",
-  "RemoteAnalogInput", "RemoteBinaryInput", "RemoteAnalogOutput", "RemoteBinaryOutput"]);
+  "RemoteAnalogOutput", "RemoteBinaryOutput"]);

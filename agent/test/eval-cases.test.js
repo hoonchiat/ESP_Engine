@@ -6,12 +6,13 @@ import { applyEdits } from "../src/draft.js";
 import { checkDraft } from "../src/check.js";
 import { cases, scriptCases, baseOf, judge, judgeScript } from "../eval/judge.js";
 
-test("there are 24 cases: 12 create, 12 modify", () => {
-  assert.equal(cases.length, 24);
-  assert.equal(cases.filter(c => c.base).length, 12);
+test("there are 32 cases: 16 create, 16 modify", () => {
+  assert.equal(cases.length, 32);
+  assert.equal(cases.filter(c => c.base).length, 16);
 });
 for (const c of cases) test(c.id, () => {
-  const base = baseOf(c), { draft, errors } = applyEdits(base, c.reference);
+  // "from": the reference answer is this recipe with the changes in "reference".
+  const base = baseOf(c), { draft, errors } = applyEdits(c.from ? baseOf({ base: c.from }) : base, c.reference);
   assert.deepEqual(errors, []);
   assert.deepEqual(checkDraft(draft).errors, []);
   assert.deepEqual(judge(c, draft), []);

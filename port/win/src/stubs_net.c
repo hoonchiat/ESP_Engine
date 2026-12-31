@@ -12,11 +12,13 @@
 
 void net_remote_init(void) {}
 void net_remote_apply_from_program(program_t *p) { (void)p; }
+#ifndef ENGINE_SIM                     // the simulator feeds the remote inputs itself (agent/sim/engine_sim.c)
 void net_remote_read(uint16_t local_id, float *v, bool *online) {
     (void)local_id;
     if (v) *v = 0.0f;
     if (online) *online = false;
 }
+#endif
 bool net_remote_set_write(uint16_t local_id, float v, bool enable) {
     (void)local_id; (void)v; (void)enable;
     return false;

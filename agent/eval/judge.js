@@ -22,7 +22,7 @@ export function judge(c, draft) {
     // A kept test does not know about sensors the change added: give those a normal value.
     const first = structuredClone(t), warm = c.units === "imperial" ? 72 : 22;
     if (keep.includes(t)) for (const o of draft.objects)
-      if (o.type === "UniversalInput" && !(o.name in first.steps[0].set)) first.steps[0].set[o.name] = o.slots.scaleLow ?? warm;
+      if (o.type === "UniversalInput" && !(o.name in first.steps[0].set)) first.steps[0].set[o.name] = o.slots.units === 96 ? 450 : o.slots.scaleLow ?? warm;      // 96 = ppm: fresh air, not a dead sensor
     const r = runScenario(draft, first);
     if (!r.pass) out.push(`${t.name}: ${r.error || r.failures.join("; ")}`);
   }

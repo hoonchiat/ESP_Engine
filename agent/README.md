@@ -1,6 +1,6 @@
 # AI_wiresheet
 
-Describe an HVAC application (FCU, RTU, AHU) or a change to one, in the controller's own web page. The AI writes it, the page checks it and simulates it with the firmware's own engine code, and it goes live on the wiresheet when you approve it. Nothing needs installing.
+Describe an HVAC application (FCU, RTU, AHU, VAV) or a change to one, in the controller's own web page. The AI writes it, the page checks it and simulates it with the firmware's own engine code, and it goes live on the wiresheet when you approve it. Nothing needs installing.
 
 ## Use it
 
@@ -68,8 +68,8 @@ npm run dev 8080 knowledge/examples/fcu.json
 | `src/scriptagent.js` | Compiles and tests what the script AI writes |
 | `src/plan.js` | Checks the AI's plan, lists the terminals a program uses, and settles metric or imperial |
 | `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
-| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and the FCU, RTU and AHU recipes. They are metric; `imperial` in each holds what differs |
-| `eval/` | 24 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
+| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and six recipes: FCU, RTU, AHU, VAV box, single-zone AHU and AHU for VAV boxes. They are metric; `imperial` in each holds what differs |
+| `eval/` | 32 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
 
 In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` puts a change on whatever the controller runs at that moment, and `engine_update_json` in `engine.c` makes it without a restart (`POST /api/program?keep=1&rev=N`).
 
@@ -85,4 +85,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 90 %. `deepseek-flash` got 28 of 28 on 2026-12-30 and 27 of 28 on 2026-12-31, in one run each (`--service deepseek`, with the key in `DEEPSEEK_API_KEY`). `deepseek-v4.1-flash` at OpenCode also got 28 of 28 that day, in one run (`--service opencode`, `OPENCODE_API_KEY`). `deepseek/deepseek-v4.1-flash` at OpenRouter got 27, 28 and 28 of 28, in three runs (`--service openrouter`, `OPENROUTER_API_KEY`). With the units and the ASHRAE rules it got 29 of 30 on 2026-12-31, and the enthalpy request added after that 3 of 3; the full set of 31 was not run in one go. With the Supervisor object it got 32 of 32 on 2026-12-31, in one run. These scores before the change were for 28 requests. `openrouter/free` got 2 of the 3 cases tried, and gave no answer to the third within 400 seconds. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them. Since 2.4 it thinks a little before it answers: 25 of 28 on 2026-12-31, in one run through OpenRouter (19 of 20 clear requests, 3 of 3 scripts, 3 of 5 plans). That has not been repeated with a Google key. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.
+The target is 90 %. `deepseek-flash` got 28 of 28 on 2026-12-30 and 27 of 28 on 2026-12-31, in one run each (`--service deepseek`, with the key in `DEEPSEEK_API_KEY`). `deepseek-v4.1-flash` at OpenCode also got 28 of 28 that day, in one run (`--service opencode`, `OPENCODE_API_KEY`). `deepseek/deepseek-v4.1-flash` at OpenRouter got 27, 28 and 28 of 28, in three runs (`--service openrouter`, `OPENROUTER_API_KEY`). With the units and the ASHRAE rules it got 29 of 30 on 2026-12-31, and the enthalpy request added after that 3 of 3; the full set of 31 was not run in one go. With the Supervisor object it got 32 of 32 on 2026-12-31, in one run. With the variable air volume recipes `deepseek-flash` got 38 of 38 on 2026-12-31, in one run (`--service deepseek`). The set of 40 with the fault detection has not been run in full: 11 runs passed and none failed, then the credit of the key was used up. These scores before the change were for 28 requests. `openrouter/free` got 2 of the 3 cases tried, and gave no answer to the third within 400 seconds. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them. Since 2.4 it thinks a little before it answers: 25 of 28 on 2026-12-31, in one run through OpenRouter (19 of 20 clear requests, 3 of 3 scripts, 3 of 5 plans). That has not been repeated with a Google key. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.

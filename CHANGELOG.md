@@ -11,11 +11,31 @@ This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGE
 - **Supervisor** object: reads the mode (occupied, unoccupied, warm-up, cool-down) that the BMS writes, raises an alarm and
   uses a mode of your choice when the BMS stops writing, and handles an after-hours button. See the
   [Supervisor Guide](docs/v2/SUPERVISOR_GUIDE.md).
+- **Ventilation** object: the outdoor airflow of a zone after the method of ASHRAE 62.1, and the damper position for it, fixed,
+  by CO2 or with an airflow sensor. The page warns until the engineer's airflow and the measured damper position are
+  entered. See the [Ventilation Guide](docs/v2/VENTILATION_GUIDE.md).
+- **Variable air volume** after ideas of ASHRAE Guideline 36: the AI has recipes for a VAV box, a single-zone air handler with a
+  variable-speed fan, and an air handler for several VAV boxes. New objects **ZoneRequests**, **RequestTotal** and
+  **TrimRespond**. The AI can use the remote inputs, and the simulation can lose a remote controller. See the
+  [VAV Guide](docs/v2/VAV_GUIDE.md) for what an engineer must check.
+- **Fault detection for air handlers:** the **AirFaults** object finds leaking or stuck valves, a stuck damper, heating and cooling
+  together, and wrong sensors. The AI's air handlers include it, with an alarm and the fault number on AV7. See the
+  [Fault Guide](docs/v2/FAULT_GUIDE.md).
+- **ASHRAE** button: lists which control items the program has, which are missing, and which the engineer decides. It needs no AI
+  service, and it does not certify anything.
 - BACnet: eight Multi-state Value objects (MSV-0 to MSV-7) with the names of the modes in State_Text.
 
 ### Changed
 - **AI applications use the Supervisor object for the schedule.** The BMS must write the mode again at least every 5
-  minutes. Outdoor air stays closed during warm-up. Existing programs do not change.
+  minutes. Outdoor air stays closed during warm-up. Rooftop and AHU applications use the Ventilation object for the
+  minimum outdoor air. Existing programs do not change.
+
+### Fixed
+- **AI: compressor stopped before its minimum on time.** In some simple units with a fan that runs only on a call, the fan
+  stopped with the cooling call, and that stopped the compressor at once. The AI is now told to keep the fan on. **Check
+  programs that the AI made before this version:** the fan command must also be on while the compressor runs.
+- **AI: BACnet reset on the wrong number.** When a request named BV1 for the reset, the AI sometimes used BV0. **Check the
+  BACnet numbers of programs that the AI made before this version.**
 
 ## [2.5.0] — 2026-12-31
 

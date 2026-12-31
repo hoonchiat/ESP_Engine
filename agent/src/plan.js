@@ -45,7 +45,8 @@ export const unitsLine = units => `Units: ${units}.`;
 export function unitMistakes(d, units) {
   const out = {};
   for (const o of d.objects) {
-    if (o.type === "Psychrometric" && units && !!slot(o, "imperial") !== (units === "imperial")) out[o.name] = `${o.name}: set imperial to ${units === "imperial"}, the application is ${units}`;
+    if (["Psychrometric", "Ventilation"].includes(o.type) && units && !!slot(o, "imperial") !== (units === "imperial")) out[o.name] = `${o.name}: set imperial to ${units === "imperial"}, the application is ${units}`;
+    if (o.type === "AirFaults" && units && (slot(o, "minDiff") >= 8) !== (units === "imperial")) out[o.name] = units === "imperial" ? `${o.name}: its limits are in K; for degrees F set fanRise 2, supplyErr 2, mixedErr 5, outdoorErr 2, minDiff 10, follow 5` : `${o.name}: its limits are in degrees F; for metric leave out fanRise, supplyErr, mixedErr, outdoorErr, minDiff and follow`;
     if (!["UniversalInput", "BACnetAV"].includes(o.type)) continue;
     const u = slot(o, "units");
     if (units === "imperial" && isTemp(o) && u !== FAHRENHEIT) out[o.name] = `${o.name}: the user chose imperial units; set units 64, then the sensor reads degrees F`;

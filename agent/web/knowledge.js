@@ -4,4 +4,7 @@ import scriptRules from "../knowledge/script-rules.md";
 import fcu from "../knowledge/examples/fcu.json";
 import rtu from "../knowledge/examples/rtu.json";
 import ahu from "../knowledge/examples/ahu.json";
-export const knowledge = { rules, scripts, scriptRules, examples: { fcu, rtu, ahu } };
+import vav from "../knowledge/examples/vav.json";
+import szvav from "../knowledge/examples/szvav.json";
+import vavahu from "../knowledge/examples/vavahu.json";
+export const knowledge = { rules, scripts, scriptRules, examples: { fcu, rtu, ahu, vav, szvav, vavahu } };

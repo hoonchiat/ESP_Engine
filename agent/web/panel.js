@@ -12,6 +12,7 @@ import { fromProgram } from "../src/draft.js";
 import { LIMITS, answerText, needsUnits, unitsLine, unitsOf } from "../src/plan.js";
 import { fixText, scriptFix, changeText, scriptChange } from "../src/prompt.js";
 import { workerTools } from "./worker.js";
+import { ashraeWindow } from "./ashrae.js";
 import css from "./panel.css";
 
 const SERVICES = {
@@ -40,6 +41,15 @@ function scriptText(was, src) {
     else if (i < a.length && (j >= b.length || n[i + 1][j] >= n[i][j + 1])) put("-", a[i++]); else put("+", b[j++]);
   }
   return box;
+}
+// The controller's page is plain http, where browsers do not offer navigator.clipboard.
+function copy(text, button, into = document.body) {
+  const t = el("textarea", { value: text, style: "position:fixed;opacity:0" });
+  into.append(t); t.select();
+  const ok = document.execCommand("copy");
+  t.remove();
+  const was = button.dataset.label ||= button.textContent;
+  button.textContent = ok ? "Copied" : "Copy failed"; setTimeout(() => { button.textContent = was; }, 1500);
 }
 const fold = (title, ...kids) => el("details", {}, el("summary", { textContent: title }), ...kids);
 
@@ -285,16 +295,6 @@ export function startPanel(workerUrl) {
       card("", el("p", { textContent: info }), el("div", { className: "row" }, el("button", { textContent: label, onclick: e => copy(out, e.target) })),
         el("p", {}), answer, el("div", { className: "row" }, use));
     }
-    // The controller's page is plain http, where browsers do not offer navigator.clipboard.
-    function copy(text, button) {
-      const t = el("textarea", { value: text, style: "position:fixed;opacity:0" });
-      document.body.append(t); t.select();
-      const ok = document.execCommand("copy");
-      t.remove();
-      const was = button.dataset.label ||= button.textContent;
-      button.textContent = ok ? "Copied" : "Copy failed"; setTimeout(() => { button.textContent = was; }, 1500);
-    }
-
     send.onclick = submit;
     box.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } };
     settings.hidden = true;
@@ -387,5 +387,5 @@ export function startPanel(workerUrl) {
   panel.addEventListener("keydown", e => e.stopPropagation());       // the wiresheet's own shortcuts stay out
   const toggle = () => { panel.hidden = !panel.hidden; panel.style.display = panel.hidden ? "none" : ""; if (!panel.hidden) main.focus(); window.dispatchEvent(new Event("resize")); };
   panel.hidden = true; panel.style.display = "none";
-  return { toggle, script };
+  return { toggle, script, ashrae: () => ashraeWindow({ el, copy, sheet, check: tools.ashrae, eng }) };
 }

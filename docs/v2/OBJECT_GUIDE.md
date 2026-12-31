@@ -75,6 +75,11 @@ previous scan's value. `GET /api/exec` shows the resolved order and any back-edg
 | **SequenceLinear** | Control | `in` float | `out1..out4` bool | stage `numOut` outputs across `inMin..inMax` |
 | **CurveFit** | Control | `in` float | `out` float | 15-point piecewise-linear lookup table |
 | **Psychrometric** | Control | `temp`,`rh` float | `dewPoint`,`wetBulb`,`enthalpy`,`humRatio`,`density` float,`fault` bool | Moist air from temperature and relative humidity, metric or imperial |
+| **Ventilation** | Control | `occupied`,`co2OK` bool,`designPos`,`co2` float | `flow`,`position`,`designFlow`,`areaFlow` float,`ready` bool | Outdoor airflow of a zone and the damper position for it |
+| **ZoneRequests** | Control | `enable`,`flowOK` bool,`temp`,`coolSP`,`coolLoop`,`flow`,`flowSP`,`damper` float | `tempReq`,`pressReq` float | What a VAV box asks of its air handler |
+| **RequestTotal** | Control | `temp1`,`press1`,`ok1` … `temp4`,`press4`,`ok4`, `tempMore`,`pressMore`,`lostMore` | `tempReq`,`pressReq` float,`lost` bool | Requests of up to four boxes, added up |
+| **TrimRespond** | Control | `enable` bool,`requests` float | `out` float | A setpoint that moves in steps by requests |
+| **AirFaults** | Control | `enable`,`econOK`,`sensorBad`,`reset` bool,`supply`,`mixed`,`ret`,`outdoor`,`supplySP`,`heat`,`cool`,`damper`,`mode` float | 8 faults and `any` bool,`code` float | Finds faults of an air handler |
 | **PID** | Control | `sp`,`pv`,`enable` | `cv` float | PID controller (anti-windup) |
 | **Multivibrator** | Control | `enable` | `out` bool | Free-running square wave |
 | **Ramp** | Control | `enable` | `out` float | Sawtooth / triangle generator |
@@ -260,6 +265,100 @@ from the return `enthalpy`, and feed the result into a `Hysteresis` with `highLi
 BTU/lb). Its output allows free cooling.
 
 **Condensation protection:** add 2 °C (4 °F) to `dewPoint`, and take the `Maximum` of that and the chilled water setpoint.
+
+### Ventilation — minimum outdoor air
+The outdoor airflow of one zone after the method of ASHRAE 62.1, and the damper position for it. New after 2.5.0. How to set it up,
+with worked examples, is in the [Ventilation Guide](VENTILATION_GUIDE.md).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `occupied` | in | bool | true | Outdoor air is wanted. False: `flow` and `position` are 0 |
+| `designPos` | in | float | 20 | Damper position measured at `designFlow`, in % |
+| `co2` | in | float | 0 | CO2 of the zone in ppm |
+| `co2OK` | in | bool | true | False: ignore `co2` and give the full airflow |
+| `area` | config | float | 0 | Floor area, m² or ft² |
+| `people` | config | float | 0 | Design number of people |
+| `perPerson`, `perArea` | config | float | 0 | Rates, L/s or CFM per person and per m² or ft² |
+| `ez` | config | float | 1 | Zone air distribution effectiveness |
+| `givenFlow` | config | float | 0 | Airflow calculated by an engineer; 0 = calculate it here |
+| `imperial` | config | bool | false | Only the unit labels; enter all values in that system |
+| `measured` | config | bool | false | Tick when `designPos` was measured on site |
+| `areaPos` | config | float | 0 | Damper position measured at `areaFlow`, in %; 0 = not measured |
+| `co2Low`, `co2High` | config | float | 0 | CO2 limits in ppm; 0 = no CO2 control |
+| `flow` | out | float | – | Airflow needed now |
+| `position` | out | float | – | Damper position for it, in % |
+| `designFlow`, `areaFlow` | out | float | – | Full airflow, and the part for the area alone |
+| `ready` | out | bool | – | The airflow is known and `measured` is ticked |
+
+Ticking `imperial` does not convert numbers that are already entered.
+
+### ZoneRequests, RequestTotal, TrimRespond — variable air volume
+New after 2.5.0. How they work together is in the [VAV Guide](VAV_GUIDE.md).
+
+**ZoneRequests**, one in each VAV box:
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `enable` | in | bool | true | False: no requests |
+| `temp`, `coolSP` | in | float | 0 | Room temperature and cooling setpoint |
+| `coolLoop`, `damper` | in | float | 0 | Cooling loop and damper command, 0 to 100 % |
+| `flow`, `flowSP` | in | float | 0 | Measured airflow and its setpoint, in any unit |
+| `flowOK` | in | bool | true | False: the airflow sensor failed; only the damper counts |
+| `importance` | config | float | 1 | Multiplies both results; 0 = this zone never asks |
+| `high`, `medium` | config | float | 3, 2 | Degrees above `coolSP` for 3 and for 2 requests. Use 5 and 3 for °F |
+| `tempSec`, `pressSec` | config | float | 120, 60 | How long it must last, in seconds |
+| `tempReq`, `pressReq` | out | float | – | 0 to 3, times `importance` |
+
+**RequestTotal**, in the air handler:
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `temp1`, `press1` … `temp4`, `press4` | in | float | 0 | The requests of box 1 to 4 |
+| `ok1` … `ok4` | in | bool | true | The box is reachable; wire `online` of its remote input. False: its requests do not count |
+| `tempMore`, `pressMore`, `lostMore` | in | – | 0 | The results of another RequestTotal, for more boxes |
+| `lostSec` | config | float | 60 | Report a lost box after this many seconds |
+| `tempReq`, `pressReq` | out | float | – | The totals |
+| `lost` | out | bool | – | A box is lost |
+
+**TrimRespond**:
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `enable` | in | bool | true | False: `out` is `start`. Wire it to the proven fan |
+| `requests` | in | float | 0 | Total of the requests |
+| `start`, `min`, `max` | config | float | 0, 0, 100 | First value and limits |
+| `delayMin`, `stepMin` | config | float | 10, 2 | Minutes before the first step, and between steps |
+| `ignore` | config | float | 2 | This many requests change nothing |
+| `trim` | config | float | 0 | Added at each step |
+| `respond` | config | float | 0 | Added for each request above `ignore`; opposite sign of `trim` |
+| `respondMax` | config | float | 0 | Limit of `respond` in one step; 0 = no limit |
+| `out` | out | float | – | The setpoint |
+
+After a restart, `out` begins at `start` again.
+
+### AirFaults — faults of an air handler
+New after 2.5.0. What each fault means and how it is recognized is in the [Fault Guide](FAULT_GUIDE.md).
+
+| Slot | Dir | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `enable` | in | bool | true | False: nothing is judged. Wire it to the proven fan |
+| `supply`, `mixed`, `ret`, `outdoor` | in | float | 0 | The four air temperatures |
+| `supplySP` | in | float | 0 | Supply temperature setpoint |
+| `heat`, `cool`, `damper` | in | float | 0 | Commands, 0 to 100 % |
+| `econOK` | in | bool | false | The economizer may cool |
+| `sensorBad` | in | bool | false | A sensor has failed: nothing is judged |
+| `mode` | in | float | 1 | A change starts the wait of `modeMin` again |
+| `reset` | in | bool | false | Clears all alarms |
+| `fanRise`, `supplyErr`, `mixedErr`, `outdoorErr` | config | float | 1, 1, 3, 1 | Warming by the fan, and errors of the sensors. Use 2, 2, 5, 2 for °F |
+| `minDiff`, `flowErr` | config | float | 6, 30 | For the outdoor air: smallest difference in degrees (10 for °F), and allowed error in % |
+| `follow` | config | float | 3 | Allowed distance from `supplySP` (5 for °F); 0 = no setpoint |
+| `modeMin`, `delayMin` | config | float | 30, 30 | Minutes before the first check, and before an alarm |
+| `ignore` | config | float | 0 | Codes to leave out, for example 27 for 2 and 7 |
+| `sensors`, `coolLeak`, `heatLeak`, `noHeat`, `noCool`, `both`, `offSetpoint`, `economizer` | out | bool | – | The faults, codes 1 to 8 |
+| `any` | out | bool | – | At least one of them |
+| `code` | out | float | – | Number of the first fault, 0 = none |
+
+A restart of the controller clears the alarms and starts the wait again.
 
 ### PID — proportional-integral-derivative controller
 Standard PID with output clamping and anti-windup. `Ki` and `Kd` act in

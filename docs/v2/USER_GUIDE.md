@@ -247,6 +247,11 @@ This AI works with objects. The text of a script has [its own AI](SCRIPT_GUIDE.m
 The request and the whole wiresheet go to the AI service. Setup, limits and
 many examples: [AI User Guide](AI_GUIDE.md).
 
+### ASHRAE check
+
+**ASHRAE** at the top lists which control items of the ASHRAE standards the program has, which are missing, and which the
+engineer must decide. It needs no AI service. See the [Fault Guide](FAULT_GUIDE.md#8-the-ashrae-check).
+
 ### Cut, copy, paste & duplicate
 - **Rubber-band** drag selects several objects; click one to select it.
 - **Right-click** the canvas for **Cut / Copy / Paste / Duplicate**, plus the
@@ -649,4 +654,4 @@ partition table at **0x8000**; app at
 
 ---
 
-*Companion docs: [AI User Guide](AI_GUIDE.md) · [Supervisor Guide](SUPERVISOR_GUIDE.md) · [Script Guide](SCRIPT_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*
+*Companion docs: [AI User Guide](AI_GUIDE.md) · [Supervisor Guide](SUPERVISOR_GUIDE.md) · [Ventilation Guide](VENTILATION_GUIDE.md) · [VAV Guide](VAV_GUIDE.md) · [Fault Guide](FAULT_GUIDE.md) · [Script Guide](SCRIPT_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Formula Guide](FORMULA_GUIDE.md) · [Control Engine](CONTROL_ENGINE.md) · [BACnet Priority](PRIORITY_GUIDE.md) · [BACnet PICS](PICS.md) · [README](../../README.md)*

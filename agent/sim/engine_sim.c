@@ -6,8 +6,9 @@
 //   {"cmd":"meta"}   the object catalogue
 //   {"cmd":"run", "program":{..}, "duration":s, "every":s, "events":[..], "watch":[[id,"slot"],..]}
 //       events, sorted by t: {"t":s, "ui":[ch,value|null], "contact":[ch,bool], "pin":[gpio,bool],
-//         "bac":["AV"|"BV"|"AO"|"BO"|"MSV",inst,value|null], "silent":["MSV"|"BV",inst], "slot":[id,"name",value], "update":{program}}
-//       ui null = sensor fault. bac = a BMS write at priority 8, null = release; the
+//         "bac":["AV"|"BV"|"AO"|"BO"|"MSV",inst,value|null], "silent":["MSV"|"BV",inst], "slot":[id,"name",value],
+//         "remote":[id,value|null], "update":{program}}
+//       ui null = sensor fault. remote = what another controller sends to a Remote...Input, null = lost. bac = a BMS write at priority 8, null = release; the
 //       BMS then keeps repeating it until "silent" (the connection is lost).
 //       -> {"ok":true,"exec":{..},"every":s,"samples":[[v,..],..]} or {"ok":false,"error":".."}
 //   Stand-in controller: {"cmd":"init"}, "step" (seconds), "event", "apply", "update" (rev),
@@ -57,6 +58,8 @@ typedef struct { float val[17]; bool set[17]; float def; } sim_pt_t;
 static sim_pt_t s_pt[5][16];
 static uint32_t s_writes[5][16];
 static bool     s_alive[5][16];                 // the BMS repeats its last write
+static struct { float v; bool on; } s_remote[65536];                 // by object id: ids are 16 bits
+void net_remote_read(uint16_t id, float *v, bool *online) { *v = s_remote[id].v; *online = s_remote[id].on; }
 static bool pt_ok(int pt, int i) { return pt >= 0 && pt < 5 && i >= 0 && i < 16; }
 void bacnet_pub_ai(int i, float v) { (void)i; (void)v; }
 void bacnet_pub_bi(int i, bool b)  { (void)i; (void)b; }
@@ -148,6 +151,12 @@ static const char *apply_event(const cJSON *e) {
         int pt = point(cJSON_GetStringValue(cJSON_GetArrayItem(a, 0))), i = (int)clip(as_num(cJSON_GetArrayItem(a, 1)));
         if (!pt_ok(pt, i)) return "event: bad BACnet point";
         s_alive[pt][i] = false;
+    }
+    if ((a = cJSON_GetObjectItem(e, "remote"))) {
+        uint16_t id = (uint16_t)clip(as_num(cJSON_GetArrayItem(a, 0)));
+        const cJSON *v = cJSON_GetArrayItem(a, 1);
+        s_remote[id].on = !cJSON_IsNull(v);                          // a lost link keeps its last value, as on the controller
+        if (s_remote[id].on) s_remote[id].v = (float)as_num(v);
     }
     if ((a = cJSON_GetObjectItem(e, "slot"))) {
         const char *sl = cJSON_GetStringValue(cJSON_GetArrayItem(a, 1));
