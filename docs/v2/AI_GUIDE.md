@@ -174,6 +174,8 @@ Nearly all of that time is the AI service thinking and writing; the checks and t
 second. "Asking the AI to fix 1 problem" means that a check or a test failed. The AI then sends only the correction,
 and the whole application is checked and simulated again before you see it.
 
+The last line of an answer shows the tokens used so far. See [Use fewer tokens](#use-fewer-tokens).
+
 **2. Choose.** You did not name any terminals, so you first get a plan: the I/O it needs, what it
 will assume, and the choices to make. The usual choice is already selected.
 
@@ -263,6 +265,23 @@ For an exact request, say:
 
 For a change, use the names on your wiresheet, such as `CoolValve`. Ask for one change at a time:
 it is easier to check and to undo.
+
+### Use fewer tokens
+
+AI services count text in **tokens**, and price or limit you by them. A token is a few letters. Below each
+answer the panel shows what the request has used so far:
+
+- **read**: the instructions for the AI, your wiresheet and the conversation. The instructions come again with every
+  request. Many services charge less for text that is repeated within a few minutes.
+- **written**: the answer, and the thinking that you do not see.
+
+To use fewer:
+
+- **Name the terminals**, such as "room sensor on UI1". A new application is then usually built without the planning step.
+- **Say everything in one message**, also when you correct something.
+- **Correct before you press Put it live**, not after. The AI then sends only what changes.
+- **Ask for a change, not for the whole application again.**
+- **A cheaper model is not always cheaper.** One that makes mistakes has to repair them, and each repair reads everything again.
 
 ---
 
@@ -433,7 +452,8 @@ editor and takes your request along.
 
 ### Correct a plan or a result
 
-Type these before you press **Build it** or **Put it live**:
+Type these before you press **Build it** or **Put it live**. The AI then sends only what changes, and the whole
+application is checked and simulated again:
 
 ```text
 The room sensor is PT1000, and the fan start is on DO3.

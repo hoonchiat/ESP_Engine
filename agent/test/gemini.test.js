@@ -7,6 +7,7 @@ import { deepseek } from "../src/providers/deepseek.js";
 import { opencode } from "../src/providers/opencode.js";
 import { openrouter } from "../src/providers/openrouter.js";
 import { gemini, fallbacks } from "../src/providers/gemini.js";
+import { claude } from "../src/providers/claude.js";
 
 const answer = (status, body) => ({ ok: status === 200, status, json: async () => body });
 async function withFetch(replies, fn) {
@@ -19,7 +20,7 @@ const ok = answer(200, { candidates: [{ content: { parts: [{ text: "hidden", tho
 
 test("sends the key in a header only, and joins the answer without thoughts", () => withFetch([ok], async calls => {
   const r = await gemini({ key: "SECRET", model: "m" }).send(msg);
-  assert.deepEqual(r, { text: '{"a":1}', model: "m", usage: { input: 5, output: 5 } });
+  assert.deepEqual(r, { text: '{"a":1}', model: "m", usage: { input: 5, output: 5, cached: 0 } });
   assert.ok(!calls[0].url.includes("SECRET") && !calls[0].init.body.includes("SECRET"));
   assert.equal(calls[0].init.headers["x-goog-api-key"], "SECRET");
   assert.deepEqual(JSON.parse(calls[0].init.body).contents.map(c => c.role), ["user", "model", "user"]);
@@ -60,7 +61,7 @@ test("OpenAI-type services must be online and need a key", () => {
 
 const said = (content, finish_reason = "stop") => answer(200, { choices: [{ finish_reason, message: { reasoning_content: "hidden", content } }], usage: { prompt_tokens: 5, completion_tokens: 3 } });
 test("DeepSeek gets the key in a header at its own address, and its thoughts are left out", () => withFetch([said('{"a":1}')], async calls => {
-  assert.deepEqual(await deepseek({ key: "SECRET", url: "https://api.example.com/v1" }).send(msg), { text: '{"a":1}', usage: { input: 5, output: 3 } });
+  assert.deepEqual(await deepseek({ key: "SECRET", url: "https://api.example.com/v1" }).send(msg), { text: '{"a":1}', usage: { input: 5, output: 3, cached: 0 } });
   const { url, init } = calls[0], body = JSON.parse(init.body);
   assert.equal(url, "https://api.deepseek.com/chat/completions");
   assert.equal(init.headers.authorization, "Bearer SECRET");
@@ -126,4 +127,28 @@ test("OpenRouter tests the key, then lists the models that can answer in JSON", 
     assert.equal(calls[0].url, "https://openrouter.ai/api/v1/key");
   });
   await withFetch([answer(401, { error: { message: "User not found." } })], () => assert.rejects(openrouter({ key: "bad" }).models(), /401: User not found/));
+});
+test("Flash-Lite thinks a little; a model that does not know the setting is asked again without it", async () => {
+  const level = c => JSON.parse(c.init.body).generationConfig.thinkingConfig?.thinkingLevel;
+  for (const [model, want] of [["gemini-3.5-flash-lite", "LOW"], ["gemini-flash-lite-latest", "LOW"], ["gemini-3.5-flash", undefined], ["gemini-2.5-flash-lite", undefined], ["gemini-3.1-flash-lite-image", undefined]])
+    await withFetch([ok], async calls => { await gemini({ key: "k", model }).send(msg); assert.equal(level(calls[0]), want, model); });
+  await withFetch([answer(400, { error: { message: "Thinking level is not supported for this model." } }), ok], async calls => {
+    assert.equal((await gemini({ key: "k", model: "gemini-flash-lite-latest" }).send(msg)).text, '{"a":1}');
+    assert.deepEqual(calls.map(level), ["LOW", undefined]);
+  });
+  for (const [model, want] of [["google/gemini-3.5-flash-lite", { effort: "low" }], ["deepseek/deepseek-v4.1-flash", undefined], ["google/gemini-2.5-flash-lite", undefined]])
+    await withFetch([said('{"a":1}')], async calls => { await openrouter({ key: "k", model }).send(msg); assert.deepEqual(JSON.parse(calls[0].init.body).reasoning, want, model); });
+});
+test("Claude: the instructions and the conversation are marked for the cache, and all input is counted", async () => {
+  const events = [{ type: "message_start", message: { usage: { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 300 } } }, { type: "content_block_delta", delta: { type: "text_delta", text: '{"a":1}' } }, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 7 } }];
+  const body = new Response(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join("")).body;
+  await withFetch([{ ok: true, status: 200, body }], async calls => {
+    assert.deepEqual(await claude({ key: "k", model: "m" }).send(msg), { text: '{"a":1}', usage: { input: 330, output: 7, cached: 300 } });
+    const sent = JSON.parse(calls[0].init.body);
+    assert.deepEqual([sent.system, sent.cache_control], [[{ type: "text", text: "rules", cache_control: { type: "ephemeral" } }], { type: "ephemeral" }]);
+  });
+});
+test("repeated input is counted for every service", async () => {
+  const usage = u => answer(200, { choices: [{ finish_reason: "stop", message: { content: "{}" } }], usage: { prompt_tokens: 50, completion_tokens: 3, ...u } });
+  for (const u of [{ prompt_tokens_details: { cached_tokens: 40 } }, { prompt_cache_hit_tokens: 40 }]) await withFetch([usage(u)], async () => assert.equal((await deepseek({ key: "k" }).send(msg)).usage.cached, 40));
 });

@@ -6,8 +6,8 @@ const URL_BASE = "https://openrouter.ai/api/v1";
 export const OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash";
 
 export const openrouter = ({ key, model = OPENROUTER_MODEL } = {}) => ({
-  // Only hosts that keep to the JSON answer. max_tokens also decides how much credit a request needs.
-  ...openai({ key, model, url: URL_BASE }, { name: "OpenRouter", seconds: 600, extra: { max_tokens: 32000, provider: { require_parameters: true } } }),
+  // Gemini Flash-Lite: see THINK in gemini.js. Only hosts that keep to the JSON answer. max_tokens also decides how much credit a request needs.
+  ...openai({ key, model, url: URL_BASE }, { name: "OpenRouter", seconds: 600, extra: { max_tokens: 32000, provider: { require_parameters: true }, ...(/^google\/gemini-3[\d.]*-flash-lite(:|$)/.test(model) ? { reasoning: { effort: "low" } } : {}) } }),
   // The list is open to everybody, so the key is asked about first.
   async models() {
     const get = async path => (await request("OpenRouter", URL_BASE + path, { headers: { authorization: "Bearer " + key } }, info)).json();

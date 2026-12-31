@@ -32,7 +32,7 @@ export function openai({ key, model, url = DEFAULT_URL }, { name = "The AI servi
       if (broken) throw new Error(`${name} could not finish the answer: ${said(broken) || "no details"}`);
       if (c?.finish_reason === "length") throw new Error(`the answer of ${name} was cut off because it was too long. Ask for less at once`);
       if (!m?.content?.trim()) throw new Error(`${name} returned no text (${m?.refusal || c?.finish_reason || "unknown reason"})`);
-      return { text: m.content, usage: { input: r.usage?.prompt_tokens || 0, output: r.usage?.completion_tokens || 0 } };
+      return { text: m.content, usage: { input: r.usage?.prompt_tokens || 0, output: r.usage?.completion_tokens || 0, cached: r.usage?.prompt_tokens_details?.cached_tokens || r.usage?.prompt_cache_hit_tokens || 0 } };
     },
     async models() {
       const r = await (await request(name, base + "/models", { headers }, info)).json();

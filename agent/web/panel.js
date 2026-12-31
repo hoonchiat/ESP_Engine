@@ -10,7 +10,7 @@ import { opencode, OPENCODE_MODEL } from "../src/providers/opencode.js";
 import { openrouter, OPENROUTER_MODEL } from "../src/providers/openrouter.js";
 import { fromProgram } from "../src/draft.js";
 import { LIMITS, answerText } from "../src/plan.js";
-import { fixText, scriptFix } from "../src/prompt.js";
+import { fixText, scriptFix, changeText, scriptChange } from "../src/prompt.js";
 import { workerTools } from "./worker.js";
 import css from "./panel.css";
 
@@ -146,16 +146,22 @@ export function startPanel(workerUrl) {
       try {
         open ||= { ...await o.start(), said: [] };
         if (text !== null) open.said.push(text);
-        const tail = text !== null && open.tail || "";            // a correction to a change under review
-        if (cfg.service === "paste") await pasteRound(text + tail, wait);
+        if (cfg.service === "paste") await pasteRound(text + (text !== null && open.tail || ""), wait);      // tail: a correction to a change under review
         else {
-          open.session ||= new Session({ provider: { send: m => provider().send(m) }, base: open.base, tools: o.tools, fix: o.fix, log: t => { step(t); } });
-          const s = open.session, r = await (text === null && s.messages.length ? s.retry() : s.ask((text ?? open.said.join("\n\n")) + tail));
+          open.session ||= new Session({ provider: { send: m => provider().send(m) }, base: open.base, tools: o.tools, fix: o.fix, change: o.change, log: t => { step(t); } });
+          const s = open.session, r = await (text === null && s.messages.length ? s.retry() : s.ask(text ?? open.said.join("\n\n")));
           wait.remove();
           await finish(r, s.messages.at(-1).text);
+          used(s.usage);
         }
       } catch (e) { wait.remove(); failed(o.none + ": " + e.message, []); }
       setBusy(false);
+    }
+
+    // What this request has cost so far, below the latest card.
+    function used({ input, output, cached }) {
+      const n = x => x.toLocaleString("en-US");
+      if (input + output) log.lastElementChild?.append(el("p", { className: "ai-wait ai-used", textContent: `${n(input + output)} tokens for this request so far: ${n(input)} read${cached ? ` (${n(cached)} of them repeated, at a lower price)` : ""}, ${n(output)} written.` }));
     }
 
     // The conversation stays open, so "Try again" goes on with the plan and the choices.
@@ -287,7 +293,7 @@ export function startPanel(workerUrl) {
     return r.json();
   }
   const main = chat({
-    placeholder: "Describe an application or a change", build: "Build it", none: "Nothing was changed", tools: tools.sheet, fix: fixText,
+    placeholder: "Describe an application or a change", build: "Build it", none: "Nothing was changed", tools: tools.sheet, fix: fixText, change: changeText,
     intro: "Describe what you want, for example \u201c4-pipe fan coil with a room sensor on UI1 and an occupancy contact on UI2\u201d, or a change such as \u201cadd a window contact on UI6 that stops the heating and cooling\u201d.\n\nNot sure of the details? Say only \u201cair handling unit for an office\u201d or ask \u201cwhat I/O do I need for two duty/standby pumps?\u201d. You get the I/O list and the choices to make first.\n\nYou see every change and its tests before anything happens. It goes live when you press Put it live, and Undo puts it back.\n\nThis AI works with the objects on the wiresheet. For the text of a script, use the AI tab in the script editor.",
     start: async () => { const from = await sheet(); return { from, base: fromProgram(from) }; },
     review(r, answer, c) {
@@ -331,7 +337,7 @@ export function startPanel(workerUrl) {
   // ed: {script() -> {name, src, users, wired}, use(src)}; the result is text in the editor, not yet saved.
   function script(ed) {
     const c = chat({
-      placeholder: "Describe what the script should do, or a change", build: "Write it", none: "The script was not changed", tools: tools.script, fix: scriptFix,
+      placeholder: "Describe what the script should do, or a change", build: "Write it", none: "The script was not changed", tools: tools.script, fix: scriptFix, change: scriptChange,
       intro: "Say what this script should do, for example \u201ckeep the fan running for 5 minutes after the cooling request ends; the time is a setting\u201d, or a change such as \u201cadd an alarm when the status is missing for 10 seconds\u201d.\n\nThis AI writes only the text of this script. It adds no objects or wires. You see the changed lines and tests first, then the text goes into the editor. It runs on the controller when you press Save.",
       start: () => ({ base: ed.script() }),
       review(r, answer, c) {

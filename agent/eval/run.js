@@ -9,7 +9,7 @@ import { deepseek, DEEPSEEK_MODEL } from "../src/providers/deepseek.js";
 import { opencode, OPENCODE_MODEL } from "../src/providers/opencode.js";
 import { openrouter, OPENROUTER_MODEL } from "../src/providers/openrouter.js";
 import { scriptLocal } from "../src/scriptagent.js";
-import { scriptFix } from "../src/prompt.js";
+import { scriptFix, scriptChange } from "../src/prompt.js";
 import { cases, planCases, scriptCases, baseOf, judge, judgePlan, judgeScript } from "./judge.js";
 
 const { values: o } = parseArgs({ options: { service: { type: "string", default: "gemini" }, model: { type: "string" }, only: { type: "string", default: "" }, delay: { type: "string", default: "5" } } });
@@ -21,7 +21,7 @@ let stopped = "";
 try {
   const provider = make({ key, model: o.model });
   for (const c of all.filter(c => c.id.includes(o.only))) {
-    const s = new Session({ provider, base: baseOf(c), ...(c.script ? { tools: scriptLocal, fix: scriptFix } : {}) });
+    const s = new Session({ provider, base: baseOf(c), ...(c.script ? { tools: scriptLocal, fix: scriptFix, change: scriptChange } : {}) });
     const t0 = Date.now();
     let r = await s.ask(c.request);
     const planned = r.plan;

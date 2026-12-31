@@ -13,6 +13,10 @@ export function fallbacks(chosen, names) {
   return [...new Set([chosen, DEFAULT_MODEL, ...flash, "gemini-flash-lite-latest"])];
 }
 
+// By itself Flash-Lite does not think, and then needs more rounds of repair than the thinking costs.
+// Models before Gemini 3 do not know this setting.
+const THINK = /^gemini-(3[\d.]*-flash-lite|flash-lite-latest)$/;
+
 const info = (res, j) => {
   const e = j?.error || {};
   return { message: e.message, wait: parseFloat(e.details?.find(d => d.retryDelay)?.retryDelay), daily: JSON.stringify(e.details || "").includes("PerDay") };
@@ -31,7 +35,8 @@ export function gemini({ key, model = DEFAULT_MODEL } = {}) {
         contents: messages.map(m => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] })),
         generationConfig: { responseMimeType: "application/json", maxOutputTokens: 65536 },
       };
-      const ask = m => call(`/models/${encodeURIComponent(m)}:generateContent`, body, { tries: 2, seconds: 180, pause: 2 });
+      const post = (m, thinkingConfig) => call(`/models/${encodeURIComponent(m)}:generateContent`, { ...body, generationConfig: { ...body.generationConfig, ...(thinkingConfig && { thinkingConfig }) } }, { tries: 2, seconds: 180, pause: 2 });
+      const ask = m => THINK.test(m) ? post(m, { thinkingLevel: "LOW" }).catch(e => { if (!/thinking/i.test(e.message)) throw e; return post(m); }) : post(m);
       const fit = list => { const up = list.filter(m => !(resting.get(m) > Date.now())); return up.length ? up : list; };
       let r, used = model, list = null, error;
       // A "lite" model that could not repair its answer gets help from a full one.
@@ -50,7 +55,7 @@ export function gemini({ key, model = DEFAULT_MODEL } = {}) {
       const text = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("");
       if (!text) throw new Error(`Gemini returned no text (${c?.finishReason || r.promptFeedback?.blockReason || "unknown reason"})`);
       const u = r.usageMetadata || {};
-      return { text, model: used, usage: { input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) } };
+      return { text, model: used, usage: { input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), cached: u.cachedContentTokenCount || 0 } };
     },
     models,
   };
