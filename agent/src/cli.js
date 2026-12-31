@@ -84,7 +84,7 @@ async function main() {
       r = await s.ask(answer.trim() || "Use your recommendations and build it now.");
     }
     report(r, opt.out);
-    console.log(`${s.requests} AI request(s), ${s.usage.input} tokens in, ${s.usage.output} out`);
+    console.log(`${s.requests} AI request(s), ${s.usage.input} tokens in (${s.usage.cached} of them repeated), ${s.usage.output} out`);
   } else if (cmd === "prompt") {
     const q = need("a description");
     writeFileSync("prompt.txt", systemText(q + " " + base.objects.map(o => o.type + o.name).join(" ")) + "\n\n" + requestText(q, base) + "\n");

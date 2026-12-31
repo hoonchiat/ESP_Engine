@@ -12,9 +12,11 @@ export function claude({ key, model } = {}) {
     async send({ system, messages }) {
       if (!model) throw new Error("Choose a Claude model in the settings.");
       const res = await request("Claude", HOST + "/messages", { method: "POST", headers, body: JSON.stringify({
-        model, max_tokens: 64000, stream: true, system, messages: messages.map(m => ({ role: m.role, content: m.text })) }) }, info);
+        // The instructions and the conversation so far cost less when they come again within 5 minutes.
+        cache_control: { type: "ephemeral" }, system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+        model, max_tokens: 64000, stream: true, messages: messages.map(m => ({ role: m.role, content: m.text })) }) }, info);
       let text = "", rest = "", stop = null;
-      const usage = { input: 0, output: 0 }, decoder = new TextDecoder(), reader = res.body.getReader();
+      const usage = { input: 0, output: 0, cached: 0 }, decoder = new TextDecoder(), reader = res.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -23,7 +25,7 @@ export function claude({ key, model } = {}) {
         for (const line of lines) {
           if (!line.startsWith("data:")) continue;
           const e = JSON.parse(line.slice(5));
-          if (e.type === "message_start") usage.input = e.message.usage?.input_tokens || 0;
+          if (e.type === "message_start") { const u = e.message.usage || {}; usage.cached = u.cache_read_input_tokens || 0; usage.input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + usage.cached; }
           else if (e.type === "content_block_delta" && e.delta.type === "text_delta") text += e.delta.text;
           else if (e.type === "message_delta") { stop = e.delta.stop_reason; usage.output = e.usage?.output_tokens || 0; }
           else if (e.type === "error") throw new Error(`Claude stopped: ${e.error?.message || "unknown error"}`);

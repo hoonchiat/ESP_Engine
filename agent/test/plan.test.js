@@ -85,3 +85,14 @@ test("after the last fix round, retry gives the AI more rounds with the problems
   assert.deepEqual((await s.retry()).problems, []);
   assert.match(sent[2].at(-1).text, /no tests/);
 });
+test("the planning step gets the short instructions, building gets them all", async () => {
+  const sys = [], io = [{ terminal: "UI1", name: "RoomTemp", signal: "10k type 2" }], questions = [{ ask: "Fan?", options: ["A", "B"], recommended: 0 }];
+  const run = async (replies, ...asks) => { sys.length = 0; const s = new Session({ base: emptyDraft(), provider: { send: async m => { sys.push(m.system); return { text: JSON.stringify(replies.shift()) }; } } }); for (const a of asks) await s.ask(a); return sys; };
+  const [plan, build] = await run([{ summary: "p", io, questions }, example("fcu")], "fan coil unit", "Build it now");
+  assert.ok(plan.length < build.length / 2, `${plan.length} of ${build.length}`);
+  for (const part of ["How to plan", "# Board", "# What a good application includes", "time schedule"]) assert.ok(plan.includes(part), part);
+  assert.ok(!plan.includes("# Object types") && build.includes("# Object types") && build.includes("# Worked example"));
+  const nudged = await run([example("fcu"), example("fcu")], "fan coil unit");       // builds although asked to plan
+  assert.ok(nudged[1].includes("# Object types"));
+  assert.ok((await run([example("fcu")], "fan coil unit, sensor UI1"))[0].includes("# Object types"));
+});

@@ -5,6 +5,18 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+- The AI panel shows how many tokens a request has used so far.
+
+### Changed
+- **The AI uses fewer tokens.** The planning step gets short instructions, and a change you ask for before
+  **Put it live** or **Use this text** is answered with only what changes. See
+  [Use fewer tokens](docs/v2/AI_GUIDE.md#use-fewer-tokens).
+- Gemini Flash-Lite now thinks a little before it answers, and makes fewer mistakes.
+- Claude keys: instructions that are sent again within 5 minutes cost less.
+
 ## [2.3.0] — 2026-12-30
 
 ### Added

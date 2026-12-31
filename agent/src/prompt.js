@@ -36,6 +36,12 @@ export function systemText(request) {
   ].join("\n\n");
 }
 
+// For the planning step: how to plan, the board and what a good application includes. Building needs far more.
+const section = title => { const t = know.rules.split(/^(?=# )/m).find(s => s.startsWith(`# ${title}\n`)); if (!t) throw new Error(`the rules have no section "${title}"`); return t.trim(); };
+export function planText() {
+  return [know.rules.split(/^# /m)[0].trim(), ...["Reply format", "Board", "What a good application includes"].map(section)].join("\n\n");
+}
+
 export function requestText(request, base) {
   const scripts = (base.scripts || []).map(s => typeLine({ name: "Script:" + s.name, slots: compileScript(s.src).slots || [] }));
   const sheet = base.objects.length || scripts.length
@@ -62,6 +68,16 @@ export const scriptFix = (problems, hints, { part, fixed } = {}) => `The script 
 {"correction":true,"src":["the whole text of the script, only if it changes"],"tests":[only the tests that change, each one complete and under its old name]}
 Everything you leave out stays as it is. "drop":["test name"] takes a test out.`
   : `Reply with the complete corrected JSON object, with the whole text in "src" and all tests.`} Change a test only if the test itself is wrong.`;
+
+// The user wants something else before the draft goes live: again only what changes.
+const CHANGE = (what, request) => `The user has seen your last answer. It passed the checks and is not in use yet. The user now says:\n${request}\n\nDo that and keep the rest. Reply with a JSON object that holds only what changes:\n${what}
+- Everything you leave out stays as it is in your last answer. Do not repeat it.
+- "summary" and "assumptions": only if they change, and then complete.
+- "tests": a test for the change, and those that no longer fit, each one complete; one with an old name replaces the old one. "drop":["name"] takes a test out.
+- Only if you cannot do it without an answer from the user, reply with "questions" instead.`;
+export const changeText = request => CHANGE(`{"correction":true,"edits":[{"op":"update","name":"CoolPID","set":{"Kp":20}}],"tests":[...]}
+- "edits": for an object of your last answer use "update" with only the slots that change; null takes a slot out. Use "add" for a new object and "remove" for one that has to go.`, request);
+export const scriptChange = request => CHANGE('{"correction":true,"src":["the whole text of the script, only if it changes"],"tests":[...]}', request);
 
 export function fixText(problems, hints = [], { part, fixed } = {}) {
   return `The draft is not ready. Problems found:\n${problems.map(p => "- " + p).join("\n")}${hints.length ? `\n\nSignal values when a test first failed:\n${hints.join("\n")}` : ""}${again(fixed)}\n\n${part

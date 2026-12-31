@@ -63,7 +63,7 @@ npm run dev 8080 knowledge/examples/fcu.json
 | `web/` | The chat for both AIs (`panel.js`), the worker that runs checks and simulation, and the script editor (`ide.js`) |
 | `src/scriptlang.js` | Words, colours and suggestions for the script editor. The compiler is `main/script.c` |
 | `src/agent.js`, `src/prompt.js`, `src/providers/` | Request, reply, check, and up to four fix rounds |
-| `src/correct.js` | Puts the corrections of a fix round into the last draft; what they leave out stays. The same repair of an AHU took 11 to 18 seconds instead of 31 to 56 with the whole draft (3 runs each) |
+| `src/correct.js` | Puts the corrections of a fix round, or a change the user asks for before the draft is live, into the last draft; what they leave out stays. The same repair of an AHU took 11 to 18 seconds instead of 31 to 56 with the whole draft (3 runs each) |
 | `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
 | `src/scriptagent.js` | Compiles and tests what the script AI writes |
 | `src/plan.js` | Checks the AI's plan and lists the terminals a program uses |

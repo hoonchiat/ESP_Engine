@@ -5,7 +5,7 @@ import { checkDraft } from "./check.js";
 import { runScenarios } from "./simulate.js";
 import { layout } from "./layout.js";
 import { ioList, needsPlan, readPlan } from "./plan.js";
-import { systemText, requestText, fixText } from "./prompt.js";
+import { systemText, planText, requestText, fixText, changeText } from "./prompt.js";
 import { canCorrect, correct } from "./correct.js";
 
 // Small models drop a comma or a bracket now and then, or break a line inside a text. Puts back only those; what comes out
@@ -84,26 +84,33 @@ export function evaluateReply(base, text, request) {
 
 // What a session needs to do locally. In the page these run in a worker (web/worker.js).
 export const local = {
-  open: (request, base) => ({ system: systemText(request + " " + base.objects.map(o => o.type + o.name).join(" ")), text: requestText(request, base) }),
+  // plan: the shorter instructions that do until the user has answered the plan
+  open: (request, base) => ({ system: systemText(request + " " + base.objects.map(o => o.type + o.name).join(" ")), text: requestText(request, base), ...(needsPlan(base, request) ? { plan: planText() } : {}) }),
   evaluate: evaluateReply,
 };
 
 export class Session {
   // provider.send({system, messages:[{role:"user"|"assistant", text}]}) -> {text, usage?}
-  constructor({ provider, base, maxRequests = 5, log = () => {}, tools = local, fix = fixText }) {
-    Object.assign(this, { provider, base, maxRequests, log, tools, fix, messages: [], requests: 0, usage: { input: 0, output: 0 } });
+  constructor({ provider, base, maxRequests = 5, log = () => {}, tools = local, fix = fixText, change = changeText }) {
+    Object.assign(this, { provider, base, maxRequests, log, tools, fix, change, messages: [], wishes: [], requests: 0, usage: { input: 0, output: 0, cached: 0 } });
   }
   async ask(request) {
     if (!this.messages.length) {
       const first = await this.tools.open(request, this.base);
       this.system = first.system;
+      this.planning = first.plan;
       this.first = request;
       this.messages.push({ role: "user", text: first.text });
     } else {
       if (this.last) this.messages.pop();                      // a question about corrections that was never answered
-      this.messages.push({ role: "user", text: request });
+      this.last = null;                                        // the draft that the awaited corrections belong to
+      this.planning = undefined;
+      const { reply, problems = [], plan } = this.result || {};
+      if (!problems.length && canCorrect(reply) && !this.wishes.length) { this.ready = reply; this.io = this.result.io; this.at = this.messages.length - 1; }
+      else if (!this.wishes.length || problems.length) this.ready = null;
+      if (this.ready) { this.wishes.push(request); this.last = this.ready; }       // a change to a draft that passed, or the answer to a question about it
+      this.messages.push({ role: "user", text: this.ready ? this.change(plan ? request : this.wishes.join("\n\n")) : request });
     }
-    this.last = null;                                          // the draft that the awaited corrections belong to
     this.round = 0;
     this.fixed = [];
     return this.#run();
@@ -119,25 +126,32 @@ export class Session {
       if (this.messages.at(-1).role === "assistant") {
         const { reply, problems, hints, whole } = this.result, n = problems.length;
         this.last = !whole && canCorrect(reply) ? reply : null;
+        this.at = this.messages.length - 1;
         this.messages.push({ role: "user", text: this.fix(problems, hints, { part: !!this.last, fixed: this.fixed.filter(p => !problems.includes(p)) }) });
         this.fixed = [...new Set([...this.fixed, ...problems])];
         this.log(`Asking the AI to fix ${n} problem${n > 1 ? "s" : ""}...`);
       } else this.log("Asking the AI...");
-      const r = await this.provider.send({ system: this.system, messages: this.messages, log: this.log, hard: this.round >= 2 });
+      const r = await this.provider.send({ system: this.planning || this.system, messages: this.messages, log: this.log, hard: this.round >= 2 });
       this.round++;
       this.requests++;
       this.model = r.model;
       this.usage.input += r.usage?.input || 0;
       this.usage.output += r.usage?.output || 0;
+      this.usage.cached += r.usage?.cached || 0;
       this.log("Checking and simulating...");
       const reply = this.last && parseReply(r.text);
-      if (reply) {                                             // the conversation goes on from the corrected draft, as if it had been the answer
+      const asks = this.wishes.length && reply?.questions?.length;             // it wants to know more before it changes the draft
+      if (reply && !asks) {                                    // the conversation goes on from the corrected draft, as if it had been the answer
         r.text = JSON.stringify(correct(this.last, reply));
-        this.messages.splice(-2);
+        this.messages.length = this.at;
+        if (this.wishes.length) this.messages.at(-1).text += "\n\nLater the user added, and your answer already does it:\n" + this.wishes.join("\n");
       }
+      if (!asks) this.wishes = [];
+      else if (!reply.io?.length && this.base.objects && !this.base.objects.length) r.text = JSON.stringify({ ...reply, io: this.io });   // a plan for an empty sheet lists its points
       this.last = null;
       this.result = await this.tools.evaluate(this.base, r.text, this.first);
       this.first = undefined;
+      if (this.result.reply?.edits?.length) this.planning = undefined;       // it builds anyway, and needs all the rules for that
       this.messages.push({ role: "assistant", text: r.text });
       if (!this.result.problems.length) break;
       for (const p of this.result.problems) this.log("  - " + p);

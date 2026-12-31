@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { correct, canCorrect } from "../src/correct.js";
 import { Session } from "../src/agent.js";
 import { scriptLocal } from "../src/scriptagent.js";
-import { example, scriptFix } from "../src/prompt.js";
+import { example, scriptFix, scriptChange } from "../src/prompt.js";
 import { emptyDraft } from "../src/draft.js";
 
 const draft = () => ({ summary: "s", edits: [
@@ -91,4 +91,59 @@ test("a script: only the test that changes is sent", async () => {
   const { s } = session([{ summary: "s", src, tests: [t("a", true), t("b", false)] }, { correction: true, tests: [t("b", true)] }], { base: { name: "A", src: "" }, tools: scriptLocal, fix: scriptFix });
   const r = await s.ask("Y follows X");
   assert.deepEqual([r.problems, r.tests.map(x => x.name), r.src], [[], ["a", "b"], src.join("\n") + "\n"]);
+});
+
+// ---- a change the user asks for before the draft goes live ----
+const reply = d => JSON.stringify(d), gain = Kp => ({ correction: true, edits: [{ op: "update", name: "CoolPID", set: { Kp } }] });
+test("a change to a draft that passed: only what changes is asked for, and the rest stays", async () => {
+  const { s, sent } = session([example("fcu"), gain(33)]);
+  await s.ask(ASK);
+  const r = await s.ask("less cooling gain");
+  assert.deepEqual([r.problems, r.tests.length], [[], example("fcu").tests.length]);
+  assert.equal(r.draft.objects.find(o => o.name === "CoolPID").slots.Kp, 33);
+  assert.match(sent[1].at(-1).text, /less cooling gain[\s\S]*holds only what changes/);
+  assert.deepEqual(s.messages.map(m => m.role), ["user", "assistant"]);
+  assert.match(s.messages[0].text, /your answer already does it:\nless cooling gain$/);
+});
+test("a change that brings a mistake is repaired, and the next change builds on it", async () => {
+  const { s, sent } = session([example("fcu"), { correction: true, edits: [{ op: "update", name: "CoolPID", set: { Kp: 33, Kq: 1 } }] }, repair, gain(44)]);
+  await s.ask(ASK);
+  assert.equal((await s.ask("less gain")).draft.objects.find(o => o.name === "CoolPID").slots.Kp, 33);
+  assert.match(sent[2][0].text, /less gain/);                 // the repair must not undo what the user wanted
+  assert.equal((await s.ask("more gain")).draft.objects.find(o => o.name === "CoolPID").slots.Kp, 44);
+  assert.match(s.messages[0].text, /less gain[\s\S]*more gain/);
+});
+test("a change is not lost when the service fails", async () => {
+  for (const again of [s => s.retry(), s => s.ask("and quieter")]) {
+    const { s, sent } = session([example("fcu"), null, gain(33)]);
+    await s.ask(ASK);
+    await assert.rejects(s.ask("less gain"), /busy/);
+    assert.equal((await again(s)).draft.objects.find(o => o.name === "CoolPID").slots.Kp, 33);
+    assert.match(sent[2].at(-1).text, /less gain/);
+    assert.deepEqual(sent[2].map(m => m.role), ["user", "assistant", "user"]);
+  }
+});
+test("the AI may ask back about a change; the answer still changes the same draft", async () => {
+  const { s, sent } = session([example("fcu"), { summary: "?", questions: [{ ask: "Which valve?", options: ["cooling", "heating"], recommended: 0 }] }, gain(33)]);
+  await s.ask(ASK);
+  const q = await s.ask("slower valve");
+  assert.equal(q.plan?.questions[0].ask, "Which valve?");
+  const r = await s.ask("cooling");
+  assert.deepEqual([r.problems, r.draft.objects.length], [[], example("fcu").edits.length]);
+  assert.deepEqual(sent[2].map(m => m.role), ["user", "assistant", "user", "assistant", "user"]);
+  assert.match(s.messages[0].text, /slower valve\ncooling$/);
+  assert.equal(s.messages.length, 2);
+});
+test("a whole new answer to a change is taken as it is", async () => {
+  const { s } = session([example("fcu"), { ...example("fcu"), summary: "anew" }]);
+  await s.ask(ASK);
+  assert.equal((await s.ask("write it anew")).reply.summary, "anew");
+});
+test("a change to a script keeps the tests that still fit", async () => {
+  const t = (name, Y) => ({ name, steps: [{ t: 0, set: { X: true } }], expect: [{ t: 2, is: { Y } }] }), src = y => ["input bool X;", "output bool Y;", `loop() { Y = ${y}; }`];
+  const { s, sent } = session([{ summary: "s", src: src("X"), tests: [t("a", true)] }, { correction: true, src: src("X && true"), tests: [t("b", true)] }], { base: { name: "A", src: "" }, tools: scriptLocal, fix: scriptFix, change: scriptChange });
+  await s.ask("Y follows X");
+  const r = await s.ask("change it");
+  assert.deepEqual([r.problems, r.tests.map(x => x.name)], [[], ["a", "b"]]);
+  assert.match(sent[1].at(-1).text, /"src":\["the whole text/);
 });
