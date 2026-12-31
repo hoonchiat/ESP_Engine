@@ -89,6 +89,8 @@ try {
   await post("/api/board", { ui: [1, 27] });
   await until("a fan coil unit runs: 27 C opens the cooling valve, occupied until the BMS writes", async () => await out("CoolValve") > 50 && await out("FanStart") === true);
 
+  // The server starts up to 0.3 s after the program; one datagram sent before that is lost.
+  await until("the BACnet server is up on the port of the program", async () => { const b = await json("/api/bacnet"); return b.running && b.port === bacnet; });
   assert.equal(await writeBV(2, false), 2);
   await until("the BMS schedule switches to unoccupied", async () => await out("Occupied") === false);
   assert.equal(await writeBV(2, null), 2);
