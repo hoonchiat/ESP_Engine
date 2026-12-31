@@ -16,7 +16,6 @@ export function ashraeCheck(program) {
   const obj = new Map(d.objects.map(o => [o.name, o])), of = type => d.objects.filter(o => o.type === type);
   const val = (o, s) => o.slots[s] ?? slotOf(o.type, s)?.def;
   const src = (o, slot) => d.links.find(l => l.dst === o.name && l.dstSlot === slot);
-  const uses = (o, slot) => d.links.filter(l => l.src === o.name && (!slot || l.srcSlot === slot));
   // Everything a slot depends on
   const up = (o, slot) => { const seen = new Set(), go = (n, s) => { for (const l of d.links) if (l.dst === n && (!s || l.dstSlot === s) && !seen.has(l.src)) { seen.add(l.src); go(l.src); } }; go(o.name, slot); return [...seen].map(n => obj.get(n)); };
   const LOGIC = ["And", "Or", "Not", "Xor", "OnDelay", "OffDelay", "SRLatch", "BooleanSwitch"];

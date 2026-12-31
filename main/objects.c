@@ -456,10 +456,11 @@ static void ev_airfaults(obj_inst_t *o, float dt) {
         on[4] = cooling && ((ok && sup - es - rise >= mix + em) || (cool >= 99.0f && (track ? sup > sp + es : ok && sup - rise > mix - em)));
         on[5] = heat >= 5.0f && cool >= 5.0f;
         on[6] = track && fabsf(sup - sp) > follow && heat < 99.0f && cool < 99.0f;
-        on[7] = ok && ((fabsf(diff) >= F(17) && off > em && off > fabsf(diff) * (F(18) + (pos > 50.0f ? 20.0f : 0.0f)) / 100.0f)   // dampers are not linear
-             || (pos >= 99.0f && fabsf(mix - out) > sqrtf(em * em + eo * eo))
-             || (pos >= 99.0f && cooling && track && out + eo < sp - rise - es)
-             || (B(9) && cooling && pos < 90.0f && -diff >= F(17)));
+        float allow = F(18) + (pos > 50.0f ? 20.0f : 0.0f);     // dampers are not linear
+        bool share = fabsf(diff) >= F(17) && off > em && off > fabsf(diff) * allow / 100.0f;
+        bool full = pos >= 99.0f && (fabsf(mix - out) > sqrtf(em * em + eo * eo) || (cooling && track && out + eo < sp - rise - es));
+        bool unused = B(9) && cooling && pos < 90.0f && -diff >= F(17);
+        on[7] = ok && (share || full || unused);
         float need = 60.0f * F(21);
         if (!(need > 0.0f)) need = 0.0f;
         if (need > 60000.0f) need = 60000.0f;
