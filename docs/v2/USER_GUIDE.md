@@ -633,6 +633,7 @@ partition table at **0x8000**; app at
 | --- | --- |
 | Device never gets an IP | Wrong band/security — run `wifi_scan` and confirm the SSID is 2.4 GHz and the auth mode you expect. If the SSID is visible but auth keeps failing, check the **router isn't MAC-filtering** the board. |
 | `wifi_status` shows connected but page won't load | You're on a different subnet/VLAN than the device, or a client-isolation ("AP isolation") setting is blocking peer traffic. |
+| The page opens in one browser but not in another, or shows an error that names a proxy, such as `400 Bad Request` with `nghttpx` | That browser sends the page through a proxy, usually a VPN or proxy extension, which cannot reach a unit on your own network. Turn the extension off, or add the unit's IP address to the addresses it leaves alone. Use `http://`, not `https://`. |
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` drives no voltage | Expected — the ESP32-S3 has no DAC. It still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
 | A block shows `fault=T` | A `UniversalInput` has no reading yet: select it and type one (see §11). A script object was stopped for a mistake: open the script, the **Live** tab gives the line and the reason. |
