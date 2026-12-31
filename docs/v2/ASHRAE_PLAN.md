@@ -1,6 +1,6 @@
 # Plan: bringing ESP_Engine closer to the ASHRAE standards
 
-**Status:** 2026-12-31. Phase 1 is in 2.5.0. The other phases are proposals.
+**Status:** 2026-12-31. Phase 1 is in 2.5.0. Phase 2 is built and not yet released. The other phases are proposals.
 
 **Goal:** the AI's recipes follow the control requirements of ASHRAE 90.1 and 62.1 and the ideas of Guideline 36
 by default, and the page says clearly what is met and what is not.
@@ -16,7 +16,7 @@ the local authority can confirm it. The product will say "follows the control it
 | Item | Today | Gap |
 | --- | --- | --- |
 | Heating and cooling apart (90.1) | 3 K in the fan coil and rooftop recipes, `Deadband` | Met; 90.1 asks for 5 °F, about 3 K [1] |
-| Off when unoccupied (90.1) | By the schedule of the supervisor, with setback | Schedule, holidays and optimum start must be set up in the supervisor. A lost supervisor is not noticed. |
+| Off when unoccupied (90.1) | By the schedule of the supervisor, with setback. A lost supervisor raises an alarm. | Schedule, holidays and optimum start must be set up in the supervisor |
 | Economizer (90.1) | Rooftop: off above 18 °C outdoors, `EconLimit`. AHU: only when outdoor air is 2 K cooler than return air, or by enthalpy on request. | The engineer must set the limit for the climate zone |
 | Supply temperature reset (90.1) | AHU: 13 to 18 °C by return air | Not driven by the zones |
 | Fresh air (62.1) | Damper at least 20 %, `MinOutdoorAir`, a starting value | No airflow calculation, no measured airflow |
@@ -33,7 +33,7 @@ Each phase can be released by itself. The order puts the largest gain for the le
 The recipes need no new firmware; °F readings and the Psychrometric object do.
 
 - 3 K between heating and cooling in the fan coil and rooftop recipes, and in the AI's rules for new applications.
-- `Occupied` is a BACnet value that the supervisor writes. A contact is still possible.
+- Occupancy is a BACnet value that the supervisor writes. A contact is still possible.
 - The AI adds the `BACnetServer` object, without which the BMS cannot reach the controller, and warns when it is missing.
 - Deadband, economizer limit and minimum outdoor air are BACnet values.
 - Every new application is metric or imperial, as the user chooses: 3 K or 5 °F between heating and cooling.
@@ -45,19 +45,21 @@ The recipes need no new firmware; °F readings and the Psychrometric object do.
 **Result:** 29 of 30 test requests right with DeepSeek V4.1 Flash, metric and imperial. The miss was a plan that did not ask
 about the fan speed; three repeats were right. The enthalpy economizer, added later, was right 3 times out of 3.
 
-### Phase 2: supervisor link
+### Phase 2: supervisor link (built)
 
 Firmware and AI. The schedule itself stays in the supervisor.
 
-- **SupervisorOK** object: true while the supervisor keeps writing. When nothing was written for a set time, it raises
-  an alarm and the program uses a value that the user chose.
-- Occupied modes from the supervisor in one value: occupied, unoccupied, warm-up and cool-down. Outdoor air stays
-  closed during warm-up.
+- **Supervisor** object, one for all of this. It raises an alarm when nothing was written for a set time, and the
+  program then uses a mode that the user chose.
+- Occupied modes from the supervisor in one Multi-state Value: occupied, unoccupied, warm-up and cool-down. Outdoor air
+  stays closed during warm-up. A Binary Value is possible for on/off schedules.
 - After-hours button: a local contact that asks for two more hours. It needs no time of day.
-- A guide for setting up the Schedule object of the supervisor.
+- The [Supervisor Guide](SUPERVISOR_GUIDE.md) for setting up the Schedule object of the supervisor.
 
-**Done when:** a lost supervisor, a controller restart and a changed schedule all give the right result, in tests and on
-an ESP32-S3.
+**Result:** a lost supervisor, a controller restart and a changed schedule give the right result in the tests of all
+three recipes, and in the Windows program with real BACnet writes. DeepSeek V4.1 Flash got all 32 test requests right,
+in one run. **Still open:** the same test on an ESP32-S3, and with a
+real supervisor.
 
 ### Phase 3: ventilation by 62.1
 
@@ -77,7 +79,7 @@ an ESP32-S3.
   It serves supply temperature and duct pressure.
 - VAV boxes on other ESP_Engine units send their requests over the network with the remote objects. A lost box counts
   as no request and raises an alarm.
-- Size check first: the AHU recipe uses 74 of 128 objects today, so these functions must be single objects.
+- Size check first: the AHU recipe uses 81 of 128 objects today, so these functions must be single objects.
 
 **Done when:** each recipe is compared line by line with the guideline, every difference is written down, and an
 AHU with four boxes runs in simulation.
@@ -109,8 +111,8 @@ Until then the BACnet code keeps to ASHRAE 135, so that no redesign is needed.
 | Question | Recommendation |
 | --- | --- |
 | Which editions? | The ones in your local code. If there are none, the newest. |
-| Which phase next? | 2: today a lost supervisor is not noticed. |
-| What should a unit do without its supervisor? | Run as occupied, with an alarm. |
+| Which phase next? | 3, once an engineer is named. |
+| What should a unit do without its supervisor? | Run as occupied, with an alarm. This is the default; `fallback` changes it. |
 | Who reviews the numbers? | Name an engineer before phase 3. |
 
 ## What must be checked in the published standards

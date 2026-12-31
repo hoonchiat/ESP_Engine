@@ -32,7 +32,7 @@ static const char *NVS_NS  = "program";
 static const char *NVS_KEY = "graph", *NVS_RETAIN = "retain";
 #define RETAIN_MS 300000                    // how often changed "retain" variables go to flash
 
-static int bacnet_group(const obj_type_t *t, const char **slot);
+static int bacnet_group(const obj_inst_t *o, const char **slot);
 static script_def_t *find_script(const program_t *p, const char *name);
 static program_t       *s_prog = NULL;      // active program (heap)
 static SemaphoreHandle_t s_lock = NULL;
@@ -57,7 +57,7 @@ static void init_obj_slots(obj_inst_t *o) {
     }
 }
 
-// Highest BACnet instance per point group (0 AV, 1 BV, 2 AI, 3 BI, 4 BO, 5 AO). The
+// Highest BACnet instance per point group (0 AV, 1 BV, 2 AI, 3 BI, 4 BO, 5 AO, 6 MSV). The
 // 16 UI / 8 AO / 8 DO board needs one AI or BI per input and one AO per output; the
 // BACnet object store must grow to match before a firmware target defines the flag.
 #ifdef ESP_ENGINE_BOARD_IO
@@ -966,7 +966,7 @@ static bool same_binding(const obj_inst_t *a, const obj_inst_t *b, const obj_typ
 // object in `np` drives any more. A BMS write at another priority is left alone.
 static void release_bacnet(const obj_inst_t *o, const obj_type_t *t, const program_t *np) {
     const char *sl = NULL;
-    int g = bacnet_group(t, &sl);
+    int g = bacnet_group(o, &sl);
     bac_pt_t pt;
     if      (g == 0) pt = BAC_PT_AV;
     else if (g == 1) pt = BAC_PT_BV;
@@ -978,7 +978,8 @@ static void release_bacnet(const obj_inst_t *o, const obj_type_t *t, const progr
     for (uint16_t i = 0; i < np->obj_count; i++) {
         const obj_type_t *n = obj_type_of(&np->objs[i]);
         const char *ns = NULL;
-        if (bacnet_group(n, &ns) == g && whole(np->objs[i].slots[slot_index(n, ns)].v.f) == inst) return;
+        if (!strcmp(n->name, "Supervisor")) continue;          // it only reads the point
+        if (bacnet_group(&np->objs[i], &ns) == g && whole(np->objs[i].slots[slot_index(n, ns)].v.f) == inst) return;
     }
     static const int PR[] = { 1, 5, 16 };
     for (int k = 0; k < 3; k++) bacnet_cmd(pt, inst, PR[k], 0, true);
@@ -1139,25 +1140,14 @@ static esp_err_t apply_json(const char *json, size_t len, bool keep, long long r
         }
     }
 
-    // unique BACnet instance within each group (AI/AV/BI/BO/BV), range 0..7
+    // unique BACnet instance within each group (AI/AV/BI/BO/BV/AO/MSV)
     {
         struct { int grp, inst; } used[MAX_OBJS];
         int nu = 0;
         for (uint16_t i = 0; i < np->obj_count; i++) {
             const obj_type_t *t = obj_type_of(&np->objs[i]);
             int grp = -1; const char *sl = NULL;
-            if      (!strcmp(t->name, "BACnetAV"))     { grp = 0; sl = "inst"; }
-            else if (!strcmp(t->name, "BACnetBV"))     { grp = 1; sl = "inst"; }
-            else if (!strcmp(t->name, "AnalogInput"))  { grp = 2; sl = "aiInst"; }
-            else if (!strcmp(t->name, "BinaryInput"))  { grp = 3; sl = "biInst"; }
-            else if (!strcmp(t->name, "BinaryOutput")) { grp = 4; sl = "boInst"; }
-            else if (!strcmp(t->name, "AnalogOutput")) { grp = 5; sl = "aoInst"; }
-#ifdef ESP_ENGINE_BOARD_IO
-            else if (!strcmp(t->name, "UniversalInput"))    { grp = 2; sl = "aiInst"; }
-            else if (!strcmp(t->name, "UniversalContact"))  { grp = 3; sl = "biInst"; }
-            else if (!strcmp(t->name, "BoardBinaryOutput")) { grp = 4; sl = "boInst"; }
-            else if (!strcmp(t->name, "BoardAnalogOutput")) { grp = 5; sl = "aoInst"; }
-#endif
+            grp = bacnet_group(&np->objs[i], &sl);
             if (grp < 0) continue;
             int si = slot_index(t, sl);
             if (si < 0) continue;
@@ -1438,9 +1428,11 @@ bool engine_read_slot(uint16_t id, int idx, const char *name,
 // tables); links don't touch the bridges.
 // --------------------------------------------------------------------------
 
-// Which BACnet instance group an object type belongs to (-1 = none); *slot = the
-// slot holding its instance number. Mirrors the groups validated in engine_apply_json.
-static int bacnet_group(const obj_type_t *t, const char **slot) {
+// Which BACnet instance group an object belongs to (-1 = none); *slot = the
+// slot holding its instance number.
+static int bacnet_group(const obj_inst_t *o, const char **slot) {
+    const obj_type_t *t = obj_type_of(o);
+    if (!strcmp(t->name, "Supervisor"))   { *slot = "inst";   return o->slots[slot_index(t, "binary")].v.b ? 1 : 6; }
     if (!strcmp(t->name, "BACnetAV"))     { *slot = "inst";   return 0; }
     if (!strcmp(t->name, "BACnetBV"))     { *slot = "inst";   return 1; }
     if (!strcmp(t->name, "AnalogInput"))  { *slot = "aiInst"; return 2; }
@@ -1494,7 +1486,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
         }
     }
     const char *isl = NULL;
-    int grp = bacnet_group(t, &isl);
+    int grp = bacnet_group(o, &isl);
     if (grp >= 0) {
         int si = slot_index(t, isl);
         if (si >= 0) {
@@ -1503,7 +1495,7 @@ static const char *validate_new_object(program_t *p, obj_inst_t *o, char *err, s
                 if (inst > bac_max_inst(grp)) { snprintf(err, errlen, "%s", (grp == 5) ? BAC_AO_RANGE_ERR : BAC_RANGE_ERR); return err; }
                 for (uint16_t j = 0; j < p->obj_count; j++) {
                     const obj_type_t *tj = obj_type_of(&p->objs[j]);
-                    const char *jsl = NULL; int gj = bacnet_group(tj, &jsl);
+                    const char *jsl = NULL; int gj = bacnet_group(&p->objs[j], &jsl);
                     if (gj != grp) continue;
                     int sj = slot_index(tj, jsl); if (sj < 0) continue;
                     if (whole(p->objs[j].slots[sj].v.f) == inst) { snprintf(err, errlen, "BACnet instance %d already used by '%s'", inst, p->objs[j].name); return err; }

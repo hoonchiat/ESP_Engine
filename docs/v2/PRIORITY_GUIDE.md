@@ -21,6 +21,9 @@ Four object types are **commandable** — instead of a single input they carry a
 | `BACnetAV` | Analog Value (AV) | float | a shared setpoint/value (no pin) |
 | `BACnetBV` | Binary Value (BV) | bool | a shared flag (no pin) |
 
+The `Supervisor` object reads a commandable Multi-state Value (MSV), or a BV. Only the BMS writes to it, see the
+[Supervisor Guide](SUPERVISOR_GUIDE.md).
+
 A non-commandable point (`AnalogInput`, `BinaryInput`) is read-only: it has no array.
 
 ## 2. The idea — 16 writers, one winner

@@ -5,6 +5,18 @@ All notable changes to **ESP_Engine**. Versions follow the firmware
 
 This file covers 2.x. For 1.0.0 to 1.8.3, see [the 1.x changelog](docs/v1/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+- **Supervisor** object: reads the mode (occupied, unoccupied, warm-up, cool-down) that the BMS writes, raises an alarm and
+  uses a mode of your choice when the BMS stops writing, and handles an after-hours button. See the
+  [Supervisor Guide](docs/v2/SUPERVISOR_GUIDE.md).
+- BACnet: eight Multi-state Value objects (MSV-0 to MSV-7) with the names of the modes in State_Text.
+
+### Changed
+- **AI applications use the Supervisor object for the schedule.** The BMS must write the mode again at least every 5
+  minutes. Outdoor air stays closed during warm-up. Existing programs do not change.
+
 ## [2.5.0] — 2026-12-31
 
 ### Added

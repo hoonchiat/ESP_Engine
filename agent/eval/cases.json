@@ -3603,7 +3603,7 @@
       "t": 0,
       "set": {
        "UI1": 23,
-       "BV2": true,
+       "MSV0": 1,
        "UI2": false
       }
      }
@@ -3641,7 +3641,7 @@
       "t": 0,
       "set": {
        "UI1": 27,
-       "BV2": true,
+       "MSV0": 1,
        "UI2": false,
        "UI4": true
       }
@@ -3745,7 +3745,7 @@
       "t": 0,
       "set": {
        "UI1": 23.5,
-       "BV2": true,
+       "MSV0": 1,
        "UI2": false
       }
      }
@@ -3766,7 +3766,7 @@
       "t": 0,
       "set": {
        "UI1": 26,
-       "BV2": false,
+       "MSV0": 2,
        "UI2": false
       }
      },
@@ -3832,7 +3832,7 @@
       "set": {
        "UI1": 27,
        "UI2": 30,
-       "BV2": true,
+       "MSV0": 1,
        "UI3": true,
        "UI4": true
       }
@@ -3888,7 +3888,7 @@
       "set": {
        "UI1": 27,
        "UI2": 30,
-       "BV2": true,
+       "MSV0": 1,
        "UI3": true,
        "UI4": true,
        "UI6": false
@@ -3962,7 +3962,7 @@
       "set": {
        "UI1": 19,
        "UI2": 19,
-       "BV2": true,
+       "MSV0": 1,
        "UI3": true,
        "UI4": true
       }
@@ -4069,7 +4069,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true,
+       "MSV0": 1,
        "UI11": 600
       }
      },
@@ -4161,9 +4161,9 @@
    },
    {
     "op": "update",
-    "name": "DamperRun",
+    "name": "MinDamper",
     "set": {
-     "b": "@MinPosition"
+     "whenTrue": "@MinPosition"
     }
    },
    {
@@ -4211,7 +4211,7 @@
        "UI6": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true
+       "MSV0": 1
       }
      }
     ],
@@ -4296,7 +4296,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true
+       "MSV0": 1
       }
      },
      {
@@ -4330,7 +4330,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true
+       "MSV0": 1
       }
      },
      {
@@ -4460,7 +4460,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true
+       "MSV0": 1
       }
      }
     ],
@@ -4910,7 +4910,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true
+       "MSV0": 1
       }
      },
      {
@@ -5031,7 +5031,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true,
+       "MSV0": 1,
        "UI11": 40,
        "UI4": 70,
        "UI10": 95
@@ -5062,7 +5062,7 @@
        "UI7": true,
        "UI8": true,
        "UI9": true,
-       "BV2": true,
+       "MSV0": 1,
        "UI11": 40,
        "UI4": 70,
        "UI10": 15
@@ -5140,6 +5140,383 @@
     "set": {
      "highLimit": 1,
      "lowLimit": 0
+    }
+   }
+  ]
+ },
+ {
+  "id": "create-supervisor",
+  "request": "Fan coil unit, build it with these points. Room temperature 10k type 2 on UI1. After-hours push button on UI2, closed while pressed, for 1 hour of extra time. Cooling valve on AO1, heating valve on AO2, fan start on DO1, fresh air damper on DO2, alarm on DO3. The building supervisor writes the mode (occupied, unoccupied, warm-up, cool-down) to a BACnet multi-state value, MSV0. If it stops writing for 10 minutes run as occupied and raise the alarm. Setpoint 23 C, setback 18 to 28 C while unoccupied. The fan runs in every mode except unoccupied; unoccupied it stays off unless the setback calls. The fresh air damper is open only while occupied and the fan runs. Metric.",
+  "tests": [
+   {
+    "name": "schedule",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 23,
+       "UI2": false,
+       "MSV0": 2
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "MSV0": 3
+      }
+     },
+     {
+      "t": 1200,
+      "set": {
+       "MSV0": 1
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 590,
+      "is": {
+       "DO1": false,
+       "DO2": false,
+       "DO3": false
+      }
+     },
+     {
+      "t": 1190,
+      "is": {
+       "DO1": true,
+       "DO2": false
+      }
+     },
+     {
+      "t": 1300,
+      "is": {
+       "DO1": true,
+       "DO2": true,
+       "DO3": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "lost",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 23,
+       "UI2": false,
+       "MSV0": 2
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "MSV0": "lost"
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 1180,
+      "is": {
+       "DO1": false,
+       "DO3": false
+      }
+     },
+     {
+      "t": 1300,
+      "is": {
+       "DO1": true,
+       "DO2": true,
+       "DO3": true
+      }
+     }
+    ]
+   },
+   {
+    "name": "button",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 23,
+       "UI2": false,
+       "MSV0": 2
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "UI2": true
+      }
+     },
+     {
+      "t": 602,
+      "set": {
+       "UI2": false
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 590,
+      "is": {
+       "DO1": false
+      }
+     },
+     {
+      "t": 660,
+      "is": {
+       "DO1": true,
+       "DO2": true
+      }
+     },
+     {
+      "t": 4100,
+      "is": {
+       "DO1": true
+      }
+     },
+     {
+      "t": 4900,
+      "is": {
+       "DO1": false,
+       "DO2": false
+      }
+     }
+    ]
+   },
+   {
+    "name": "warm-up heats",
+    "steps": [
+     {
+      "t": 0,
+      "set": {
+       "UI1": 19.5,
+       "UI2": false,
+       "MSV0": 2
+      }
+     },
+     {
+      "t": 600,
+      "set": {
+       "MSV0": 3
+      }
+     }
+    ],
+    "expect": [
+     {
+      "t": 590,
+      "is": {
+       "AO2": 0
+      }
+     },
+     {
+      "t": 900,
+      "is": {
+       "AO2": ">20",
+       "AO1": 0,
+       "DO2": false
+      }
+     }
+    ]
+   }
+  ],
+  "reference": [
+   {
+    "op": "add",
+    "name": "BACnet",
+    "type": "BACnetServer",
+    "set": {
+     "instance": 100
+    }
+   },
+   {
+    "op": "add",
+    "name": "RoomTemp",
+    "type": "UniversalInput",
+    "set": {
+     "ch": 1,
+     "aiInst": 0
+    }
+   },
+   {
+    "op": "add",
+    "name": "AfterHours",
+    "type": "UniversalContact",
+    "set": {
+     "ch": 2
+    }
+   },
+   {
+    "op": "add",
+    "name": "Schedule",
+    "type": "Supervisor",
+    "set": {
+     "inst": 0,
+     "timeoutMin": 10,
+     "afterMin": 60,
+     "afterHours": "@AfterHours"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolSP",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Schedule.run",
+     "whenTrue": 24.5,
+     "whenFalse": 28
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatSP",
+    "type": "NumericSwitch",
+    "set": {
+     "sel": "@Schedule.run",
+     "whenTrue": 21.5,
+     "whenFalse": 18
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@CoolSP",
+     "diff": 0.6
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatCall",
+    "type": "Tstat",
+    "set": {
+     "cv": "@RoomTemp",
+     "sp": "@HeatSP",
+     "diff": 0.6,
+     "action": 1
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyCall",
+    "type": "Or",
+    "set": {
+     "a": "@CoolCall",
+     "b": "@HeatCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanCall",
+    "type": "Or",
+    "set": {
+     "a": "@Schedule.run",
+     "b": "@AnyCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "SensorOK",
+    "type": "Not",
+    "set": {
+     "a": "@RoomTemp.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "ValvesOn",
+    "type": "And",
+    "set": {
+     "a": "@FanCall",
+     "b": "@SensorOK"
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolPID",
+    "type": "PID",
+    "set": {
+     "sp": "@RoomTemp",
+     "pv": "@CoolSP",
+     "enable": "@ValvesOn",
+     "Kp": 30,
+     "Ki": 0.05
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatPID",
+    "type": "PID",
+    "set": {
+     "sp": "@HeatSP",
+     "pv": "@RoomTemp",
+     "enable": "@ValvesOn",
+     "Kp": 30,
+     "Ki": 0.05
+    }
+   },
+   {
+    "op": "add",
+    "name": "CoolValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 1,
+     "aoInst": 0,
+     "in16": "@CoolPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "HeatValve",
+    "type": "BoardAnalogOutput",
+    "set": {
+     "ch": 2,
+     "aoInst": 1,
+     "in16": "@HeatPID"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FanStart",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 1,
+     "boInst": 0,
+     "in16": "@FanCall"
+    }
+   },
+   {
+    "op": "add",
+    "name": "FreshAir",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 2,
+     "boInst": 1,
+     "in16": "@Schedule.occupied"
+    }
+   },
+   {
+    "op": "add",
+    "name": "AnyAlarm",
+    "type": "Or",
+    "set": {
+     "a": "@RoomTemp.fault",
+     "b": "@Schedule.fault"
+    }
+   },
+   {
+    "op": "add",
+    "name": "Alarm",
+    "type": "BoardBinaryOutput",
+    "set": {
+     "ch": 3,
+     "boInst": 2,
+     "in16": "@AnyAlarm"
     }
    }
   ]

@@ -462,6 +462,45 @@ static void ev_bacbv(obj_inst_t *o, float dt) { (void)dt;   // slots: inst,in1,e
     o->slots[8].v.b = (eff != 0.0f);
     o->slots[9].v.f = (float)ap;
 }
+// ---- Supervisor: the operating mode from the BMS, a watch on the BMS, and the after-hours button ----
+// The mode is a Multi-state Value (1 occupied, 2 unoccupied, 3 warm-up, 4 cool-down) or, with binary, a Binary Value
+// (occupied or not). The supervisor has to repeat its write: without one for timeoutMin, fault is true and fallback
+// is used. The priority array is left alone, so the mode is back with the next write.
+// slots: inst,binary,timeoutMin,fallback,afterMin,afterHours,mode,occupied,run,warmUp,coolDown,fault
+// state: writes seen, seconds since the last, after-hours seconds left, part of a second, 1 primed + 2 button
+static void ev_super(obj_inst_t *o, float dt) {
+    enum { OCC = 1, UNOCC, WARM, COOL };
+    int inst = whole(o->slots[0].v.f), fb = whole(o->slots[3].v.f);
+    bool bin = o->slots[1].v.b, press = o->slots[5].v.b;
+    float limit = o->slots[2].v.f * 60.0f, after = o->slots[4].v.f * 60.0f, *st = o->state, v;
+    if (fb < OCC || fb > COOL) fb = OCC;
+    bac_pt_t pt = bin ? BAC_PT_BV : BAC_PT_MSV;
+    bacnet_relinquish_default(pt, inst, bin ? fb != UNOCC : (float)fb);
+    float n = (float)(bacnet_client_writes(pt, inst) & 0xFFFFFF);        // exact in a float
+    int flags = (int)st[4];
+    if (!flags || n != st[0]) { st[0] = n; st[1] = 0; }
+    if (flags && press && !(flags & 2)) st[2] = after > 0 ? after : 0;   // a button held at power-up does not count
+    st[4] = press ? 3 : 1;
+    // Whole seconds: adding 10 ms to hours in one float would run up to 5 % off.
+    st[3] += dt;
+    if (st[3] >= 1.0f) {
+        float s = floorf(st[3]);
+        st[3] -= s;
+        if (st[1] < 1e7f) st[1] += s;
+        st[2] = st[2] > s ? st[2] - s : 0;
+    }
+    bool lost = limit > 0 && st[1] >= limit;
+    int mode = fb;
+    if (!lost && bacnet_effective_pt(pt, inst, &v)) mode = bin ? (v != 0 ? OCC : UNOCC) : whole(v);
+    if (mode < OCC || mode > COOL) mode = fb;
+    if (st[2] > 0) mode = OCC;
+    o->slots[6].v.f  = (float)mode;
+    o->slots[7].v.b  = mode == OCC;
+    o->slots[8].v.b  = mode != UNOCC;
+    o->slots[9].v.b  = mode == WARM;
+    o->slots[10].v.b = mode == COOL;
+    o->slots[11].v.b = lost;
+}
 static void ev_rgb(obj_inst_t *o, float dt) { (void)dt;
     if (!o->hw || !o->hw2) return;
     int n = whole(o->slots[1].v.f); if (n < 1) n = 1; if (n > 16) n = 16;
@@ -736,6 +775,11 @@ static const slot_def_t sd_bacbv[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},
 // Network data sharing (v1.6.0). Peer is addressed by IPv4 octets (0-255) +
 // remote object id + remote slot index; config stays numeric (no string slots).
 // KEEP ip1..periodMs at slots 0..6 (net_remote.c reads them by those indices).
+static const slot_def_t sd_super[] = {{"inst",DIR_CONFIG,VT_FLOAT,0},{"binary",DIR_CONFIG,VT_BOOL,0},
+                                      {"timeoutMin",DIR_CONFIG,VT_FLOAT,15},{"fallback",DIR_CONFIG,VT_FLOAT,1},
+                                      {"afterMin",DIR_CONFIG,VT_FLOAT,120},{"afterHours",DIR_IN,VT_BOOL,0},
+                                      {"mode",DIR_OUT,VT_FLOAT,1},{"occupied",DIR_OUT,VT_BOOL,1},{"run",DIR_OUT,VT_BOOL,1},
+                                      {"warmUp",DIR_OUT,VT_BOOL,0},{"coolDown",DIR_OUT,VT_BOOL,0},{"fault",DIR_OUT,VT_BOOL,0}};
 static const slot_def_t sd_remotein[] = {{"ip1",DIR_CONFIG,VT_FLOAT,0},{"ip2",DIR_CONFIG,VT_FLOAT,0},
                                       {"ip3",DIR_CONFIG,VT_FLOAT,0},{"ip4",DIR_CONFIG,VT_FLOAT,0},
                                       {"remId",DIR_CONFIG,VT_FLOAT,-1},{"remIdx",DIR_CONFIG,VT_FLOAT,-1},
@@ -822,6 +866,7 @@ static const obj_type_t TYPES[] = {
     {"BoardAnalogOutput",  CAT_OUTPUT, 11, sd_bdao,  ev_bdao,  NULL, NULL },
     {"BoardBinaryOutput",  CAT_OUTPUT, 11, sd_bddo,  ev_bddo,  NULL, NULL },
 #endif
+    {"Supervisor",   CAT_INPUT,  12, sd_super,  ev_super,  NULL,      NULL  },
     {"BACnetServer", CAT_OUTPUT,  5, sd_bacsrv, ev_bacsrv, NULL,      NULL  },
     {"BACnetAV",     CAT_OUTPUT, 11, sd_bacav,  ev_bacav,  NULL,      NULL  },
     {"BACnetBV",     CAT_OUTPUT, 10, sd_bacbv,  ev_bacbv,  NULL,      NULL  },

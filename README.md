@@ -43,6 +43,7 @@ device joins your network on boot and serves the wiresheet at its IP.
 - **[Control Engine](docs/v2/CONTROL_ENGINE.md)** — engine internals: the dataflow model,
   the scan loop, and how deterministic one-scan execution is achieved.
 - **[BACnet PICS](docs/v2/PICS.md)** — protocol conformance statement.
+- **[Supervisor Guide](docs/v2/SUPERVISOR_GUIDE.md)** — schedules from the BMS, a lost BMS, after-hours button.
 - **[BACnet Priority Guide](docs/v2/PRIORITY_GUIDE.md)** — how commandable outputs/values
   arbitrate the 16-level priority array, with examples and diagrams.
 - **[Security](docs/v2/SECURITY.md)** — trust model, hardening, and deployment guidance.
@@ -77,7 +78,7 @@ See the **[Object Guide](docs/v2/OBJECT_GUIDE.md)** for every slot and default.
 | **Control** | Niagara-style kitControl set — **Math** (`Add`/`Subtract`/`Multiply`/`Divide`/`Minimum`/`Maximum`/`Average`/`AbsValue`/`Negative`), **Logic & compare** (`And`/`Or`/`Xor`/`Not`, `Equal`/`NotEqual`/`GreaterThan`/`GreaterThanEqual`/`LessThan`/`LessThanEqual`), **Timers & latches** (`OnDelay`/`OffDelay`/`OneShot`/`SRLatch`/`Counter`), **Selectors** (`NumericSwitch`/`BooleanSwitch`/`Select`/`Hysteresis`), **HVAC** (`Reset`/`Tstat`/`SequenceLinear`/`CurveFit`/`Psychrometric`), plus `PID`, `Multivibrator`, `Ramp`, `RateLimiter`, and **`Formula`** (type a math expression `out = f(X,Y,Z,W)` with tunable params `a`–`d`) |
 | **Scripts** | Objects that you write yourself, with your own slots |
 | **Outputs** | `BinaryOutput` (bool → GPIO), `RgbLed` (R/G/B → WS2812 via RMT), `AnalogOutput` (commandable BACnet AO), and the board points `BoardAnalogOutput` (AO1–AO8) / `BoardBinaryOutput` (DO1–DO8) — outputs are **commandable** (16-level BACnet priority array) |
-| **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array) |
+| **BACnet** | `BACnetServer` (configure/enable the server), `BACnetAV` / `BACnetBV` (**commandable** analog/binary values with a 16-level priority array), `Supervisor` (the schedule of the BMS, with an alarm when the BMS is lost; under **Inputs**) |
 | **Remote** | `RemoteAnalogInput` / `RemoteBinaryInput` (read a live slot on another ESP_Engine unit), `RemoteAnalogOutput` / `RemoteBinaryOutput` (write one) — bound by Device → Object → Slot, with an `online` flag |
 
 The **board points** are for a 16 UI / 8 AO / 8 DO board that is not designed yet: until it

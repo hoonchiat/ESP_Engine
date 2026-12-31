@@ -67,6 +67,7 @@
 #define PROP_RELINQUISH_DEF   104
 #define PROP_REQUIRED         105
 #define PROP_SEGMENTATION     107
+#define PROP_STATE_TEXT       110
 #define PROP_STATUS_FLAGS     111
 #define PROP_SYSTEM_STATUS    112
 #define PROP_UNITS            117
@@ -122,7 +123,7 @@
 
 /* Intermediate buffer for one property's encoded value. Sized for the largest
  * property this device produces: Active_COV_Subscriptions (up to 16 entries of
- * ~40 bytes) and Object_List (43 object-ids). The ReadProperty/RPM handlers then
+ * ~40 bytes) and Object_List (73 object-ids). The ReadProperty/RPM handlers then
  * bound the whole response against out_cap (aborting if segmentation would be
  * needed), so this only has to hold one property. */
 #define ENC_PROP_BUF 800
@@ -134,7 +135,7 @@ static bool is_multistate(uint16_t t)
 { return t == BACNET_OBJ_MULTISTATE_INPUT || t == BACNET_OBJ_MULTISTATE_OUTPUT || t == BACNET_OBJ_MULTISTATE_VALUE; }
 static bool is_commandable(uint16_t t)
 { return t == BACNET_OBJ_ANALOG_OUTPUT || t == BACNET_OBJ_BINARY_OUTPUT || t == BACNET_OBJ_MULTISTATE_OUTPUT
-      || t == BACNET_OBJ_ANALOG_VALUE  || t == BACNET_OBJ_BINARY_VALUE; }
+      || t == BACNET_OBJ_ANALOG_VALUE  || t == BACNET_OBJ_BINARY_VALUE  || t == BACNET_OBJ_MULTISTATE_VALUE; }
 /* Polarity is a property of Binary Input / Binary Output only — NOT Binary Value. */
 static bool has_polarity(uint16_t t)
 { return t == BACNET_OBJ_BINARY_INPUT || t == BACNET_OBJ_BINARY_OUTPUT; }
@@ -264,7 +265,7 @@ static int property_list_ids(uint16_t otype, bool is_device, uint32_t *ids)
     ids[n++] = PROP_OUT_OF_SERVICE;
     if (is_analog(otype))     { ids[n++] = PROP_UNITS; ids[n++] = PROP_COV_INCREMENT; }
     if (has_polarity(otype))  ids[n++] = PROP_POLARITY;
-    if (is_multistate(otype)) ids[n++] = PROP_NUMBER_OF_STATES;
+    if (is_multistate(otype)) { ids[n++] = PROP_NUMBER_OF_STATES; ids[n++] = PROP_STATE_TEXT; }
     if (is_commandable(otype)) { ids[n++] = PROP_PRIORITY_ARRAY; ids[n++] = PROP_RELINQUISH_DEF; }
     return n;
 }
@@ -286,6 +287,7 @@ static bool is_array_property(uint32_t propid, bool is_device, uint16_t otype)
     if (propid == PROP_PROPERTY_LIST) return true;
     if (propid == PROP_OBJECT_LIST && is_device) return true;
     if (propid == PROP_PRIORITY_ARRAY && is_commandable(otype)) return true;
+    if (propid == PROP_STATE_TEXT && is_multistate(otype)) return true;
     return false;
 }
 
@@ -407,17 +409,14 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
             return bacnet_encode_bitstring(v, b, 40);
         }
         case PROP_PROTO_OBJ_TYPES: {
-            /* Only the object types this device actually instantiates. Multistate
-             * (MSI/MSO/MSV) is deliberately NOT advertised: the point store holds
-             * no multistate objects and there is no CreateObject service, so
-             * claiming them would overstate support (BTL checks that every bit set
-             * in Protocol_Object_Types_Supported is an object type the device can
-             * contain). Length is 9 bits (through Device = bit 8). */
-            uint8_t b[2] = {0};        /* object types supported (bits 0..8) */
+            /* Only the object types this device actually instantiates: BTL checks
+             * that every bit set is an object type the device can contain. */
+            uint8_t b[3] = {0};        /* bits 0..19 */
             set_bit(b, 0); set_bit(b, 1); set_bit(b, 2);      /* AI AO AV */
             set_bit(b, 3); set_bit(b, 4); set_bit(b, 5);      /* BI BO BV */
             set_bit(b, 8);                                    /* Device */
-            return bacnet_encode_bitstring(v, b, 9);
+            set_bit(b, 19);                                   /* MSV */
+            return bacnet_encode_bitstring(v, b, 20);
         }
         case PROP_OBJECT_LIST: {
             uint32_t elems[1 + BACNET_N_OBJS]; int n = 0;     /* Device + every point */
@@ -469,6 +468,15 @@ static int encode_object_property(uint8_t *v, uint16_t otype, uint32_t oinst,
     case PROP_NUMBER_OF_STATES:
         if (!is_multistate(otype)) return EP_UNKNOWN_PROPERTY;
         return bacnet_encode_unsigned(v, num_states);
+    case PROP_STATE_TEXT: {
+        if (!is_multistate(otype)) return EP_UNKNOWN_PROPERTY;
+        if (arrayidx == 0) return bacnet_encode_unsigned(v, num_states);
+        if (arrayidx > num_states) return EP_INVALID_INDEX;
+        if (arrayidx > 0) return bacnet_encode_character_string(v, 64, bacnet_mode_text((uint32_t)arrayidx));
+        int b = 0;
+        for (uint32_t s = 1; s <= num_states; ++s) b += bacnet_encode_character_string(v + b, 64, bacnet_mode_text(s));
+        return b;
+    }
     case PROP_POLARITY:
         if (!has_polarity(otype)) return EP_UNKNOWN_PROPERTY;
         return bacnet_encode_enumerated(v, 0 /* normal */);

@@ -22,13 +22,13 @@ ESP_Engine is a Niagara-style control engine with a BACnet/IP server, for the
 ESP32-S3. The BACnet stack is implemented from scratch
 (Apache-2.0, no third-party/GPL stack): Wi-Fi station → UDP :47808 → BVLC
 (Annex J) → NPDU → APDU. It exposes a fixed object model — **16 each of Analog
-Input and Binary Input, 8 each of Analog Output, Analog Value, Binary Output and
-Binary Value, plus the Device object** — readable/writable from standard BACnet client
+Input and Binary Input, 8 each of Analog Output, Analog Value, Binary Output,
+Binary Value and Multi-state Value, plus the Device object** — readable/writable from standard BACnet client
 tools (e.g. YABE, VTS). The points are bridged to the control engine: an
 `AnalogInput` or `UniversalInput` object publishes to an AI, a `BinaryInput` or
 `UniversalContact` to a BI, a `BinaryOutput` or `BoardBinaryOutput` to a BO, an
-`AnalogOutput` or `BoardAnalogOutput` to an AO; the `BACnetAV`/`BACnetBV` objects drive AV/BV. The **Analog/Binary Output and
-Analog/Binary Value objects are all commandable** — each has a 16-level
+`AnalogOutput` or `BoardAnalogOutput` to an AO; the `BACnetAV`/`BACnetBV` objects drive AV/BV, and a `Supervisor` object reads an MSV or a BV. The **Analog/Binary Output and
+Analog/Binary/Multi-state Value objects are all commandable** — each has a 16-level
 Priority_Array and a Relinquish_Default. The engine commands priorities 1, 5 and
 16 (the `in1`/`in5`/`in16` inputs of the corresponding wiresheet object) and a
 BACnet client may command the other levels; Present_Value is the arbitrated
@@ -83,10 +83,10 @@ utcTimeSynchronization(36).
 
 ### Change-of-Value (DS-COV-B)
 
-A client may `SubscribeCOV` to any Analog/Binary Input, Output or Value object. The
+A client may `SubscribeCOV` to any Analog/Binary Input, Output or Value object and any Multi-state Value. The
 device replies SimpleACK and sends an **UnconfirmedCOVNotification** immediately
 (current `Present_Value` + `Status_Flags`), then on every **significant change** —
-analog: `|new − last| ≥ COV_Increment`; binary: any `Present_Value` change; plus any
+analog: `|new − last| ≥ COV_Increment`; binary and multi-state: any `Present_Value` change; plus any
 `Status_Flags` change — with `timeRemaining` counting down. The subscription
 `lifetime` is honoured and **capped at 24 h** (a 0/absent lifetime defaults to 1 h);
 a SubscribeCOV with neither the confirmed nor the lifetime field **cancels** it. Up
@@ -106,7 +106,7 @@ Segmentation is **not supported** (`Segmentation_Supported` = NO-SEGMENTATION).
 All objects are statically instantiated at start-up. None is dynamically
 creatable or deletable via BACnet. The `Protocol_Object_Types_Supported` bit
 string sets: Analog-Input(0), Analog-Output(1), Analog-Value(2),
-Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
+Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8), Multi-state-Value(19).
 
 | Object Type | Count | Instances | Dynamically Creatable/Deletable | Writable properties |
 |-------------|:-----:|:---------:|:-------------------------------:|---------------------|
@@ -117,13 +117,14 @@ Binary-Input(3), Binary-Output(4), Binary-Value(5), Device(8).
 | Binary Input      | 16 | 0–15 | No | Present_Value¹, Out_Of_Service |
 | Binary Output     | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
 | Binary Value      | 8 | 0–7 | No | Present_Value² (commandable), Out_Of_Service |
+| Multi-state Value | 8 | 0–7 | No | Present_Value² (commandable, 1–4), Out_Of_Service |
 
 The table is for the standard ESP32-S3 firmware and the Windows program. Built with
 `-DAI_WIRESHEET=OFF`, they have 8 Analog Inputs (0–7), 8 Binary Inputs (0–7) and 2 Analog Outputs
 (0–1); the other counts are the same.
 
 ¹ Input Present_Value is writable only while `Out_Of_Service` is TRUE.
-² Commandable Present_Value (Analog/Binary **Output** and Analog/Binary
+² Commandable Present_Value (Analog/Binary **Output** and Analog/Binary/Multi-state
 **Value**): writes go to a 16-level priority array (a write of NULL
 relinquishes); the effective value is the highest non-NULL priority, else
 `Relinquish_Default`. `Priority_Array` / `Relinquish_Default` are readable. The
@@ -131,7 +132,8 @@ control engine commands priorities 1, 5 and 16; a client may command the rest. S
 **[BACnet Priority Guide](PRIORITY_GUIDE.md)** for the arbitration model and examples.
 
 Present_Value datatype by class: REAL (analog), ENUMERATED/BinaryPV (binary,
-0/1). All objects report `Object_Name`, `Object_Type`, `Present_Value`,
+0/1), Unsigned (multi-state, 1–4). A Multi-state Value also reports `Number_Of_States` (4) and `State_Text`
+(Occupied, Unoccupied, Warm-up, Cool-down). All objects report `Object_Name`, `Object_Type`, `Present_Value`,
 `Status_Flags`, `Event_State`, `Out_Of_Service`, `Property_List`, and
 type-appropriate `Units` / `Polarity`. Each analog object's `Units` (property 117) is
 **operator-configurable per point** in the engine UI (common HVAC/chiller/BMS units,
@@ -189,3 +191,5 @@ Points are bound to the control engine (see the wiresheet):
   object commands priorities 1/5/16 (`in1`/`in5`/`in16`); a BACnet client may
   command other priorities. The arbitrated effective value and the active
   priority appear on the object's `out` and `prio` slots.
+- **Multi-state Value n** → `Supervisor` object with `inst = n` (Binary Value n with `binary`): the object reads the
+  mode a BACnet client writes, and sets only the Relinquish_Default. It commands no priority.

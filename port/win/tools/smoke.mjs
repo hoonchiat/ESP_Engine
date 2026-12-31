@@ -40,14 +40,17 @@ const raw = (text, { pause = 0, wait = 15000 } = {}) => new Promise(resolve => {
 });
 const request = (path, { body, host = `127.0.0.1:${port}`, ...headers } = {}) => raw(`${body === undefined ? "GET" : "POST"} ${path} HTTP/1.1\r\nHost: ${host}\r\n` +
   Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("") + (body === undefined ? "\r\n" : `Content-Length: ${body.length}\r\n\r\n${body}`));
-// What a BMS sends: WriteProperty of the Present_Value of a Binary Value, null to let go. Resolves with the kind of answer; 2 = accepted.
-const bacnet = 47899;
-const writeBV = (inst, value) => new Promise((resolve, reject) => {
+// What a BMS sends and gets back: the APDU of the answer.
+const bacnet = 47899, MODE = { occupied: 1, unoccupied: 2, warmUp: 3 };
+const ask = apdu => new Promise((resolve, reject) => {
   const s = createSocket("udp4"), t = setTimeout(() => { s.close(); reject(new Error("no BACnet answer")); }, 5000);
-  const apdu = [0x00, 0x05, 1, 15, 0x0c, 0x01, 0x40, 0, inst, 0x19, 85, 0x3e, ...(value === null ? [0x00] : [0x91, +value]), 0x3f, 0x49, 8];
-  s.on("message", m => { clearTimeout(t); s.close(); resolve(m[6] >> 4); });
+  s.on("message", m => { clearTimeout(t); s.close(); resolve(m.subarray(6)); });
   s.send(Buffer.from([0x81, 0x0a, 0, apdu.length + 6, 0x01, 0x04, ...apdu]), bacnet, "127.0.0.1");
 });
+const msv0 = [0x0c, 0x04, 0xc0, 0, 0];                       // object type 19, instance 0
+// WriteProperty of the Present_Value of MSV0, null to let go. True when it was accepted.
+const writeMode = async value => (await ask([0x00, 0x05, 1, 15, ...msv0, 0x19, 85, 0x3e, ...(value === null ? [0x00] : [0x21, value]), 0x3f, 0x49, 8]))[0] === 0x20;
+const readMSV = prop => ask([0x00, 0x05, 1, 12, ...msv0, 0x19, prop]);
 const code = r => +(/^HTTP\/1\.1 (\d+)/.exec(r)?.[1] ?? 0);
 let child, output = "";
 
@@ -64,9 +67,9 @@ async function start() {
   throw new Error("the web server did not start");
 }
 const stop = () => new Promise(r => { child.once("exit", code => r(code)); child.stdin.write("quit\n"); });
-const out = async name => {
+const out = async (name, slot = "out") => {
   const id = (await json("/api/program")).objects.find(o => o.name === name).id;
-  const v = await json(`/api/slotval?id=${id}&slot=out`);
+  const v = await json(`/api/slotval?id=${id}&slot=${slot}`);
   return v.b ?? v.v;
 };
 const until = async (what, ok) => { for (let i = 0; i < 75; i++) { if (await ok()) return console.log("ok  " + what); await sleep(200); } throw new Error("never happened: " + what); };
@@ -91,10 +94,30 @@ try {
 
   // The server starts up to 0.3 s after the program; one datagram sent before that is lost.
   await until("the BACnet server is up on the port of the program", async () => { const b = await json("/api/bacnet"); return b.running && b.port === bacnet; });
-  assert.equal(await writeBV(2, false), 2);
-  await until("the BMS schedule switches to unoccupied", async () => await out("Occupied") === false);
-  assert.equal(await writeBV(2, null), 2);
-  await until("without a value from the BMS it is occupied again", async () => await out("Occupied") === true);
+  const mode = () => out("Schedule", "mode");
+  assert.ok(await writeMode(MODE.unoccupied));
+  await until("the BMS schedule switches to unoccupied", async () => await mode() === MODE.unoccupied);
+  assert.ok(await writeMode(MODE.warmUp));
+  await until("and to warm-up", async () => await mode() === MODE.warmUp && await out("Schedule", "warmUp") === true);
+  for (const bad of [0, 5]) assert.equal(await writeMode(bad), false, "state " + bad);
+  assert.match((await readMSV(110)).toString("latin1"), /Occupied.*Unoccupied.*Warm-up.*Cool-down/s);
+  assert.deepEqual([...(await readMSV(85)).subarray(-3)], [0x21, MODE.warmUp, 0x3f]);
+  console.log("ok  the states have names, and a state that does not exist is refused");
+  assert.ok(await writeMode(null));
+  await until("without a value from the BMS it is occupied again", async () => await mode() === MODE.occupied);
+
+  const sched = (await json("/api/program")).objects.find(o => o.name === "Schedule").id;
+  const timeout = v => post("/api/slot", { id: sched, slot: "timeoutMin", value: v });
+  assert.ok(await writeMode(MODE.unoccupied));
+  await until("unoccupied before the BMS goes away", async () => await mode() === MODE.unoccupied);
+  await timeout(0.05);
+  await until("a BMS that stops writing: occupied with an alarm", async () => await mode() === MODE.occupied && await out("Schedule", "fault") === true && await out("Alarm") === true);
+  assert.equal((await readMSV(85)).at(-2), MODE.unoccupied, "the BMS still reads what it wrote");
+  assert.ok(await writeMode(MODE.unoccupied));
+  await until("the same value again ends the alarm", async () => await mode() === MODE.unoccupied && await out("Alarm") === false);
+  await timeout(15);
+  assert.ok(await writeMode(null));
+  await until("and occupied again", async () => await mode() === MODE.occupied);
 
   const { rev } = await json("/api/program");
   const change = applyEdits(fcu, [{ op: "add", name: "Sum", type: "Add", set: { a: "@RoomTemp", b: 1 } }]).draft;
@@ -107,11 +130,11 @@ try {
 
   const src = "input float T;\noutput float Out;\nconfig float Add = 1;\nretain int starts;\nstart() { starts++; }\nloop() { Out = T + Add + 100 * starts; }\n";
   const scripted = applyEdits(change, [{ op: "script", name: "Demo", src }, { op: "add", name: "Mine", type: "Script:Demo", set: { T: "@RoomTemp" } }]).draft;
-  assert.equal(await writeBV(2, false), 2);
-  await until("the schedule says unoccupied", async () => await out("Occupied") === false);
+  assert.ok(await writeMode(MODE.unoccupied));
+  await until("the schedule says unoccupied", async () => await mode() === MODE.unoccupied);
   await post("/api/program?keep=1&rev=" + (await json("/api/program")).rev, toProgram(scripted));
   await sleep(500);
-  assert.equal(await out("Occupied"), false);
+  assert.equal(await mode(), MODE.unoccupied);
   console.log("ok  a live change keeps what the BMS wrote");
   const mine = async () => { const id = (await json("/api/program")).objects.find(o => o.name === "Mine").id; return (await json(`/api/slotval?id=${id}&slot=Out`)).v; };
   await until("a script runs beside the other objects", async () => await mine() === 128);
@@ -173,7 +196,7 @@ try {
   await start();
   assert.equal((await json("/api/program")).objects.length, scripted.objects.length);
   console.log("ok  the program is still there after a restart");
-  await until("after a restart it is occupied until the BMS writes again", async () => await out("Occupied") === true);
+  await until("after a restart it is occupied until the BMS writes again", async () => await mode() === MODE.occupied);
   await post("/api/board", { ui: [1, 27] });
   await until("the script is still there, with its saved variable", async () => await mine() === 328);
   await stop();

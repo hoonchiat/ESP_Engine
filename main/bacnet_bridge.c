@@ -471,6 +471,7 @@ static bool pt_map(bac_pt_t pt, uint16_t *type, int inst) {
     case BAC_PT_BV: *type = BACNET_OBJ_BINARY_VALUE;  maxinst = 7; break;
     case BAC_PT_BO: *type = BACNET_OBJ_BINARY_OUTPUT; maxinst = 7; break;
     case BAC_PT_AO: *type = BACNET_OBJ_ANALOG_OUTPUT; maxinst = BACNET_N_AO - 1; break;
+    case BAC_PT_MSV: *type = BACNET_OBJ_MULTISTATE_VALUE; maxinst = 7; break;
     default: return false;
     }
     return inst >= 0 && inst <= maxinst;
@@ -492,6 +493,12 @@ int bacnet_active_priority(bac_pt_t pt, int inst) {
     uint16_t t; int p = 0;
     if (pt_map(pt, &t, inst)) bacnet_objects_active_priority(t, (uint32_t)inst, &p);
     return p;
+}
+
+uint32_t bacnet_client_writes(bac_pt_t pt, int inst) {
+    uint16_t t; uint32_t n = 0;
+    if (pt_map(pt, &t, inst)) bacnet_objects_client_writes(t, (uint32_t)inst, &n);
+    return n;
 }
 
 bool bacnet_bridge_running(void) { return s_started; }

@@ -38,7 +38,7 @@ test("an application in the wrong units goes back to the AI", () => {
   assert.deepEqual(judge("imperial", "imperial"), []);
   assert.match(judge("metric", "imperial").join(), /RoomTemp: the user chose imperial.*RoomSetpoint: units 62/);
   assert.match(judge("imperial", "metric").join(), /RoomTemp: units 64/);
-  const change = (edits, units, base) => evaluateReply(base, JSON.stringify({ edits, tests: [{ name: "x", steps: [{ t: 0, set: { Occupied: true } }], expect: [{ t: 2, is: { FanStart: true } }] }] }), undefined, units).problems.join();
+  const change = (edits, units, base) => evaluateReply(base, JSON.stringify({ edits, tests: [{ name: "x", steps: [{ t: 0, set: { Schedule: "occupied" } }], expect: [{ t: 2, is: { FanStart: true } }] }] }), undefined, units).problems.join();
   const add = set => [{ op: "add", name: "Supply", type: "UniversalInput", set: { ch: 9, aiInst: 8, ...set } }];
   assert.equal(change(add({ units: 64 }), "imperial", sheet("imperial")), "");
   assert.match(change(add({}), "imperial", sheet("imperial")), /^Supply: the user chose imperial/);
