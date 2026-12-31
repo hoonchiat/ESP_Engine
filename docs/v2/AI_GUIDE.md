@@ -217,13 +217,13 @@ Not what you wanted? **Undo** takes the AI's latest change back and keeps edits 
 Until the I/O board exists, you play the part of the sensors.
 
 1. Click an input, such as **RoomTemp**. In its properties, type a value under **bench reading**.
-   It is in °C for a temperature sensor, in V for a 0-10 V signal and in mA for a 4-20 mA signal.
+   It is in °C or °F for a temperature sensor, as its **units** say, in V for a 0-10 V signal and in mA for a 4-20 mA signal.
    An empty value is a sensor fault.
 2. Click a contact, such as **CondensateHigh**, and tick **closed** under **bench contact**.
 3. **Occupied** comes from the BMS. Without one, change its **relinqDef** to try both states.
 4. Watch the outputs at the right end of the sheet.
 
-These steps, in this order, are for the fan coil unit in the picture above. Yours can have other
+These steps, in this order, are for the fan coil unit in the picture above, in °C. Yours can have other
 names and values.
 
 | Do this | Expect |
@@ -249,7 +249,7 @@ You can be brief or exact:
 | Name the equipment: `air handling unit for an office floor` | A plan first, with the I/O and choices |
 | Ask: `what I/O do I need for two duty/standby pumps?` | A plan with the I/O list |
 | Name the terminals and values: `room sensor on UI1, setpoint 23 C` | The result, without questions |
-| Add `use the usual choices, don't ask` | The result, with what it assumed |
+| Add `use the usual choices, don't ask` | The result, with what it assumed. The page still asks for the units |
 
 ### Units
 
@@ -309,8 +309,10 @@ To use fewer:
 ## 6. Examples to copy
 
 Requests marked ✔ came out right in at least one scored test with Gemini 3.5 Flash-Lite. **Many
-of those also came out wrong in another try**, so check every result. The others have not been
-tried.
+of those also came out wrong in another try**, so check every result. Requests marked D came
+out right with DeepSeek V4.1 Flash and have not been tried with Gemini. The others have not been tried.
+
+If a request does not say the units, the page asks for them first.
 
 ### Start from a short request
 
@@ -330,7 +332,6 @@ You get the I/O list and the choices first.
 | --- | --- |
 | What sensors and I/O do I need for a duty/standby pump set with automatic changeover? | ✔ |
 | What I/O do I need for two chillers with their own pumps? | |
-| Change free cooling from temperature to enthalpy. Outdoor humidity 4-20 mA on UI10, return humidity on UI11 | |
 | What do I need to add humidity control to this unit? (With a program on the sheet, the plan lists only what the change adds) | |
 
 ### Fan coil units
@@ -345,6 +346,12 @@ Create a 4-pipe FCU. Room temperature 10k type 2 on UI4, occupancy contact on UI
 
 ```text
 2-pipe fan coil with changeover. Room sensor UI1 and pipe water temperature UI2, both 10k type 2. Occupancy contact UI3. One on/off valve on DO2 and a single-speed fan on DO1. Setpoint 23 C with a 1 degree deadband (0.5 each side). Water above 30 C means heating is available, below 18 C means cooling is available. Only open the valve when the water can do what the room needs. The fan runs while occupied; everything is off when unoccupied.
+```
+
+D In imperial units, with the schedule of the BMS:
+
+```text
+4-pipe FCU. Room temperature 10k type 2 on UI1. Chilled water valve on AO1, hot water valve on AO2, fan speed on AO3, fan start on DO1. Occupied from BACnet BV2. Room setpoint 73, adjustable at AV0. Imperial units.
 ```
 
 ### Rooftop unit
@@ -393,6 +400,14 @@ Car park exhaust by CO. Do not use it in place of a certified gas detection syst
 
 ```text
 Car park exhaust. Two CO sensors on UI1 and UI2, both 4-20 mA = 0-100 ppm. Fan start DO1, fan speed AO1. Use the higher of the two sensors. Start the fan above 25 ppm at 40 % speed, rising to 100 % speed at 50 ppm. Stop below 15 ppm. If either sensor fails, run the fan at 100 % and raise an alarm on BV0.
+```
+
+### Moist air
+
+D Chilled ceiling. The AI uses the [Psychrometric](OBJECT_GUIDE.md#psychrometric--moist-air) object for the dew point:
+
+```text
+Chilled ceiling in an office: room temperature on UI1, room humidity 0-10 V 0-100 % on UI2, water temperature on UI3, mixing valve on AO1. Keep the water above the dew point. Use the usual choices, don't ask.
 ```
 
 ### Pumps, hot water and others
@@ -446,6 +461,8 @@ fit a fan coil unit, rooftop unit or air handling unit. Use terminals that are f
 | Add a CO2 sensor on UI11, 4-20 mA = 0-2000 ppm. Raise the minimum outdoor damper position from 20 % at 800 ppm to 60 % at 1200 ppm. If the CO2 sensor fails, use 20 % and raise the common alarm. | ✔ |
 | **Change how it works** | |
 | Lock out both heating stages when it is above 18 C outdoors. Allow heating again below 16 C. | ✔ |
+| Use enthalpy instead of temperature to decide on free cooling. Outdoor humidity is 4-20 mA, 0-100 %, on UI10, return humidity 4-20 mA, 0-100 %, on UI11. (Air handling unit) | D |
+| Lock out the hot water valve when it is above 65 outdoors, and allow it again below 60. The freezestat must still open it. (Air handling unit in °F) | D |
 | Raise the alarm if the room stays below 12 C for 10 minutes. | |
 | Add a BACnet value BV1 called Boost. While it is true and the space is occupied, run the fan at 100 %. | |
 | **Remove or rename** | |
@@ -569,12 +586,10 @@ If something is missing, type it. The AI corrects the change and you review it a
 | "The wiresheet was edited in the meantime, and this change no longer passes the checks" | Send the request again. It then uses the wiresheet as it is now. |
 | The unit wants a token before it accepts the change | Press the lock at the top and enter the [device token](DEVICE_TOKEN_GUIDE.md). |
 | It asks questions you do not care about | Press **Build it** to accept the usual choices, or add `use the usual choices, don't ask`. |
+| It asks **Metric or imperial units?** again | The answer you typed does not say which. Press a button, or type `metric` or `imperial`. |
+| A temperature is far too high after an update | The program converts °C to °F itself, and a sensor with **units** °F now does that too. Remove the conversion. |
 | It says that this needs a script | Press the button in its answer. The script editor opens with your request in its **AI** tab. |
 | It is live and wrong | Press **Undo** in the AI panel, or restore a **Backup**. |
-
----
-
-*Companion docs: [User Guide](USER_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Security](SECURITY.md) · [How AI_wiresheet works](../../agent/README.md) · [README](../../README.md)*
 
 ---
 
@@ -617,3 +632,7 @@ change them without editing the program:
 
 **This does not make a building comply with ASHRAE.** Only the responsible engineer can confirm that, for the edition
 your code uses. The [ASHRAE plan](ASHRAE_PLAN.md) lists what is still missing.
+
+---
+
+*Companion docs: [User Guide](USER_GUIDE.md) · [Object Guide](OBJECT_GUIDE.md) · [Security](SECURITY.md) · [How AI_wiresheet works](../../agent/README.md) · [README](../../README.md)*

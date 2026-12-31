@@ -135,7 +135,8 @@ Present_Value datatype by class: REAL (analog), ENUMERATED/BinaryPV (binary,
 `Status_Flags`, `Event_State`, `Out_Of_Service`, `Property_List`, and
 type-appropriate `Units` / `Polarity`. Each analog object's `Units` (property 117) is
 **operator-configurable per point** in the engine UI (common HVAC/chiller/BMS units,
-metric + imperial); it remains **readable, not writable** over BACnet. The Device object additionally implements
+metric + imperial); it remains **readable, not writable** over BACnet. A temperature on a
+`UniversalInput` is reported in the unit chosen, °C or °F. The Device object additionally implements
 `Active_COV_Subscriptions` (the list of current SubscribeCOV subscriptions),
 `Device_Address_Binding` (empty list) and, for DM-TS-B/DM-UTC-B, `Local_Date`,
 `Local_Time`, `UTC_Offset`(0), `Daylight_Savings_Status`(FALSE). The unit has no clock yet: it accepts the

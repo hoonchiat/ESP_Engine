@@ -15,7 +15,7 @@ Step by step, with many examples: [AI User Guide](../docs/v2/AI_GUIDE.md). In sh
    - **OpenCode** with an API key, in the Windows version only: `ESP_Engine.exe` sends the requests, because OpenCode refuses those of a web page
    - **OpenAI**, or another online service with the same API, with a key
    - **Copy and paste**, for free ChatGPT, Gemini and Claude accounts and Claude Pro
-3. Type a request and press Send.
+3. Type a request and press Send. For a new application the page asks **Metric or imperial units?**, unless the request says it.
 
 **With a free Gemini key**, a model is often busy ("high demand") or at its daily limit. The agent then asks another Gemini model and says so. If all are busy, your plan and choices are kept: press **Try again** later. After two failed attempts of a "Lite" model, the agent asks a full Flash model for help. On 2026-12-25 a free key allowed 20 requests a day for a full Flash model; an application takes 2 to 6. Full models have not been scored yet.
 
@@ -42,7 +42,7 @@ The browser needs internet access; the controller does not. A change that fails 
 
 ## Board points
 
-The AI builds with UI1-UI16, AO1-AO8 and DO1-DO8. The board is not designed yet, so `main/board_io_bench.c` stands in for it: select a `UniversalInput` or `UniversalContact` and type what it should read. An input reads as faulted until it has a value. Outputs show their value on the sheet but drive no terminal. The hardware driver replaces that one file.
+The AI builds with UI1-UI16, AO1-AO8 and DO1-DO8. The board is not designed yet, so `main/board_io_bench.c` stands in for it: select a `UniversalInput` or `UniversalContact` and type what it should read, in °C or °F as its `units` say. An input reads as faulted until it has a value. Outputs show their value on the sheet but drive no terminal. The hardware driver replaces that one file.
 
 ## Work on it
 
@@ -66,10 +66,10 @@ npm run dev 8080 knowledge/examples/fcu.json
 | `src/correct.js` | Puts the corrections of a fix round, or a change the user asks for before the draft is live, into the last draft; what they leave out stays. The same repair of an AHU took 11 to 18 seconds instead of 31 to 56 with the whole draft (3 runs each) |
 | `src/draft.js`, `src/check.js`, `src/simulate.js`, `src/layout.js` | Strict edits by name, checks, test scenarios, placement |
 | `src/scriptagent.js` | Compiles and tests what the script AI writes |
-| `src/plan.js` | Checks the AI's plan and lists the terminals a program uses |
+| `src/plan.js` | Checks the AI's plan, lists the terminals a program uses, and settles metric or imperial |
 | `sim/engine_sim.c` | Builds the firmware's engine as `main/ai_sim.wasm` |
-| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and the FCU, RTU and AHU recipes |
-| `eval/` | 20 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
+| `knowledge/` | The rules for the wiresheet AI (`rules.md`) and the script AI (`script-rules.md`, `scripts.md`), and the FCU, RTU and AHU recipes. They are metric; `imperial` in each holds what differs |
+| `eval/` | 23 clear requests for the wiresheet and 3 for scripts, judged by tests the AI never sees, and 5 vague ones judged on the plan |
 
 In `main/`: `route.js` routes links around objects, `mergeProgram` in `app.js` puts a change on whatever the controller runs at that moment, and `engine_update_json` in `engine.c` makes it without a restart (`POST /api/program?keep=1&rev=N`).
 
@@ -85,4 +85,4 @@ node src/cli.js draft "4-pipe FCU, room sensor on UI1, occupancy contact on UI2"
 npm run eval
 ```
 
-The target is 90 %. `deepseek-flash` got 28 of 28 on 2026-12-30 and 27 of 28 on 2026-12-31, in one run each (`--service deepseek`, with the key in `DEEPSEEK_API_KEY`). `deepseek-v4.1-flash` at OpenCode also got 28 of 28 that day, in one run (`--service opencode`, `OPENCODE_API_KEY`). `deepseek/deepseek-v4.1-flash` at OpenRouter got 27, 28 and 28 of 28, in three runs (`--service openrouter`, `OPENROUTER_API_KEY`). `openrouter/free` got 2 of the 3 cases tried, and gave no answer to the third within 400 seconds. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them. Since 2.4 it thinks a little before it answers: 25 of 28 on 2026-12-31, in one run through OpenRouter (19 of 20 clear requests, 3 of 3 scripts, 3 of 5 plans). That has not been repeated with a Google key. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.
+The target is 90 %. `deepseek-flash` got 28 of 28 on 2026-12-30 and 27 of 28 on 2026-12-31, in one run each (`--service deepseek`, with the key in `DEEPSEEK_API_KEY`). `deepseek-v4.1-flash` at OpenCode also got 28 of 28 that day, in one run (`--service opencode`, `OPENCODE_API_KEY`). `deepseek/deepseek-v4.1-flash` at OpenRouter got 27, 28 and 28 of 28, in three runs (`--service openrouter`, `OPENROUTER_API_KEY`). With the units and the ASHRAE rules it got 29 of 30 on 2026-12-31, and the enthalpy request added after that 3 of 3; the full set of 31 has not been run in one go. These scores before the change were for 28 requests. `openrouter/free` got 2 of the 3 cases tried, and gave no answer to the third within 400 seconds. Gemini 3.5 Flash-Lite, a small model, got 15 of the first 25 before the changes of 2026-12-25 and 17 to 22 of 25 after them. Since 2.4 it thinks a little before it answers: 25 of 28 on 2026-12-31, in one run through OpenRouter (19 of 20 clear requests, 3 of 3 scripts, 3 of 5 plans). That has not been repeated with a Google key. A wrong answer is not always caught: read the changes and tests before you press **Put it live**, and try the application before you rely on it.

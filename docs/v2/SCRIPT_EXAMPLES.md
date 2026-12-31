@@ -166,6 +166,8 @@ loop() {
 }
 ```
 
+Without a script, or in °F: two [Psychrometric](OBJECT_GUIDE.md#psychrometric--moist-air) objects and a `Hysteresis` do the same.
+
 *Try it:* the start values allow it. `OutTemp` 23 with `OutRH` 90 does not, although it is cooler
 outside.
 

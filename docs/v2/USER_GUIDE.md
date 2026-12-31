@@ -232,7 +232,8 @@ You can use one script in many objects, each with its own settings. See the
 1. Press **AI** and choose an AI service in **Settings**. The first time, it needs a key,
    or choose **Copy and paste** to use a free chat account.
 2. Describe an application or a change, such as "fan coil unit with a condensate switch"
-   or "raise the unoccupied cooling setpoint by 1 degree".
+   or "raise the unoccupied cooling setpoint by 1 degree". For a new application the page
+   first asks for **metric or imperial units**.
 3. If your request leaves things open, you first get the I/O list and the choices to make.
    Choose, then press **Build it**.
 4. The result is checked and simulated, then shown as **Not live yet**, with every change
@@ -509,7 +510,8 @@ ip:port, object count) or over HTTP at `GET /api/bacnet`. See
 Each analog point (**AI/AO/AV**) also carries a configurable engineering **Units**
 (BACnet property 117) — pick it from the object's `units` dropdown on the sheet (common
 HVAC / chiller / BMS units, metric and imperial; read-only over BACnet). See the
-[Object Guide](OBJECT_GUIDE.md) for the full unit list.
+[Object Guide](OBJECT_GUIDE.md) for the full unit list. It is only a label, with one exception: a
+temperature sensor on a `UniversalInput` reads in °F when its `units` is °F.
 
 ---
 
@@ -618,7 +620,7 @@ With scripts there is also `"scripts": [{ "name": "RunHours", "src": "..." }]`, 
 **Board points (UI, AO, DO)**
 - `UniversalInput`, `UniversalContact`, `BoardAnalogOutput` and `BoardBinaryOutput` are for
   a 16 UI / 8 AO / 8 DO board that is not designed yet. Select an input block and type what
-  it should read; outputs show their value but drive no terminal. A restart clears the
+  it should read, a temperature in °C or °F as its `units` say; outputs show their value but drive no terminal. A restart clears the
   typed readings. Use the GPIO objects for real pins.
 
 **Flashing offsets** (for the flasher / manual `esptool`): bootloader at **0x0**;
@@ -636,7 +638,9 @@ partition table at **0x8000**; app at
 | The page opens in one browser but not in another, or shows an error that names a proxy, such as `400 Bad Request` with `nghttpx` | That browser sends the page through a proxy, usually a VPN or proxy extension, which cannot reach a unit on your own network. Turn the extension off, or add the unit's IP address to the addresses it leaves alone. Use `http://`, not `https://`. |
 | Onboard LED won't light (S3) | Bridge the **"RGB" solder jumper** (see §11). Confirm `RgbLed.pin` = 48. |
 | `AnalogOutput` drives no voltage | Expected — the ESP32-S3 has no DAC. It still works as a commandable BACnet **AO** point (`out`/`prio` and the priority array), just with no physical pin. |
-| A block shows `fault=T` | A `UniversalInput` has no reading yet: select it and type one (see §11). A script object was stopped for a mistake: open the script, the **Live** tab gives the line and the reason. |
+| A block shows `fault=T` | A `UniversalInput` has no reading yet: select it and type one (see §11). A `Psychrometric` has a temperature, humidity or altitude out of its range. A script object was stopped for a mistake: open the script, the **Live** tab gives the line and the reason. |
+| A temperature is far too high after an update, such as 163 instead of 73 | The program converts °C to °F itself, and a `UniversalInput` with `units` °F now does that too. Remove the conversion. |
+| A BMS cannot find the controller | The sheet has no **BACnetServer** object. Add one, and give each controller its own `instance`. See §8. |
 | The AI says a model is busy or at its limit | Common with a free Gemini key. Your request and choices are kept: press **Try again** later. See the [AI User Guide](AI_GUIDE.md#9-problems-and-answers). |
 | Live monitor freezes | It self-recovers (4 s watchdog + auto-reconnect). If it persists, reload the page; the engine keeps running regardless. |
 | An edit or restore is rejected | The status line (and the `POST /api/edit` / `POST /api/program` error) names the reason **and the offending object** (e.g. `pin is not a valid digital GPIO on this chip on "BinaryOutput" (id 5, slot pin=23)`). The device is left unchanged. Common causes: a pin invalid on this chip (often after restoring a backup from another board), a duplicate name, too many objects/links, or a duplicate BACnet instance. |
