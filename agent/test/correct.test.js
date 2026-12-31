@@ -94,7 +94,7 @@ test("a script: only the test that changes is sent", async () => {
 });
 
 // ---- a change the user asks for before the draft goes live ----
-const reply = d => JSON.stringify(d), gain = Kp => ({ correction: true, edits: [{ op: "update", name: "CoolPID", set: { Kp } }] });
+const gain = Kp => ({ correction: true, edits: [{ op: "update", name: "CoolPID", set: { Kp } }] });
 test("a change to a draft that passed: only what changes is asked for, and the rest stays", async () => {
   const { s, sent } = session([example("fcu"), gain(33)]);
   await s.ask(ASK);
